@@ -196,23 +196,42 @@ const attributesOf = (node: DomNodeLike): { name: string; value: string }[] => {
 /**
  * Defensive bounds — a synthetic or hostile container may hand back cyclic,
  * self-referencing, or infinite `childNodes`; the walk must fail loud instead
- * of hanging or eating memory.
+ * of hanging or eating memory. Exported so tests can pin the production
+ * defaults without walking a 5M-node input; `diffStructure` shares them so the
+ * two checkers stay consistent.
  */
-const MAX_VISITED_NODES = 5_000_000;
-const MAX_CHILDREN_READ = 5_000_000;
+export const DEFAULT_MAX_VISITED_NODES = 5_000_000;
+export const DEFAULT_MAX_CHILDREN_READ = 5_000_000;
+
+/**
+ * Optional walk bounds for a checker call — every field falls back to the
+ * production default above when omitted, so a caller that passes nothing gets
+ * identical behavior. Exists so self-tests can prove the caps with small
+ * inputs instead of building 5M-node structures.
+ */
+export interface WalkLimits {
+  /** Nodes the walk may visit before throwing `CheckerInternalError`. */
+  readonly maxVisited?: number;
+  /** Children one `childNodes` may list before throwing `CheckerInternalError`. */
+  readonly maxChildren?: number;
+}
 
 /**
  * Reads an iterable of children into an array with a hard bound. `for..of`
  * terminates a generator cleanly on throw; a spread (`[...iterable]`) would
  * iterate forever on an infinite source.
  */
-const readChildren = (iterable: Iterable<DomNodeLike>, owner: string): DomNodeLike[] => {
+const readChildren = (
+  iterable: Iterable<DomNodeLike>,
+  owner: string,
+  maxChildren: number,
+): DomNodeLike[] => {
   const kids: DomNodeLike[] = [];
   for (const kid of iterable) {
     kids.push(kid);
-    if (kids.length > MAX_CHILDREN_READ) {
+    if (kids.length > maxChildren) {
       throw new CheckerInternalError(
-        `${owner} lists more than ${String(MAX_CHILDREN_READ)} children — refusing to continue`,
+        `${owner} lists more than ${String(maxChildren)} children — refusing to continue`,
       );
     }
   }
@@ -226,11 +245,17 @@ const readChildren = (iterable: Iterable<DomNodeLike>, owner: string): DomNodeLi
  * the container cannot be inspected, the tree is cyclic or oversized, or the walk
  * itself crashes.
  */
-const walkContainer = (container: DomContainerLike, expectedTexts: readonly string[]): void => {
+const walkContainer = (
+  container: DomContainerLike,
+  expectedTexts: readonly string[],
+  limits: WalkLimits | undefined,
+): void => {
+  const maxVisited = limits?.maxVisited ?? DEFAULT_MAX_VISITED_NODES;
+  const maxChildren = limits?.maxChildren ?? DEFAULT_MAX_CHILDREN_READ;
   const texts: string[] = [];
   const visited = new Set<DomNodeLike>();
   // An explicit stack, not recursion — corpus payloads nest thousands deep.
-  const stack = readChildren(container.childNodes, "the container").reverse();
+  const stack = readChildren(container.childNodes, "the container", maxChildren).reverse();
   while (stack.length > 0) {
     const node = stack.pop();
     if (node === undefined) break;
@@ -240,9 +265,9 @@ const walkContainer = (container: DomContainerLike, expectedTexts: readonly stri
       );
     }
     visited.add(node);
-    if (visited.size > MAX_VISITED_NODES) {
+    if (visited.size > maxVisited) {
       throw new CheckerInternalError(
-        `container exceeds ${String(MAX_VISITED_NODES)} visited nodes — refusing to continue`,
+        `container exceeds ${String(maxVisited)} visited nodes — refusing to continue`,
       );
     }
     if (node.nodeType === ELEMENT_NODE) {
@@ -287,6 +312,7 @@ const walkContainer = (container: DomContainerLike, expectedTexts: readonly stri
       const kids = readChildren(
         node.childNodes,
         `a <${node.tagName?.toLowerCase() ?? "unknown"}> node`,
+        maxChildren,
       );
       for (let i = kids.length - 1; i >= 0; i -= 1) {
         const kid = kids[i];
@@ -308,12 +334,18 @@ const walkContainer = (container: DomContainerLike, expectedTexts: readonly stri
   }
 };
 
+/**
+ * Public entry — same judgment as {@link walkContainer} with the internal-crash
+ * wrapper. `limits` may shrink the walk bounds for tests; omitted fields (or an
+ * omitted argument) keep the 5,000,000 production defaults.
+ */
 export const assertNoElementsFromData = (
   container: DomContainerLike,
   expectedTexts: readonly string[],
+  limits?: WalkLimits,
 ): void => {
   try {
-    walkContainer(container, expectedTexts);
+    walkContainer(container, expectedTexts, limits);
   } catch (error) {
     if (error instanceof ViolationError || error instanceof CheckerInternalError) throw error;
     throw new CheckerInternalError("assertNoElementsFromData crashed internally", {

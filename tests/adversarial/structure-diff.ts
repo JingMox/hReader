@@ -11,7 +11,12 @@
 import { parse } from "parse5";
 import type { DefaultTreeAdapterTypes } from "parse5";
 
-import { CheckerInternalError } from "./no-elements-from-data.ts";
+import {
+  CheckerInternalError,
+  DEFAULT_MAX_CHILDREN_READ,
+  DEFAULT_MAX_VISITED_NODES,
+  type WalkLimits,
+} from "./no-elements-from-data.ts";
 
 type AnyNode = DefaultTreeAdapterTypes.Node;
 type Element = DefaultTreeAdapterTypes.Element;
@@ -95,6 +100,11 @@ export interface DiffStructureOptions {
   readonly allowMove?: boolean;
   /** Optional counters object the run fills — see {@link DiffStructureStats}. */
   readonly stats?: DiffStructureStats;
+  /**
+   * Optional walk bounds — see {@link WalkLimits}. Omitted fields keep the
+   * shared production defaults (5,000,000), so passing nothing is identical.
+   */
+  readonly limits?: WalkLimits;
 }
 
 type SummaryKind = "element" | "comment" | "doctype";
@@ -211,12 +221,16 @@ interface Frame {
 }
 
 /**
- * Defensive bounds — parse5 trees cannot cycle, but a hostile or corrupt tree
- * shape must fail loud instead of hanging or eating memory. Shared constants
- * with the DOM-walking checker keep the two consistent.
+ * Resolved defensive bounds for one run — parse5 trees cannot cycle, but a
+ * hostile or corrupt tree shape must fail loud instead of hanging or eating
+ * memory. The defaults are shared with the DOM-walking checker (imported from
+ * `no-elements-from-data.ts`) so the two stay consistent; `options.limits` can
+ * shrink them for tests.
  */
-const MAX_VISITED_NODES = 5_000_000;
-const MAX_CHILDREN_READ = 5_000_000;
+interface ResolvedLimits {
+  readonly maxVisited: number;
+  readonly maxChildren: number;
+}
 
 /**
  * Pushes one frame per child in reverse so pops follow document order. Each
@@ -231,10 +245,11 @@ const pushChildren = (
   kids: readonly AnyNode[],
   chain: Chain,
   parent: Frame | null,
+  maxChildren: number,
 ): void => {
-  if (kids.length > MAX_CHILDREN_READ) {
+  if (kids.length > maxChildren) {
     throw new CheckerInternalError(
-      `a node lists ${String(kids.length)} children — above the ${String(MAX_CHILDREN_READ)} bound`,
+      `a node lists ${String(kids.length)} children — above the ${String(maxChildren)} bound`,
     );
   }
   for (let i = kids.length - 1; i >= 0; i -= 1) {
@@ -274,6 +289,7 @@ const collect = (
   edited: EditedElementLocator | undefined,
   label: string,
   rootChain: Chain,
+  limits: ResolvedLimits,
   stats?: DiffStructureStats,
 ): Collected => {
   const list: NodeSummary[] = [];
@@ -281,7 +297,7 @@ const collect = (
   const visited = new Set<AnyNode>();
   // An explicit stack, not recursion — corpus documents nest thousands deep.
   const stack: Frame[] = [];
-  pushChildren(stack, childrenOf(document), rootChain, null);
+  pushChildren(stack, childrenOf(document), rootChain, null, limits.maxChildren);
   while (stack.length > 0) {
     const frame = stack.pop();
     if (frame === undefined) break;
@@ -293,9 +309,9 @@ const collect = (
       );
     }
     visited.add(node);
-    if (visited.size > MAX_VISITED_NODES) {
+    if (visited.size > limits.maxVisited) {
       throw new CheckerInternalError(
-        `diffStructure visited more than ${String(MAX_VISITED_NODES)} nodes — refusing to continue`,
+        `diffStructure visited more than ${String(limits.maxVisited)} nodes — refusing to continue`,
       );
     }
     if ("tagName" in node) {
@@ -318,7 +334,13 @@ const collect = (
         chain,
       });
       if (kids.length > 0) {
-        pushChildren(stack, kids, childChain(chain, node.tagName, stats), frame);
+        pushChildren(
+          stack,
+          kids,
+          childChain(chain, node.tagName, stats),
+          frame,
+          limits.maxChildren,
+        );
       }
       continue;
     }
@@ -342,7 +364,7 @@ const collect = (
       list.push({ node: "doctype", tag: "!doctype", attrs, texts: [], order: "", chain });
       continue;
     }
-    pushChildren(stack, childrenOf(node), chain, frame);
+    pushChildren(stack, childrenOf(node), chain, frame, limits.maxChildren);
   }
   return { list, match: matches[0] };
 };
@@ -396,6 +418,10 @@ export const diffStructure = (
   options?: DiffStructureOptions,
 ): StructureDiff[] => {
   const stats = options?.stats;
+  const limits: ResolvedLimits = {
+    maxVisited: options?.limits?.maxVisited ?? DEFAULT_MAX_VISITED_NODES,
+    maxChildren: options?.limits?.maxChildren ?? DEFAULT_MAX_CHILDREN_READ,
+  };
   // One root chain shared by both collects — identical ancestor chains across
   // the documents intern to the same object, so `b.chain === a.chain` is
   // equality and `!==` is a real difference.
@@ -405,6 +431,7 @@ export const diffStructure = (
     edited,
     "before",
     rootChain,
+    limits,
     stats,
   );
   const after = collect(
@@ -412,6 +439,7 @@ export const diffStructure = (
     edited,
     "after",
     rootChain,
+    limits,
     stats,
   );
   const diffs: StructureDiff[] = [];

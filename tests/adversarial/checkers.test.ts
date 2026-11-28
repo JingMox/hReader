@@ -9,6 +9,8 @@ import { describe, expect, it } from "vitest";
 import {
   assertNoElementsFromData,
   CheckerInternalError,
+  DEFAULT_MAX_CHILDREN_READ,
+  DEFAULT_MAX_VISITED_NODES,
   type DomContainerLike,
   type DomNodeLike,
 } from "./no-elements-from-data.ts";
@@ -463,6 +465,31 @@ describe("diffStructure", () => {
     expect(stats.chainsCreated).toBeLessThanOrEqual(stats.nodesVisited);
     expect(stats.chainStringsBuilt).toBe(0);
   });
+
+  it("should throw CheckerInternalError on a node wider than the children bound", () => {
+    // Exactly at the bound passes; one more child crosses it. Injected small
+    // limits prove the same boundary as the 5,000,000 production default.
+    const limits = { maxChildren: 1_000 };
+    const at = `<body>${"<b>x</b>".repeat(1_000)}</body>`;
+    const over = `<body>${"<b>x</b>".repeat(1_001)}</body>`;
+    expect(diffStructure(at, at, undefined, { limits })).toEqual([]);
+    const call = (): StructureDiff[] => diffStructure(over, over, undefined, { limits });
+    expect(call).toThrowError(CheckerInternalError);
+    expect(call).toThrowError("a node lists 1001 children — above the 1000 bound");
+  });
+
+  it("should throw CheckerInternalError past the visited-node bound", () => {
+    // html, head and body account for 3 visited nodes and each <b>x</b> adds an
+    // element plus a text node — so the two documents land exactly on and just
+    // over the cap while every node stays under the children bound.
+    const limits = { maxVisited: 1_000 };
+    const at = `<body>${"<b>x</b>".repeat(498)}<!--c--></body>`;
+    const over = `<body>${"<b>x</b>".repeat(499)}</body>`;
+    expect(diffStructure(at, at, undefined, { limits })).toEqual([]);
+    const call = (): StructureDiff[] => diffStructure(over, over, undefined, { limits });
+    expect(call).toThrowError(CheckerInternalError);
+    expect(call).toThrowError("diffStructure visited more than 1000 nodes — refusing to continue");
+  });
 });
 
 // A minimal structural fake — the same shape happy-dom and real DOM nodes satisfy.
@@ -771,56 +798,109 @@ describe("assertNoElementsFromData", () => {
     }).toThrow(CheckerInternalError);
   });
 
+  it("should throw CheckerInternalError on a node aliased under two parents", () => {
+    // A DAG, not a cycle — the same node object listed by two parents is
+    // revisited, and the revisit guard must reject it like a cycle.
+    const shared = el("b", [text("x")]);
+    const container = root([el("div", [shared]), el("div", [shared])]);
+    const call = (): void => {
+      assertNoElementsFromData(container, []);
+    };
+    expect(call).toThrowError(CheckerInternalError);
+    expect(call).toThrowError("container revisited a node — childNodes is cyclic or aliased");
+  });
+
   it("should throw CheckerInternalError on an infinite childNodes generator", () => {
+    // An unbounded source is stopped by the children bound, not by exhaustion:
+    // the generator must be read exactly maxChildren + 1 times, counted
+    // structurally. Injected small limits prove the same boundary as the
+    // 5,000,000 production default.
+    const limits = { maxChildren: 1_000 };
+    let reads = 0;
     const forever: DomNodeLike = {
       nodeType: 1,
       tagName: "DIV",
       attributes: [],
       childNodes: {
         [Symbol.iterator]: function* () {
-          for (;;) yield el("b", [text("x")]);
+          for (;;) {
+            reads += 1;
+            yield el("b", [text("x")]);
+          }
         },
       },
     };
-    expect(() => {
-      assertNoElementsFromData(root([forever]), []);
-    }).toThrow(CheckerInternalError);
+    let caught: unknown;
+    try {
+      assertNoElementsFromData(root([forever]), [], limits);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(CheckerInternalError);
+    expect((caught as Error).message).toBe(
+      "a <div> node lists more than 1000 children — refusing to continue",
+    );
+    expect(reads).toBe(1_001);
   });
 
   it("should throw CheckerInternalError on a container wider than the node cap", () => {
-    // Six million children exceeds the 5,000,000 bound — structural, no clock.
-    const sixMillion: DomContainerLike = {
-      childNodes: {
-        [Symbol.iterator]: function* () {
-          for (let i = 0; i < 6_000_000; i += 1) yield el("b", [text("x")]);
-        },
-      },
-    };
+    // Exactly at the bound passes; one extra child trips it — structural, no clock.
+    const limits = { maxChildren: 1_000 };
+    const containerOf = (count: number): DomContainerLike => ({
+      childNodes: (function* () {
+        for (let i = 0; i < count; i += 1) yield el("b", [text("x")]);
+      })(),
+    });
     expect(() => {
-      assertNoElementsFromData(sixMillion, []);
-    }).toThrow(CheckerInternalError);
+      assertNoElementsFromData(
+        containerOf(1_000),
+        Array.from({ length: 1_000 }, () => "x"),
+        limits,
+      );
+    }).not.toThrow();
+    const call = (): void => {
+      assertNoElementsFromData(containerOf(1_001), [], limits);
+    };
+    expect(call).toThrowError(CheckerInternalError);
+    expect(call).toThrowError("the container lists more than 1000 children — refusing to continue");
   });
 
   it("should throw CheckerInternalError past the visited-node cap", () => {
-    // 3,000 × 2,000 = 6,000,000 visited nodes total, with every single node
-    // under the children bound — only the visited cap can stop the walk.
-    const wide: DomContainerLike = {
+    // Every node's child count stays under the children bound — only the
+    // visited cap can stop the walk. 10 divs × 99 children visits exactly the
+    // 1,000-node bound (passes); 10 × 100 visits 1,010 and trips it.
+    const limits = { maxVisited: 1_000 };
+    const wide = (childrenPerDiv: number): DomContainerLike => ({
       childNodes: (function* () {
-        for (let i = 0; i < 3_000; i += 1) {
+        for (let i = 0; i < 10; i += 1) {
           yield {
             nodeType: 1,
             tagName: "DIV",
             attributes: [],
             childNodes: (function* () {
-              for (let j = 0; j < 2_000; j += 1) yield el("b", []);
+              for (let j = 0; j < childrenPerDiv; j += 1) yield el("b", []);
             })(),
           };
         }
       })(),
-    };
+    });
     expect(() => {
-      assertNoElementsFromData(wide, []);
-    }).toThrow(CheckerInternalError);
+      assertNoElementsFromData(wide(99), [], limits);
+    }).not.toThrow();
+    const call = (): void => {
+      assertNoElementsFromData(wide(100), [], limits);
+    };
+    expect(call).toThrowError(CheckerInternalError);
+    expect(call).toThrowError("container exceeds 1000 visited nodes — refusing to continue");
+  });
+});
+
+// The cap self-tests above inject small limits; the shipped defaults must stay
+// exactly 5,000,000 — asserted on the exported constants, not on a 5M-node input.
+describe("walk caps", () => {
+  it("should keep the production defaults at 5,000,000", () => {
+    expect(DEFAULT_MAX_VISITED_NODES).toBe(5_000_000);
+    expect(DEFAULT_MAX_CHILDREN_READ).toBe(5_000_000);
   });
 });
 
