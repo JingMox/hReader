@@ -154,6 +154,6 @@ describe("deep-nesting regression (40k levels do not crash)", () => {
       const result = checked(await runCli(["outline", "deep.html", "--json"], { cwd: dir }));
       expect(result.code).toBe(0);
       expect(JSON.parse(result.stdout.trim())).toMatchObject({ ok: true });
-    }, 30_000);
+    });
   });
 });

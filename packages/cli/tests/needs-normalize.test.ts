@@ -137,6 +137,6 @@ describe("needs_normalize · serve's CLI and HTTP faces", () => {
       } finally {
         await serve.stop();
       }
-    }, 30_000);
+    });
   });
 });

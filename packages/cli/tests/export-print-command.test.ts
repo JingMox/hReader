@@ -33,13 +33,10 @@ import {
  * calling the command, and macOS `$TMPDIR` is `/var/...` while `realpath` gives `/private/var/...` — leave
  * the two sides inconsistent and the lexical escape check treats one directory as two.
  */
-const withRealDir = async (
-  run: (dir: string) => Promise<void>,
-  timeoutMs?: number,
-): Promise<void> =>
+const withRealDir = async (run: (dir: string) => Promise<void>): Promise<void> =>
   withTempDir(async (raw) => {
     await run(realpathSync(raw));
-  }, timeoutMs);
+  });
 
 describe("exportPrintCommand · exact --json key set", () => {
   // The key set is an **exact** contract: exactly these four, `out:null` / `droppedImages:0` keep their keys.
@@ -129,7 +126,7 @@ describe("exportPrintCommand · 4 MiB three-way (the contract rejects only > lim
         exportPrintCommand(inputOf(await writeProductOfBytes(dir, LIMIT + 1), { out: overOut })),
       ).rejects.toMatchObject({ code: "invalid_input" });
       expect(existsSync(overOut)).toBe(false);
-    }, 120_000);
+    });
   }, 120_000);
 });
 

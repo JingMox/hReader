@@ -32,7 +32,7 @@ const docDirOf = async (run: (dir: string) => Promise<void>): Promise<void> =>
     const dir = realpathSync(raw);
     writeFileSync(join(dir, "a.html"), DOC);
     await run(dir);
-  }, 20_000);
+  });
 
 describe("hr png · out-of-range values (exit 1)", () => {
   it.each([
