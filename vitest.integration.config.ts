@@ -20,7 +20,8 @@ export default defineConfig({
     // beforeAll starts Chrome + daemon + MCP, costlier than the cases themselves.
     hookTimeout: 120_000,
     // Build-artifact existence check plus cleanup of hr-it-* sandboxes left by an interrupted
-    // previous run.
-    globalSetup: ["tests/integration/global-setup.ts"],
+    // previous run. The run root gives worker homes a shared parent the main process sweeps
+    // at teardown (added, not replacing the existing entry).
+    globalSetup: ["tests/integration/global-setup.ts", "tests/setup/run-root.ts"],
   },
 });

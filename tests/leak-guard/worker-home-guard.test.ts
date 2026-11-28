@@ -32,8 +32,21 @@ describe("worker-home .hreader detection", () => {
       expect(thrown).toBeInstanceOf(Error);
       const message = String(thrown);
       expect(message).toContain("the test that leaked");
+      expect(message).toContain("left behind by this test");
       expect(message).toContain(".hreader");
       expect(message).toContain("probe-id");
+
+      // The fail-loud variant every later test in this worker sees: same naming and
+      // listing, but the blame moves to the earlier test that left it.
+      thrown = undefined;
+      try {
+        assertWorkerHomeClean("an innocent later test", true);
+      } catch (error) {
+        thrown = error;
+      }
+      expect(thrown).toBeInstanceOf(Error);
+      expect(String(thrown)).toContain("an innocent later test");
+      expect(String(thrown)).toContain("left behind by an earlier test in this worker");
     } finally {
       // The file's own afterEach pass runs the real check next: it must see the home clean.
       rmSync(leaked, { recursive: true, force: true });

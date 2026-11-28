@@ -12,10 +12,20 @@
 // borrowing the parent's. A test file that clobbered HOME gets it re-pointed at the
 // worker's own home on the next file's setup pass.
 //
+// Homes live under the run's shared root (tests/setup/run-root.ts via globalSetup):
+// vitest kills workers by signal, so a per-process `exit` cleanup never ran and empty
+// hreader-test-home-* dirs piled up unbounded. The run root's teardown runs in the main
+// process after the pool drains — one rm -rf no matter how workers died. With no run
+// root env (bare-node probes and any runner that skips globalSetup) homes go straight
+// under tmpdir and the best-effort exit cleanup still applies.
+//
 // Detection on top of quarantine: the worker home is shared by every file in the worker,
 // so a leftover `.hreader` there still leaks into a sibling file's user-tier listing —
 // exactly how `unset-home`/`empty-home` appeared in CI. The afterEach below fails the
-// test that left it, naming the test and listing what was found.
+// test that left it, naming the test and listing what was found; when the leftover
+// predates the current test the message says an earlier test in this worker left it
+// (fail-loud: every later test in the worker goes red until the leak is fixed, not
+// silently quarantined).
 
 import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -23,6 +33,7 @@ import { join } from "node:path";
 
 const MARKER = "HREADER_TEST_HOME";
 const MARKER_PID = "HREADER_TEST_HOME_PID";
+const RUN_ROOT = "HREADER_TEST_RUN_ROOT";
 const DIR_PREFIX = "hreader-test-home-";
 
 /** The HOME family → `home` itself; XDG roots → subdirectories, so a tool consulting either convention stays inside the sandbox. */
@@ -47,11 +58,17 @@ const workerHome = ((): string => {
     pointAt(existing);
     return existing;
   }
-  const home = mkdtempSync(join(tmpdir(), DIR_PREFIX));
+  // Under a vitest run's globalSetup the home goes inside the shared run root so its
+  // teardown sweeps everything; without one, tmpdir + the best-effort exit cleanup.
+  const runRoot = process.env[RUN_ROOT];
+  const parent =
+    runRoot !== undefined && runRoot !== "" && existsSync(runRoot) ? runRoot : tmpdir();
+  const home = mkdtempSync(join(parent, DIR_PREFIX));
   pointAt(home);
   process.env[MARKER] = home;
   process.env[MARKER_PID] = String(process.pid);
-  // Best effort on every exit path; a leftover just sits in tmpdir until the OS sweeps it.
+  // Best effort on every exit path; under a run root this is belt-and-braces since the
+  // run's teardown removes the whole tree regardless of how this worker died.
   process.once("exit", () => {
     try {
       rmSync(home, { recursive: true, force: true });
@@ -69,32 +86,38 @@ export const WORKER_HOME = workerHome;
  * The detection half of the contract: quarantine keeps a leak off the real home, but a
  * leftover still reaches sibling files in the same worker. Exported so leak probes can
  * call the same check the afterEach hook runs; throws (fails the test) when `.hreader`
- * exists inside the worker home, naming the test and listing what it left.
+ * exists inside the worker home, naming the test and listing what it left. `predates`
+ * marks the leftover as older than this test, so the message blames the earlier test.
  */
-export const assertWorkerHomeClean = (testName: string): void => {
+export const assertWorkerHomeClean = (testName: string, predates = false): void => {
   const leaked = join(workerHome, ".hreader");
   if (!existsSync(leaked)) return;
   let found: string;
   try {
-    found = (readdirSync(leaked, { recursive: true }) as string[]).join(", ") || "(empty)";
+    found = readdirSync(leaked, { recursive: true }).join(", ") || "(empty)";
   } catch {
     found = "(unreadable)";
   }
+  const blame = predates
+    ? "left behind by an earlier test in this worker"
+    : "left behind by this test";
   throw new Error(
-    `test "${testName}" left ${leaked} behind — the isolated worker home is shared across ` +
-      `files, so this leaks into another file's user tier (found: ${found})`,
+    `test "${testName}" found ${leaked} ${blame} — the isolated worker home is shared ` +
+      `across files, so it leaks into another file's user tier (found: ${found})`,
   );
 };
 
-try {
-  // setupFiles evaluate inside each test file's suite context, so the hook lands on that
-  // file's suite and runs after every one of its tests.
-  const { afterEach } = await import("vitest");
-  afterEach((ctx) => {
-    assertWorkerHomeClean(ctx.task.name);
-  });
-} catch {
-  // A probed bare-node child importing this module only for the env setup (leak-guard
-  // probes) has no vitest suite to hook — there is nothing to register, and nothing to
-  // detect outside a test run.
+if (process.env["VITEST"] === "true") {
+  // Registration must fail loudly inside vitest: only a failed import is tolerated (a
+  // probed bare-node child has no VITEST env and never reaches this block at all).
+  const vitest = await import("vitest").catch(() => undefined);
+  if (vitest !== undefined) {
+    let predates = false;
+    vitest.beforeEach(() => {
+      predates = existsSync(join(workerHome, ".hreader"));
+    });
+    vitest.afterEach((ctx) => {
+      assertWorkerHomeClean(ctx.task.name, predates);
+    });
+  }
 }

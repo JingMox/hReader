@@ -32,9 +32,12 @@ const passwdHome = (): string | undefined => {
   }
 };
 
-/** Run a one-shot child and return its stdout; the env is inherited, so it sees this worker's isolation. */
+/** Run a one-shot child and return its stdout; the env is inherited except VITEST*, so the module it loads sees a bare-node context — inside vitest it would try to register hooks and throw outside a suite. */
 const probe = (args: readonly string[]): string => {
-  const child = spawnSync(process.execPath, [...args], { encoding: "utf8" });
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !key.startsWith("VITEST")),
+  );
+  const child = spawnSync(process.execPath, [...args], { encoding: "utf8", env });
   expect(child.status).toBe(0);
   expect(child.stderr).toBe("");
   return child.stdout.trim();
