@@ -15,6 +15,7 @@ import { ZERO_SPAN } from "../html/span";
 import { drainStack } from "../html/stack";
 import { assertParentInside, mkdirOrFail } from "../io/atomic";
 import { encodeUtf8, readBytes } from "../io/bytes";
+import type { PatchOptions } from "../io/contracts";
 import { createNewFile, createNewFiles } from "../io/create";
 import { runLocked } from "../io/lock";
 import { codeOf, failureOf, rmdirQuiet, unlinkQuiet } from "../io/errors";
@@ -322,6 +323,7 @@ export const createFromTemplate = async (
   input: CreateFromTemplateInput,
   roots: TemplateRoots,
   deps: TemplateDeps,
+  options: PatchOptions = {},
 ): Promise<CreateFromTemplateResult> => {
   const { template, members } = await loadTemplate(input.id, roots, deps);
   const target: ResolvedNewTarget = await resolveNewTarget(
@@ -347,8 +349,10 @@ export const createFromTemplate = async (
   }
   // The same per-file lock a patch on this path takes, held across pre-check + mkdirs + asset copy +
   // the exclusive page create: a racer that waits then sees the name taken and gets file_exists,
-  // instead of deleting a shared dir out from under the winner mid-copy.
-  await runLocked({ lockPath: target.lockPath }, deps, {}, () =>
+  // instead of deleting a shared dir out from under the winner mid-copy. The wait is bounded: a
+  // racer whose `lockTimeoutMs` expires before the winner's critical section ends gets `locked`,
+  // having written nothing — a legal loser outcome, not a partial create.
+  await runLocked({ lockPath: target.lockPath }, deps, options, () =>
     writeAll(rendered, target, data, assetData, deps),
   );
   return {
