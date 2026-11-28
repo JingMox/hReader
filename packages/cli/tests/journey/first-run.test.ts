@@ -150,7 +150,7 @@ describe("first-run path · fix the handwritten draft's structure before reading
       expect(read.all).toContain("下一季度只做三件事。");
       expect(read.all).toContain("data-hr-id=");
       expect(read.chapter).toContain("第二章 评审");
-    }, 30_000);
+    });
   });
 });
 
@@ -174,7 +174,7 @@ describe("first-run path · patch a chapter, switch style, export the printout",
       expect(exported.printed).toMatch(/<h1[^>]*>[\s\S]*?第一章 发布节奏/u);
       expect(exported.printed).toMatch(/<h1[^>]*>[\s\S]*?第三章 下一季度/u);
       expect(exported.printed).toContain("下一季度只做三件事。");
-    }, 30_000);
+    });
   });
 });
 
@@ -210,6 +210,6 @@ describe("first-run path · serve the site and read it in a browser", () => {
       } finally {
         await serve.stop();
       }
-    }, 30_000);
+    });
   });
 });

@@ -120,7 +120,7 @@ describe("end-to-end · a broken link goes red", () => {
       expect(sha(readFileSync(doc))).not.toBe(before);
       expect(stable(stable(after))).toBe(stable(after));
       expect(after).toContain("data-hr-component");
-    }, 30_000);
+    });
   });
 
   it("should have a theme selector for every component the references advertise", () => {

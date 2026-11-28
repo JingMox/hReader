@@ -87,7 +87,7 @@ const docDirOf = async (run: (dir: string) => Promise<void>): Promise<void> =>
     const dir = realpathSync(raw);
     writeFileSync(join(dir, "a.html"), DOC);
     await run(dir);
-  }, 20_000);
+  });
 
 const runHygieneOf = (
   setup: HygieneSetup,

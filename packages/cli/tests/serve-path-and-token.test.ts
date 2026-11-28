@@ -92,12 +92,12 @@ describe("serve · the printed path and credentials", () => {
   it("should name the document in the human line and serve its body behind that URL", async () => {
     await withTempDir(async (dir) => {
       await expectHumanLine(dir);
-    }, 30_000);
+    });
   });
 
   it("should put the token in --json.data.url and keep the path relative", async () => {
     await withTempDir(async (dir) => {
       await expectJsonUrl(dir);
-    }, 30_000);
+    });
   });
 });

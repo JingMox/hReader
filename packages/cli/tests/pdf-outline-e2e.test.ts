@@ -197,7 +197,7 @@ const writtenCountOf = async (html: string, name: string): Promise<number> => {
     await stepOf(dir, ["export", "source.html", "--out", "print.html"]);
     count = reportedCountOf(await stepOf(dir, ["pdf", "print.html", "--out", name, "--json"]));
     expect(existsSync(join(dir, name))).toBe(true);
-  }, 120_000);
+  });
   return count;
 };
 
@@ -219,7 +219,7 @@ describe.skipIf(SKIP_REASON !== null)("outline invariants on real Chrome", () =>
 
       // ③ Stability: two renders of the same input give equal title sequences and page orders (not bytes — PDFs carry timestamps/object numbers).
       expect(pairsOf(two.outline ?? [])).toEqual(pairsOf(one.outline ?? []));
-    }, 120_000);
+    });
   }, 120_000);
 
   it("should count bookmarks whose title is the literal endobj", async () => {

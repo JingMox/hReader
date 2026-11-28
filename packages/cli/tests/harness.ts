@@ -101,23 +101,14 @@ export const expectNoAnsi = (result: CliResult): void => {
  * Temp workspaces all go through `realpathSync`: macOS `$TMPDIR` is `/var/...` while the kernel returns
  * `/private/var/...` — without normalization, legal paths get judged `path_outside_workspace`.
  */
-export const withTempDir = async <T>(
-  run: (dir: string) => Promise<T>,
-  timeoutMs = 10_000,
-): Promise<T> => {
+export const withTempDir = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "hr-cli-")));
-  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    return await Promise.race([
-      run(dir),
-      new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => {
-          reject(new Error(`withTempDir did not finish within ${String(timeoutMs)}ms`));
-        }, timeoutMs);
-      }),
-    ]);
+    // No clock here: a hung body is bounded by vitest's testTimeout, and the
+    // dir stays alive for the body's whole run — deleting it mid-flight only
+    // cascaded the first failure into confusing secondary ones.
+    return await run(dir);
   } finally {
-    if (timer !== undefined) clearTimeout(timer);
     rmSync(dir, { recursive: true, force: true });
   }
 };

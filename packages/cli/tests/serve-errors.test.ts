@@ -55,7 +55,7 @@ describe("hr serve · port taken by someone else", () => {
       } finally {
         await running.stop();
       }
-    }, 30_000);
+    });
   });
 });
 
@@ -77,7 +77,7 @@ describe("hr serve · this home already has one running", () => {
       } finally {
         await running.stop();
       }
-    }, 30_000);
+    });
   });
 });
 
@@ -107,6 +107,6 @@ describe("hr serve · a daemon.json left behind by kill -9", () => {
       } finally {
         await running.stop();
       }
-    }, 30_000);
+    });
   });
 });
