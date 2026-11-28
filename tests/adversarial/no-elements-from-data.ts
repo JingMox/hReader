@@ -10,13 +10,17 @@
 //   2. the text nodes equal exactly the given data, in order.
 // It answers "did the payload stay text" end to end, not "was some pattern filtered".
 //
-// Failure taxonomy: a judgment throws an Error whose message names the violation
-// ("data rendered as …" or a text mismatch). A checker defect throws
+// Failure taxonomy: a judgment throws a ViolationError whose message names the
+// violation ("data rendered as …" or a text mismatch). A checker defect throws
 // `CheckerInternalError` — e.g. an element that exposes neither `attributes` nor
 // parse5 `attrs` (a getAttribute-only node cannot be enumerated for `on*`
-// handlers, so silence would pass `<b onmouseover=x>`), or any unexpected
-// exception inside the walk. An internal crash can therefore never be mistaken
-// for a detected violation — and a violation can never hide inside a crash.
+// handlers, so silence would pass `<b onmouseover=x>`). Every public checker
+// runs inside ONE outermost wrapper (`toCheckerError`): judgments and internal
+// diagnostics rethrow unchanged, errors thrown by caller-supplied functions are
+// boxed in CallerError and rethrown untouched, and ANY other thrown value —
+// a bug, a hostile getter/Proxy, an engine exception — becomes
+// CheckerInternalError. An internal crash can therefore never be mistaken for a
+// detected violation — and no raw error can ever escape a checker.
 
 /** One attribute as the checker needs it — DOM Attr, NamedNodeMap entries and parse5 attrs fit. */
 export interface DomAttrLike {
@@ -61,12 +65,51 @@ export class CheckerInternalError extends Error {
 }
 
 /** A deliberate judgment — kept distinct so the catch can tell violations from crashes. */
-class ViolationError extends Error {
+export class ViolationError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "ViolationError";
   }
 }
+
+/**
+ * Boxes an error thrown by a CALLER-SUPPLIED function (a locator) so the outer
+ * wrapper can recognize it and rethrow the ORIGINAL value untouched — a caller
+ * bug is not a checker defect and must never be relabeled as one.
+ */
+export class CallerError extends Error {
+  constructor(readonly error: unknown) {
+    super("caller-supplied error — boxed for passthrough");
+    this.name = "CallerError";
+  }
+}
+
+/**
+ * The single exit discipline every public checker shares. Rethrown unchanged:
+ * a boxed caller error ({@link CallerError} — unboxed), an internal diagnostic
+ * ({@link CheckerInternalError}) or a deliberate judgment ({@link ViolationError}).
+ * Anything else — a bug, a hostile thrown value, an engine exception — becomes
+ * `CheckerInternalError("<checker> failed internally")`, so no raw value can
+ * ever escape a checker.
+ */
+export const toCheckerError = (checkerName: string, error: unknown): never => {
+  let passthrough = false;
+  let value: unknown;
+  try {
+    if (error instanceof CallerError) {
+      value = error.error;
+      passthrough = true;
+    } else if (error instanceof CheckerInternalError || error instanceof ViolationError) {
+      value = error;
+      passthrough = true;
+    }
+  } catch {
+    // `instanceof` or the `.error` read on a hostile thrown Proxy can itself
+    // throw — the value stays unclassified and is wrapped below.
+  }
+  if (passthrough) throw value;
+  throw new CheckerInternalError(`${checkerName} failed internally`, { cause: error });
+};
 
 /** Tags whose mere presence under rendered data means the payload executed structural control. */
 const DANGEROUS_TAGS: ReadonlySet<string> = new Set([
@@ -196,23 +239,115 @@ const attributesOf = (node: DomNodeLike): { name: string; value: string }[] => {
 /**
  * Defensive bounds — a synthetic or hostile container may hand back cyclic,
  * self-referencing, or infinite `childNodes`; the walk must fail loud instead
- * of hanging or eating memory.
+ * of hanging or eating memory. Exported so tests can pin the production
+ * defaults without walking a 5M-node input; `diffStructure` shares them so the
+ * two checkers stay consistent.
  */
-const MAX_VISITED_NODES = 5_000_000;
-const MAX_CHILDREN_READ = 5_000_000;
+export const DEFAULT_MAX_VISITED_NODES = 5_000_000;
+export const DEFAULT_MAX_CHILDREN_READ = 5_000_000;
+
+/**
+ * Optional walk bounds for a checker call — every field falls back to the
+ * production default above when omitted, so a caller that passes nothing gets
+ * identical behavior. Exists so self-tests can prove the caps with small
+ * inputs instead of building 5M-node structures.
+ *
+ * A bound may only shrink: every provided field is validated at entry by
+ * {@link resolveWalkLimits} and must be an integer in [1, the default] —
+ * `0`, negatives, non-integers, `Infinity`, `NaN`, non-numbers like `"3"` or
+ * `null`, and values above the default all throw `CheckerInternalError`.
+ */
+export interface WalkLimits {
+  /** Nodes the walk may visit before throwing `CheckerInternalError`. */
+  readonly maxVisited?: number;
+  /** Children one `childNodes` may list before throwing `CheckerInternalError`. */
+  readonly maxChildren?: number;
+}
+
+/**
+ * Renders a rejected or caught value faithfully — quotes strings, keeps
+ * `NaN`/`Infinity` readable. NEVER throws: a value whose `toString` or
+ * `Symbol.toPrimitive` throws (or which `String()` cannot render at all)
+ * degrades to `"<unprintable>"`, and output is truncated past 200 characters.
+ */
+export const safeShow = (value: unknown): string => {
+  try {
+    const text = typeof value === "string" ? JSON.stringify(value) : String(value);
+    if (typeof text !== "string") return "<unprintable>";
+    return text.length > 200 ? `${text.slice(0, 200)}…` : text;
+  } catch {
+    return "<unprintable>";
+  }
+};
+
+/**
+ * The `.message` of a caught Error, or a rendered non-Error — never throws:
+ * `instanceof` and the `message` read run inside a guard, so a thrown Proxy or
+ * an Error with a hostile `message` getter degrades to `"<unprintable>"`.
+ */
+export const errorText = (error: unknown): string => {
+  try {
+    if (error instanceof Error) {
+      const message: unknown = error.message;
+      if (typeof message === "string") return message;
+    }
+  } catch {
+    return "<unprintable>";
+  }
+  return safeShow(error);
+};
+
+const checkLimit = (value: unknown, field: string, max: number): number => {
+  if (value === undefined) return max;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > max) {
+    throw new CheckerInternalError(
+      `limits.${field} must be an integer between 1 and ${String(max)} — got ${safeShow(value)}`,
+    );
+  }
+  return value;
+};
+
+/**
+ * Validates caller-supplied limits once at entry — see {@link WalkLimits} for
+ * the rule. Omitted fields (and an omitted argument) resolve to the production
+ * defaults, so `{}` is identical to passing nothing. Even READING a bound can
+ * throw (a hostile getter, a Proxy `get` trap): that failure is wrapped as
+ * `CheckerInternalError("limits could not be read: …")` too — never a raw
+ * escape outside the crash-wrapper contract.
+ */
+export const resolveWalkLimits = (limits?: WalkLimits): Required<WalkLimits> => {
+  let maxVisited: unknown;
+  let maxChildren: unknown;
+  try {
+    maxVisited = limits?.maxVisited;
+    maxChildren = limits?.maxChildren;
+  } catch (error) {
+    throw new CheckerInternalError(`limits could not be read: ${errorText(error)}`, {
+      cause: error,
+    });
+  }
+  return {
+    maxVisited: checkLimit(maxVisited, "maxVisited", DEFAULT_MAX_VISITED_NODES),
+    maxChildren: checkLimit(maxChildren, "maxChildren", DEFAULT_MAX_CHILDREN_READ),
+  };
+};
 
 /**
  * Reads an iterable of children into an array with a hard bound. `for..of`
  * terminates a generator cleanly on throw; a spread (`[...iterable]`) would
  * iterate forever on an infinite source.
  */
-const readChildren = (iterable: Iterable<DomNodeLike>, owner: string): DomNodeLike[] => {
+const readChildren = (
+  iterable: Iterable<DomNodeLike>,
+  owner: string,
+  maxChildren: number,
+): DomNodeLike[] => {
   const kids: DomNodeLike[] = [];
   for (const kid of iterable) {
     kids.push(kid);
-    if (kids.length > MAX_CHILDREN_READ) {
+    if (kids.length > maxChildren) {
       throw new CheckerInternalError(
-        `${owner} lists more than ${String(MAX_CHILDREN_READ)} children — refusing to continue`,
+        `${owner} lists more than ${String(maxChildren)} children — refusing to continue`,
       );
     }
   }
@@ -226,11 +361,16 @@ const readChildren = (iterable: Iterable<DomNodeLike>, owner: string): DomNodeLi
  * the container cannot be inspected, the tree is cyclic or oversized, or the walk
  * itself crashes.
  */
-const walkContainer = (container: DomContainerLike, expectedTexts: readonly string[]): void => {
+const walkContainer = (
+  container: DomContainerLike,
+  expectedTexts: readonly string[],
+  limits: Required<WalkLimits>,
+): void => {
+  const { maxVisited, maxChildren } = limits;
   const texts: string[] = [];
   const visited = new Set<DomNodeLike>();
   // An explicit stack, not recursion — corpus payloads nest thousands deep.
-  const stack = readChildren(container.childNodes, "the container").reverse();
+  const stack = readChildren(container.childNodes, "the container", maxChildren).reverse();
   while (stack.length > 0) {
     const node = stack.pop();
     if (node === undefined) break;
@@ -240,9 +380,9 @@ const walkContainer = (container: DomContainerLike, expectedTexts: readonly stri
       );
     }
     visited.add(node);
-    if (visited.size > MAX_VISITED_NODES) {
+    if (visited.size > maxVisited) {
       throw new CheckerInternalError(
-        `container exceeds ${String(MAX_VISITED_NODES)} visited nodes — refusing to continue`,
+        `container exceeds ${String(maxVisited)} visited nodes — refusing to continue`,
       );
     }
     if (node.nodeType === ELEMENT_NODE) {
@@ -287,6 +427,7 @@ const walkContainer = (container: DomContainerLike, expectedTexts: readonly stri
       const kids = readChildren(
         node.childNodes,
         `a <${node.tagName?.toLowerCase() ?? "unknown"}> node`,
+        maxChildren,
       );
       for (let i = kids.length - 1; i >= 0; i -= 1) {
         const kid = kids[i];
@@ -308,16 +449,25 @@ const walkContainer = (container: DomContainerLike, expectedTexts: readonly stri
   }
 };
 
+/**
+ * Public entry — same judgment as {@link walkContainer}, behind the single
+ * outermost wrapper every checker shares (see {@link toCheckerError}): a
+ * judgment or internal diagnostic is rethrown unchanged and ANY other thrown
+ * value becomes `CheckerInternalError` — no raw error can escape, whatever a
+ * hostile container, `expectedTexts` or `limits` does. `limits` may shrink the
+ * walk bounds for tests; omitted fields (or an omitted argument) keep the
+ * 5,000,000 production defaults. Validation runs once here, before the walk:
+ * a bound that would disable or widen a cap throws `CheckerInternalError`
+ * (see {@link WalkLimits}).
+ */
 export const assertNoElementsFromData = (
   container: DomContainerLike,
   expectedTexts: readonly string[],
+  limits?: WalkLimits,
 ): void => {
   try {
-    walkContainer(container, expectedTexts);
+    walkContainer(container, expectedTexts, resolveWalkLimits(limits));
   } catch (error) {
-    if (error instanceof ViolationError || error instanceof CheckerInternalError) throw error;
-    throw new CheckerInternalError("assertNoElementsFromData crashed internally", {
-      cause: error,
-    });
+    toCheckerError("assertNoElementsFromData", error);
   }
 };
