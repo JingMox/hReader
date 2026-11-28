@@ -28,10 +28,10 @@ export const packageAliases: Record<string, string> = Object.fromEntries(
 // misses worker RPC deadlines ("Timeout calling onTaskUpdate"). This is a throughput cap,
 // not a relaxed gate.
 const MAX_WORKERS = 2;
-// CLI-case timeouts are managed by tests/harness.ts itself: a 10s hard timeout per runCli plus a
-// 10s withTempDir backstop. The vitest default 5s sits below both guards, so under parallel load it
-// always fires first and buries a diagnosable failure under "Test timed out in 5000ms". 30s ≈ the
-// legal budget of ~3 CLI calls.
+// CLI cases bound each spawned process themselves (a 10s hard timeout per runCli in
+// tests/harness.ts); the test body as a whole is bounded only by this testTimeout. The vitest
+// default 5s sits below the per-process guard, so under parallel load it would fire first and bury
+// a diagnosable failure under "Test timed out in 5000ms". 30s ≈ the legal budget of ~3 CLI calls.
 const TEST_TIMEOUT_MS = 30_000;
 
 export const packageTest = {
