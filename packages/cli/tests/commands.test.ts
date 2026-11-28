@@ -66,16 +66,16 @@ describe("outlineCommand", () => {
     });
   });
 
-  it("should reject a handwritten document with needs_normalize (no silent empty outline)", async () => {
+  it("should answer blocks on a handwritten document instead of needs_normalize", async () => {
     const path = fileOf("o3.html", "<article><h2>标题</h2></article>");
 
-    // From the user's view an empty outline with no "why" reads as "the doc has no headings"; this must point at the only next step.
-    await expect(outlineCommand({ path, json: true })).rejects.toMatchObject({
-      code: "needs_normalize",
+    // Non-managed documents get the block list — `read`/`patch` keep the `needs_normalize`
+    // refusal for their node-id contract, but outline has a second addressing scheme now.
+    expect(jsonOf(await outlineCommand({ path, json: true }))).toMatchObject({
+      ok: true,
+      data: { blocks: [{ tag: "h2" }] },
     });
-    await expect(outlineCommand({ path, json: false })).rejects.toThrow(
-      /缺少 data-hr-id，先跑 hr normalize .*o3\.html --write/u,
-    );
+    expect(await outlineCommand({ path, json: false })).toContain("css:");
   });
 });
 
@@ -103,7 +103,7 @@ describe("readCommand", () => {
     ).rejects.toMatchObject({ code: "invalid_max_bytes" });
   });
 
-  it("should reject a document without any ids (needs_normalize, same code as outline)", async () => {
+  it("should reject a document without any ids (needs_normalize for the node-id path)", async () => {
     const path = fileOf("r4.html", "<article><p>x</p></article>");
     await expect(
       readCommand({ path, target: "p", maxBytes: undefined, json: true }),

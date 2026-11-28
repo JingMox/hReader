@@ -1,11 +1,20 @@
 // This layer: `hr outline` (read file -> preflight -> parse -> outline -> text/JSON); no argument checks, no exit codes.
 // Diagnostics are visible in both modes: inside the envelope under `--json`, via `warn` in human mode (SKILL.md: headings without ids appear as warnings on stderr).
+// The managed-document path is frozen byte-identical; non-managed documents skip the id preflight
+// (their contract is the block address, not `data-hr-id`) and gain the `blocks`/`blocksHint` tail.
 
-import { buildOutline, parseHtml } from "@hreader/core";
+import { buildOutline, classifyDocument, outlineBlocksOf, parseHtml } from "@hreader/core";
 
 import { assertIsDocument, assertNormalized, assertUniqueIds } from "../document-normalize";
 import { readTextFile } from "../input";
-import { dataOutline, humanDiagnostic, humanOutline, jsonOk } from "../output";
+import {
+  dataOutline,
+  dataOutlineBlocks,
+  humanBlocks,
+  humanDiagnostic,
+  humanOutline,
+  jsonOk,
+} from "../output";
 
 export interface OutlineInput {
   readonly path: string;
@@ -17,7 +26,15 @@ export interface OutlineInput {
 }
 
 export const outlineCommand = async (input: OutlineInput): Promise<string> => {
-  const parsed = parseHtml(await readTextFile(input.path));
+  const text = await readTextFile(input.path);
+  const parsed = parseHtml(text);
+  if (classifyDocument(parsed).cls !== "managed") {
+    const outline = buildOutline(parsed);
+    const part = outlineBlocksOf(parsed, text);
+    if (input.json) return jsonOk(dataOutlineBlocks(outline, part));
+    for (const diagnostic of outline.diagnostics) input.warn?.(humanDiagnostic(diagnostic));
+    return `${humanOutline(outline, input.displayPath ?? input.path)}${humanBlocks(part)}`;
+  }
   assertIsDocument(parsed, input.path);
   assertUniqueIds(parsed, input.path);
   assertNormalized(parsed, input.path);

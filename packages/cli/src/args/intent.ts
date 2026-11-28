@@ -41,13 +41,19 @@ export type Intent =
   | ({
       readonly kind: "read";
       readonly path: string;
+      /** The `<nodeId|selector>` positional — `""` when `--address` is the target. */
       readonly target: string;
+      /** `--address` verbatim (`css:<path>@<fingerprint>`); `undefined` when the positional is the target. */
+      readonly address: string | undefined;
       readonly maxBytes: number | undefined;
     } & Common)
   | ({
       readonly kind: "patch";
       readonly path: string;
+      /** The `<nodeId|selector>` positional — `""` when `--address` is the target. */
       readonly nodeId: string;
+      /** `--address` verbatim; `undefined` when the positional is the target. `append` never rides along (intent layer refused it). */
+      readonly address: string | undefined;
       readonly action: PatchAction;
       readonly html: HtmlSource | undefined;
     } & Common)

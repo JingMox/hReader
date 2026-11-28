@@ -44,7 +44,6 @@ describe("schema boundary · types and missing fields", () => {
     ["hr_create_doc", { filePath: "a.html" }, "title"],
     ["hr_outline", { filePath: 42 }, "filePath"],
     ["hr_read_node", { filePath: "doc.html", nodeId: "" }, "nodeId"],
-    ["hr_read_node", { filePath: "doc.html" }, "nodeId"],
     ["hr_patch_node", { filePath: "doc.html", nodeId: "p-1", action: "explode" }, "action"],
     ["hr_apply_style", { filePath: "doc.html", visualId: 7 }, "visualId"],
     ["hr_import_doc", { filePath: "doc.html", kind: "bogus" }, "kind"],
@@ -63,6 +62,29 @@ describe("schema boundary · types and missing fields", () => {
     expect(result.isError).toBe(true);
     expect(result.text).toContain("-32602");
     expect(result.text).toContain(field);
+  });
+
+  // `nodeId` went optional when `address` became a legal target: neither-given is now a
+  // call-layer `invalid_input`, not a schema -32602 (no single required key to name).
+  it("should answer hr_read_node with neither nodeId nor address via invalid_input", async () => {
+    const result = await call("hr_read_node", { filePath: "doc.html" });
+
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("invalid_input");
+    expect(result.text).toContain("需要 nodeId 或 address");
+    expect(result.text).not.toContain("-32602");
+  });
+
+  it("should answer hr_patch_node with neither nodeId nor address via invalid_input", async () => {
+    const result = await call("hr_patch_node", {
+      filePath: "doc.html",
+      action: "delete",
+      htmlContent: "",
+    });
+
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("invalid_input");
+    expect(result.text).toContain("需要 nodeId 或 address");
   });
 
   it("should strip unknown extra fields instead of rejecting them (lenient zod)", async () => {

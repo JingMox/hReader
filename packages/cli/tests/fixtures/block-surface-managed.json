@@ -1,0 +1,258 @@
+{
+  "docs": [
+    {
+      "name": "annotated",
+      "html": "<!doctype html>\n<html lang=\"zh\">\n<head><meta charset=\"utf-8\"><title>草案</title></head>\n<body>\n<article data-hr-id=\"post\">\n<script id=\"hr-meta\" type=\"application/json\">{\"version\":\"1.0\",\"style\":{\"visual\":\"atelier-editorial\",\"tone\":\"feynman-tech\"},\"annotations\":[{\"id\":\"ann-01\",\"nodeId\":\"p-1\",\"targetId\":\"p-1\",\"anchor\":{\"exact\":\"旧结论\"},\"comment\":\"换成新数据\",\"status\":\"pending_ai\",\"createdAt\":\"2026-11-12T14:30:00Z\"}]}</script>\n<h1 data-hr-id=\"h1\">标题</h1>\n<section data-hr-id=\"s1\"><p data-hr-id=\"p-1\">正文</p></section>\n</article>\n</body>\n</html>\n",
+      "calls": [
+        {
+          "args": ["outline", "doc.html"],
+          "code": 0,
+          "stdout": "- h1  标题  (2w)\n- s1    (2w)\n",
+          "stderr": ""
+        },
+        {
+          "args": ["outline", "doc.html", "--json"],
+          "code": 0,
+          "stdout": "{\"ok\":true,\"data\":{\"nodes\":[{\"id\":\"h1\",\"tag\":\"h1\",\"level\":1,\"text\":\"标题\",\"wordCount\":2,\"children\":[]},{\"id\":\"s1\",\"tag\":\"section\",\"level\":0,\"text\":\"\",\"wordCount\":2,\"children\":[]}],\"pendingAnnotations\":[{\"id\":\"ann-01\",\"targetId\":\"p-1\",\"comment\":\"换成新数据\"}],\"wordCount\":4,\"diagnostics\":[]}}\n",
+          "stderr": ""
+        },
+        {
+          "args": ["read", "doc.html", "p-1"],
+          "code": 0,
+          "stdout": "<p data-hr-id=\"p-1\">正文</p>\n",
+          "stderr": ""
+        },
+        {
+          "args": ["read", "doc.html", "p-1", "--json"],
+          "code": 0,
+          "stdout": "{\"ok\":true,\"data\":{\"html\":\"<p data-hr-id=\\\"p-1\\\">正文</p>\",\"ids\":[\"p-1\"],\"truncated\":false,\"diagnostics\":[]}}\n",
+          "stderr": ""
+        },
+        {
+          "args": ["patch", "doc.html", "p-1", "--action", "replace", "--html", "<p>换代正文</p>"],
+          "code": 0,
+          "stdout": "patched doc.html (569 bytes, +0)\n",
+          "stderr": ""
+        },
+        {
+          "args": [
+            "patch",
+            "doc.html",
+            "p-1",
+            "--action",
+            "replace",
+            "--html",
+            "<p>换代正文</p>",
+            "--json"
+          ],
+          "code": 0,
+          "stdout": "{\"ok\":true,\"data\":{\"path\":\"<WS>/doc.html\",\"bytes\":569,\"newIds\":[],\"changed\":true,\"historyPath\":\"<WS>/.hreader/history/d2a835c324904d890ba8f5cca43a4df0ecde04d1/<SNAP>\"}}\n",
+          "stderr": ""
+        }
+      ]
+    },
+    {
+      "name": "nested",
+      "html": "<!doctype html>\n<html><head><title>嵌套</title></head><body>\n<article data-hr-id=\"root\">\n<h1 data-hr-id=\"h1\">顶层</h1>\n<section data-hr-id=\"s1\">\n<h2 data-hr-id=\"h2a\">一节</h2>\n<p data-hr-id=\"p1\">一段</p>\n<ul data-hr-id=\"u1\"><li data-hr-id=\"l1\">甲</li><li data-hr-id=\"l2\">乙</li></ul>\n</section>\n<section data-hr-id=\"s2\">\n<h2 data-hr-id=\"h2b\">二节</h2>\n<blockquote data-hr-id=\"q1\">引文 <b>加重</b></blockquote>\n</section>\n</article>\n</body></html>\n",
+      "calls": [
+        {
+          "args": ["outline", "doc.html"],
+          "code": 0,
+          "stdout": "- h1  顶层  (2w)\n- s1  一节  (6w)\n  - h2a  一节  (2w)\n- s2  二节  (6w)\n  - h2b  二节  (2w)\n",
+          "stderr": ""
+        },
+        {
+          "args": ["outline", "doc.html", "--json"],
+          "code": 0,
+          "stdout": "{\"ok\":true,\"data\":{\"nodes\":[{\"id\":\"h1\",\"tag\":\"h1\",\"level\":1,\"text\":\"顶层\",\"wordCount\":2,\"children\":[]},{\"id\":\"s1\",\"tag\":\"section\",\"level\":2,\"text\":\"一节\",\"wordCount\":6,\"children\":[{\"id\":\"h2a\",\"tag\":\"h2\",\"level\":2,\"text\":\"一节\",\"wordCount\":2,\"children\":[]}]},{\"id\":\"s2\",\"tag\":\"section\",\"level\":2,\"text\":\"二节\",\"wordCount\":6,\"children\":[{\"id\":\"h2b\",\"tag\":\"h2\",\"level\":2,\"text\":\"二节\",\"wordCount\":2,\"children\":[]}]}],\"pendingAnnotations\":[],\"wordCount\":14,\"diagnostics\":[]}}\n",
+          "stderr": ""
+        },
+        {
+          "args": ["read", "doc.html", "u1"],
+          "code": 0,
+          "stdout": "<ul data-hr-id=\"u1\"><li data-hr-id=\"l1\">甲</li><li data-hr-id=\"l2\">乙</li></ul>\n",
+          "stderr": ""
+        },
+        {
+          "args": ["read", "doc.html", "u1", "--json"],
+          "code": 0,
+          "stdout": "{\"ok\":true,\"data\":{\"html\":\"<ul data-hr-id=\\\"u1\\\"><li data-hr-id=\\\"l1\\\">甲</li><li data-hr-id=\\\"l2\\\">乙</li></ul>\",\"ids\":[\"u1\",\"l1\",\"l2\"],\"truncated\":false,\"diagnostics\":[]}}\n",
+          "stderr": ""
+        },
+        {
+          "args": [
+            "patch",
+            "doc.html",
+            "u1",
+            "--action",
+            "replace",
+            "--html",
+            "<ul><li>丙</li></ul>"
+          ],
+          "code": 0,
+          "stdout": "patched doc.html (444 bytes, +1 ids: hr-890671b1)\n",
+          "stderr": ""
+        },
+        {
+          "args": [
+            "patch",
+            "doc.html",
+            "u1",
+            "--action",
+            "replace",
+            "--html",
+            "<ul><li>丙</li></ul>",
+            "--json"
+          ],
+          "code": 0,
+          "stdout": "{\"ok\":true,\"data\":{\"path\":\"<WS>/doc.html\",\"bytes\":444,\"newIds\":[\"hr-890671b1\"],\"changed\":true,\"historyPath\":\"<WS>/.hreader/history/d2a835c324904d890ba8f5cca43a4df0ecde04d1/<SNAP>\"}}\n",
+          "stderr": ""
+        }
+      ]
+    },
+    {
+      "name": "table",
+      "html": "<!doctype html>\n<html><head><title>表格</title></head><body>\n<article data-hr-id=\"root\">\n<h1 data-hr-id=\"h1\">含表文档 🚀</h1>\n<p data-hr-id=\"p1\">前导语<strong>重点</strong>，with English.</p>\n<table data-hr-id=\"t1\"><thead data-hr-id=\"th1\"><tr data-hr-id=\"tr1\"><th data-hr-id=\"c1\">列</th></tr></thead><tbody data-hr-id=\"tb1\"><tr data-hr-id=\"tr2\"><td data-hr-id=\"d1\">值</td></tr></tbody></table>\n<pre data-hr-id=\"pre1\">code &lt;tag&gt;</pre>\n</article></body></html>\n",
+      "calls": [
+        {
+          "args": ["outline", "doc.html"],
+          "code": 0,
+          "stdout": "- h1  含表文档 🚀  (4w)\n",
+          "stderr": ""
+        },
+        {
+          "args": ["outline", "doc.html", "--json"],
+          "code": 0,
+          "stdout": "{\"ok\":true,\"data\":{\"nodes\":[{\"id\":\"h1\",\"tag\":\"h1\",\"level\":1,\"text\":\"含表文档 🚀\",\"wordCount\":4,\"children\":[]}],\"pendingAnnotations\":[],\"wordCount\":15,\"diagnostics\":[]}}\n",
+          "stderr": ""
+        },
+        {
+          "args": ["read", "doc.html", "t1"],
+          "code": 0,
+          "stdout": "<table data-hr-id=\"t1\"><thead data-hr-id=\"th1\"><tr data-hr-id=\"tr1\"><th data-hr-id=\"c1\">列</th></tr></thead><tbody data-hr-id=\"tb1\"><tr data-hr-id=\"tr2\"><td data-hr-id=\"d1\">值</td></tr></tbody></table>\n",
+          "stderr": ""
+        },
+        {
+          "args": ["read", "doc.html", "t1", "--json"],
+          "code": 0,
+          "stdout": "{\"ok\":true,\"data\":{\"html\":\"<table data-hr-id=\\\"t1\\\"><thead data-hr-id=\\\"th1\\\"><tr data-hr-id=\\\"tr1\\\"><th data-hr-id=\\\"c1\\\">列</th></tr></thead><tbody data-hr-id=\\\"tb1\\\"><tr data-hr-id=\\\"tr2\\\"><td data-hr-id=\\\"d1\\\">值</td></tr></tbody></table>\",\"ids\":[\"t1\",\"th1\",\"tr1\",\"c1\",\"tb1\",\"tr2\",\"d1\"],\"truncated\":false,\"diagnostics\":[]}}\n",
+          "stderr": ""
+        },
+        {
+          "args": ["patch", "doc.html", "p1", "--action", "replace", "--html", "<p>新前导</p>"],
+          "code": 0,
+          "stdout": "patched doc.html (442 bytes, +0)\n",
+          "stderr": ""
+        },
+        {
+          "args": [
+            "patch",
+            "doc.html",
+            "p1",
+            "--action",
+            "replace",
+            "--html",
+            "<p>新前导</p>",
+            "--json"
+          ],
+          "code": 0,
+          "stdout": "{\"ok\":true,\"data\":{\"path\":\"<WS>/doc.html\",\"bytes\":442,\"newIds\":[],\"changed\":true,\"historyPath\":\"<WS>/.hreader/history/d2a835c324904d890ba8f5cca43a4df0ecde04d1/<SNAP>\"}}\n",
+          "stderr": ""
+        }
+      ]
+    },
+    {
+      "name": "minimal",
+      "html": "<article data-hr-id=\"a\"><p data-hr-id=\"p\">x</p></article>\n",
+      "calls": [
+        {
+          "args": ["outline", "doc.html"],
+          "code": 0,
+          "stdout": "（没有标题）\n本文没有标题；用 hr read doc.html <nodeId|selector> 取内容\n",
+          "stderr": ""
+        },
+        {
+          "args": ["outline", "doc.html", "--json"],
+          "code": 0,
+          "stdout": "{\"ok\":true,\"data\":{\"nodes\":[],\"pendingAnnotations\":[],\"wordCount\":1,\"diagnostics\":[]}}\n",
+          "stderr": ""
+        },
+        {
+          "args": ["read", "doc.html", "p"],
+          "code": 0,
+          "stdout": "<p data-hr-id=\"p\">x</p>\n",
+          "stderr": ""
+        },
+        {
+          "args": ["read", "doc.html", "p", "--json"],
+          "code": 0,
+          "stdout": "{\"ok\":true,\"data\":{\"html\":\"<p data-hr-id=\\\"p\\\">x</p>\",\"ids\":[\"p\"],\"truncated\":false,\"diagnostics\":[]}}\n",
+          "stderr": ""
+        },
+        {
+          "args": ["patch", "doc.html", "p", "--action", "replace", "--html", "<p>y</p>"],
+          "code": 0,
+          "stdout": "patched doc.html (58 bytes, +0)\n",
+          "stderr": ""
+        },
+        {
+          "args": ["patch", "doc.html", "p", "--action", "replace", "--html", "<p>y</p>", "--json"],
+          "code": 0,
+          "stdout": "{\"ok\":true,\"data\":{\"path\":\"<WS>/doc.html\",\"bytes\":58,\"newIds\":[],\"changed\":true,\"historyPath\":\"<WS>/.hreader/history/d2a835c324904d890ba8f5cca43a4df0ecde04d1/<SNAP>\"}}\n",
+          "stderr": ""
+        }
+      ]
+    },
+    {
+      "name": "meta-empty",
+      "html": "<!doctype html>\n<html><head><title>空批注</title><style id=\"hr-theme\">:root{color-scheme:light}</style></head><body>\n<article data-hr-id=\"doc\">\n<script id=\"hr-meta\" type=\"application/json\">{\"version\":\"1.0\",\"annotations\":[]}</script>\n<h1 data-hr-id=\"h1\">第一章</h1>\n<h2 data-hr-id=\"h2a\">一节</h2>\n<p data-hr-id=\"p1\">正文一</p>\n<h2 data-hr-id=\"h2b\">二节</h2>\n<dl data-hr-id=\"dl1\"><dt data-hr-id=\"dt1\">术语</dt><dd data-hr-id=\"dd1\">定义</dd></dl>\n</article>\n</body></html>\n",
+      "calls": [
+        {
+          "args": ["outline", "doc.html"],
+          "code": 0,
+          "stdout": "- h1  第一章  (3w)\n  - h2a  一节  (2w)\n  - h2b  二节  (2w)\n",
+          "stderr": ""
+        },
+        {
+          "args": ["outline", "doc.html", "--json"],
+          "code": 0,
+          "stdout": "{\"ok\":true,\"data\":{\"nodes\":[{\"id\":\"h1\",\"tag\":\"h1\",\"level\":1,\"text\":\"第一章\",\"wordCount\":3,\"children\":[{\"id\":\"h2a\",\"tag\":\"h2\",\"level\":2,\"text\":\"一节\",\"wordCount\":2,\"children\":[]},{\"id\":\"h2b\",\"tag\":\"h2\",\"level\":2,\"text\":\"二节\",\"wordCount\":2,\"children\":[]}]}],\"pendingAnnotations\":[],\"wordCount\":14,\"diagnostics\":[]}}\n",
+          "stderr": ""
+        },
+        {
+          "args": ["read", "doc.html", "dl1"],
+          "code": 0,
+          "stdout": "<dl data-hr-id=\"dl1\"><dt data-hr-id=\"dt1\">术语</dt><dd data-hr-id=\"dd1\">定义</dd></dl>\n",
+          "stderr": ""
+        },
+        {
+          "args": ["read", "doc.html", "dl1", "--json"],
+          "code": 0,
+          "stdout": "{\"ok\":true,\"data\":{\"html\":\"<dl data-hr-id=\\\"dl1\\\"><dt data-hr-id=\\\"dt1\\\">术语</dt><dd data-hr-id=\\\"dd1\\\">定义</dd></dl>\",\"ids\":[\"dl1\",\"dt1\",\"dd1\"],\"truncated\":false,\"diagnostics\":[]}}\n",
+          "stderr": ""
+        },
+        {
+          "args": ["patch", "doc.html", "dd1", "--action", "replace", "--html", "<dd>新定义</dd>"],
+          "code": 0,
+          "stdout": "patched doc.html (490 bytes, +0)\n",
+          "stderr": ""
+        },
+        {
+          "args": [
+            "patch",
+            "doc.html",
+            "dd1",
+            "--action",
+            "replace",
+            "--html",
+            "<dd>新定义</dd>",
+            "--json"
+          ],
+          "code": 0,
+          "stdout": "{\"ok\":true,\"data\":{\"path\":\"<WS>/doc.html\",\"bytes\":490,\"newIds\":[],\"changed\":true,\"historyPath\":\"<WS>/.hreader/history/d2a835c324904d890ba8f5cca43a4df0ecde04d1/<SNAP>\"}}\n",
+          "stderr": ""
+        }
+      ]
+    }
+  ]
+}

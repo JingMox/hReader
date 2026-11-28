@@ -26,11 +26,11 @@ pnpm -C packages/mcp-server build
 
 | Tool                    | Purpose                                                     |
 | ----------------------- | ----------------------------------------------------------- |
-| `hr_outline`            | Inspect compact heading/node IDs, word counts & annotations (`pendingAnnotations` for hr-meta, `sidecarAnnotations` for the `.hreader/annotations/` store — absent when the doc has none) |
-| `hr_read_node`          | Read a single subtree by CSS selector or `data-hr-id`       |
+| `hr_outline`            | Inspect compact heading/node IDs, word counts & annotations (`pendingAnnotations` for hr-meta, `sidecarAnnotations` for the `.hreader/annotations/` store — absent when the doc has none); on non-managed documents it also returns `blocks` (block addresses, see below) or `blocksHint` |
+| `hr_read_node`          | Read a single subtree by CSS selector, `data-hr-id`, or a block `address` (exactly one of `nodeId` / `address`) |
 | `hr_create_doc`         | Create a new semantic HTML document inside `--workspace`; optional `kind` (`note` / `report` / `minutes` / `brief` / `slides`) starts from that kind's skeleton |
 | `hr_import_doc`         | Convert foreign HTML (saved pages, scripted decks) into a managed `*.hr.html` document; the report lists what was stripped |
-| `hr_patch_node`         | Atomic `replace`, `insert_before`, `insert_after`, `append`, or `delete`; layout problems in the fragment come back as `warnings` |
+| `hr_patch_node`         | Atomic `replace`, `insert_before`, `insert_after`, `append`, or `delete`; layout problems in the fragment come back as `warnings`; `address` targets a block on any HTML (`append` is not allowed there) |
 | `hr_apply_style`        | Apply visual theme CSS or check tone / forbidden words      |
 | `hr_resolve_annotation` | Mark reader annotations resolved / replied (hr-meta first, sidecar fallback; the reply carries `source`) |
 | `hr_list_annotations`   | List merged hr-meta + sidecar annotations: `filePath` for one doc, omitted for a bounded workspace scan (≤500 docs / ≤1000 entries, `truncated` flag); `status` filters `pending` / `resolved` / `all` |
@@ -44,6 +44,16 @@ pnpm -C packages/mcp-server build
 | `hr_undo`               | Roll back the previous write snapshot                       |
 
 Prompts exported: `use-hreader-style`, `extract-template` (reads 1–5 sample pages, derives shared `style.css`/`guide.md` rules, then calls `hr_save_template`).
+
+### Editing Any HTML by Block Address
+
+Managed documents are not the only editable kind: any HTML page — including a foreign document without a single `data-hr-id` — exposes leaf blocks (paragraphs, headings, list items, cells, …) under stable addresses of the form `css:<selector-path>@<fingerprint>`. The flow is the same outline → read → patch loop, with `address` replacing `nodeId`:
+
+1. `hr_outline` on a non-managed document adds `blocks: [{ address, tag, textPreview }]` in document order (capped at 2000 entries, then `blocksTruncated: true`). Managed documents keep their original payload; script-rendered pages return `blocksHint` instead — their real source is the script that generates the body, which is what you should edit.
+2. `hr_read_node { filePath, address }` returns the block's `outerHTML` (the `nodeId`/`address` pair is exactly-one; both or neither is `invalid_input`).
+3. `hr_patch_node { filePath, address, action }` writes through the usual pipeline (lock, snapshot, `hr_undo`): `replace` / `delete` / `insert_before` / `insert_after` — `append` is `invalid_input` since a leaf block has no children. The result carries the new block's `address` (`null` after `delete`); a write can invalidate the old address, so use the returned one or re-outline for follow-up edits. A document that changed under the address fails with `target_moved`.
+
+The CLI mirrors the same surface: `hr outline <file>` prints the block list after the outline (`--json` adds the same keys), and `hr read`/`hr patch` take `--address <addr>` in place of the `<nodeId|selector>` positional.
 
 ### Document Permissions (read-only for agents)
 

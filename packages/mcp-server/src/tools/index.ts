@@ -32,7 +32,7 @@ const registerReadingTools = (server: McpServer): void => {
     {
       title: "读文档大纲",
       description:
-        "写稿前先看结构：返回标题层级、每节字数与未处理的批注。不知道文档里有什么、或要挑一个节点改时先调它",
+        "写稿前先看结构：返回标题层级、每节字数与未处理的批注；外来/未规范化文档另给 blocks 块地址列表（配 hr_read_node/hr_patch_node 的 address 用）。不知道文档里有什么、或要挑一个节点改时先调它",
       inputSchema: outlineShape,
     },
     outlineCall,
@@ -42,7 +42,7 @@ const registerReadingTools = (server: McpServer): void => {
     {
       title: "读单个节点",
       description:
-        "按 `hr_outline` 给的 nodeId 取那一块的真实 HTML（含批注）。要改某段正文前先用它看清现状，别凭大纲猜",
+        "按 `hr_outline` 给的 nodeId 取那一块的真实 HTML（含批注）；外来文档传 blocks 里的 address 也一样读（与 nodeId 二选一）。要改某段正文前先用它看清现状，别凭大纲猜",
       inputSchema: readNodeShape,
     },
     readNodeCall,
@@ -85,7 +85,7 @@ const registerEditingTools = (server: McpServer): void => {
     {
       title: "改一个节点",
       description:
-        "对某个节点做 replace/insert_before/insert_after/append/delete。要动正文时用它，别整篇重写；写盘走原子替换并留 undo 快照。返回里的 warnings 含排版约束问题（组件结构不对、内联 style），看到就再 patch 一次改掉",
+        "对某个节点做 replace/insert_before/insert_after/append/delete；外来文档可用 blocks 的 address 定位（与 nodeId 二选一，address 不支持 append）。要动正文时用它，别整篇重写；写盘走原子替换并留 undo 快照。返回里的 warnings 含排版约束问题（组件结构不对、内联 style），看到就再 patch 一次改掉",
       inputSchema: patchNodeShape,
     },
     patchNodeCall,

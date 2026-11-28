@@ -8,12 +8,23 @@ export { locateTarget, patchTargetIdOf } from "./locate";
 export type { LocatedTarget } from "./locate";
 export { applyPatch, parseFragment } from "./patch-node";
 export type { PatchAction, PatchOutcome, PatchRequest } from "./patch-node";
-export { applyBlockPatch, listBlocks, resolveAddress } from "./block-address";
+export {
+  ADDRESS_LIMIT,
+  applyBlockPatch,
+  BLOCKS_OUTLINE_LIMIT,
+  listBlocks,
+  outlineBlocksOf,
+  readBlock,
+  resolveAddress,
+} from "./block-address";
 export type {
   BlockAction,
   BlockInfo,
   BlockPatchOutcome,
   BlockPatchRequest,
+  OutlineBlock,
+  OutlineBlocks,
+  ReadBlockResult,
   ResolveResult,
 } from "./block-address";
 export { patchBlock } from "./patch-block";

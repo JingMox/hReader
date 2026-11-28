@@ -10,6 +10,7 @@ import { join, resolve } from "node:path";
 import {
   buildOutline,
   nodePatchDeps,
+  outlineBlocksOf,
   parseHtml,
   serializeSidecarFile,
   type SidecarAnnotation,
@@ -100,11 +101,22 @@ describe("hr_outline · byte-identical without a sidecar store", () => {
     expect(payloadOf(result)["sidecarDiagnostics"]).toBeUndefined();
   });
 
-  it("should serialize a foreign doc identically too", async () => {
+  it("should serialize a foreign doc as buildOutline plus the additive blocks block", async () => {
     await writeRaw("foreign.html", FOREIGN_DOC);
     const result = await outlineOf("foreign.html");
 
-    expect(textOf(result)).toBe(JSON.stringify(buildOutline(parseHtml(FOREIGN_DOC)), null, 2));
+    // Foreign pages are exactly the documents the `blocks` surface addresses: the pinned
+    // baseline is `buildOutline` plus `outlineBlocksOf`'s additive keys, nothing else.
+    expect(textOf(result)).toBe(
+      JSON.stringify(
+        {
+          ...buildOutline(parseHtml(FOREIGN_DOC)),
+          ...outlineBlocksOf(parseHtml(FOREIGN_DOC), FOREIGN_DOC),
+        },
+        null,
+        2,
+      ),
+    );
   });
 });
 
@@ -429,7 +441,16 @@ describe("hr_outline · .hreader/** docs", () => {
     const result = await outlineOf(".hreader/history/deadbeef/snap.html");
 
     expect(isErrorResultOf(result)).toBe(false);
-    expect(textOf(result)).toBe(JSON.stringify(buildOutline(parseHtml(FOREIGN_DOC)), null, 2));
+    expect(textOf(result)).toBe(
+      JSON.stringify(
+        {
+          ...buildOutline(parseHtml(FOREIGN_DOC)),
+          ...outlineBlocksOf(parseHtml(FOREIGN_DOC), FOREIGN_DOC),
+        },
+        null,
+        2,
+      ),
+    );
     expect(payloadOf(result)["sidecarAnnotations"]).toBeUndefined();
   });
 
@@ -444,7 +465,16 @@ describe("hr_outline · .hreader/** docs", () => {
     const result = await outlineOf(".hreader/templates/base/index.html");
 
     expect(isErrorResultOf(result)).toBe(false);
-    expect(textOf(result)).toBe(JSON.stringify(buildOutline(parseHtml(FOREIGN_DOC)), null, 2));
+    expect(textOf(result)).toBe(
+      JSON.stringify(
+        {
+          ...buildOutline(parseHtml(FOREIGN_DOC)),
+          ...outlineBlocksOf(parseHtml(FOREIGN_DOC), FOREIGN_DOC),
+        },
+        null,
+        2,
+      ),
+    );
   });
 
   it("should fold a realpath failure inside the sidecar lookup into the error path", async () => {

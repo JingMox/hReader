@@ -18,14 +18,26 @@ export { buildOutline, locateTarget, patchTargetIdOf, readNode } from "./ops";
 export type { LocatedTarget, Outline, OutlineNode, PendingAnnotation, ReadNodeResult } from "./ops";
 export { applyPatch, parseFragment } from "./ops";
 export type { PatchAction, PatchOutcome, PatchRequest } from "./ops";
-export { applyBlockPatch, listBlocks, patchBlock, resolveAddress } from "./ops";
+export {
+  ADDRESS_LIMIT,
+  applyBlockPatch,
+  BLOCKS_OUTLINE_LIMIT,
+  listBlocks,
+  outlineBlocksOf,
+  patchBlock,
+  readBlock,
+  resolveAddress,
+} from "./ops";
 export type {
   BlockAction,
   BlockInfo,
   BlockPatchOutcome,
   BlockPatchRequest,
+  OutlineBlock,
+  OutlineBlocks,
   PatchBlockInput,
   PatchBlockResult,
+  ReadBlockResult,
   ResolveResult,
 } from "./ops";
 export {

@@ -9,6 +9,7 @@ import {
   buildOutline,
   docRelocatorOf,
   nodePatchDeps,
+  outlineBlocksOf,
   parseHtml,
   readAnnotations,
   readSidecarFile,
@@ -93,5 +94,9 @@ export const outlineCall = (args: OutlineArgs): Promise<CallToolResult> =>
     const target = documentTargetOf(args.filePath, process.cwd());
     const text = await readInsideWorkspace(target);
     const sidecar = await sidecarPartOf(target, text);
-    return okResult({ ...buildOutline(parseHtml(text)), ...sidecar });
+    const parsed = parseHtml(text);
+    // `outlineBlocksOf` is `{}` on managed documents — their payload stays byte-identical;
+    // on normalizable/foreign documents it adds `blocks` (or `blocksHint` on
+    // script-rendered pages), the address surface `hr_read_node`/`hr_patch_node` consume.
+    return okResult({ ...buildOutline(parsed), ...sidecar, ...outlineBlocksOf(parsed, text) });
   });

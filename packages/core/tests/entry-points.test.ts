@@ -25,7 +25,9 @@ describe("package public surfaces", () => {
 });
 
 const PUBLIC = [
+  "ADDRESS_LIMIT",
   "ANCHOR_LIMITS",
+  "BLOCKS_OUTLINE_LIMIT",
   "BUILTIN_STYLES",
   "COMPONENT_RULES",
   "DEFAULT_DOC_KIND",
@@ -115,6 +117,7 @@ const PUBLIC = [
   "nodeTemplateDeps",
   "normalizeFile",
   "normalizeTag",
+  "outlineBlocksOf",
   "paramOf",
   "parseDocMetaFile",
   "parseFragment",
@@ -126,6 +129,7 @@ const PUBLIC = [
   "patchTargetIdOf",
   "projectStylePath",
   "readAnnotations",
+  "readBlock",
   "readDocGrant",
   "readDocMetaFile",
   "readGlobalModes",
