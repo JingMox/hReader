@@ -10,6 +10,8 @@ export interface Raw {
   readonly tags: readonly string[];
   /** Every `--untag` occurrence in order. */
   readonly untags: readonly string[];
+  /** Every `--address` occurrence in order — declared `multiple` so a repeat reaches the intent layer as a usage error instead of silently keeping the last. */
+  readonly addresses: readonly string[];
   readonly positionals: readonly string[];
 }
 
@@ -18,6 +20,7 @@ type Tokenized =
 
 const OPTION_SPECS = {
   action: { type: "string" },
+  address: { type: "string", multiple: true },
   "allow-host": { type: "string", multiple: true },
   "app-dir": { type: "string" },
   "base-url": { type: "string" },
@@ -96,6 +99,7 @@ export const tokenize = (argv: readonly string[]): Tokenized => {
   const allowHosts: string[] = [];
   const tags: string[] = [];
   const untags: string[] = [];
+  const addresses: string[] = [];
   for (const token of tokens) {
     if (token.kind !== "option") continue;
     const spec = specMap.get(token.name);
@@ -111,6 +115,7 @@ export const tokenize = (argv: readonly string[]): Tokenized => {
       if (token.name === "allow-host") allowHosts.push(token.value);
       if (token.name === "tag") tags.push(token.value);
       if (token.name === "untag") untags.push(token.value);
+      if (token.name === "address") addresses.push(token.value);
       continue;
     }
     if (token.value !== undefined) {
@@ -123,7 +128,10 @@ export const tokenize = (argv: readonly string[]): Tokenized => {
     }
     switches.add(flag);
   }
-  return { ok: true, raw: { values, switches, allowHosts, tags, untags, positionals } };
+  return {
+    ok: true,
+    raw: { values, switches, allowHosts, tags, untags, addresses, positionals },
+  };
 };
 
 /** `--allow-host` accepts repeats and comma-separated lists: split per item, trim, drop empties; an all-empty result counts as unset. */

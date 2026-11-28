@@ -10,11 +10,11 @@ import { describe, expect, it } from "vitest";
 
 import { isRecord, sessionOf } from "./harness";
 
-/** Contract table: tool → required parameters. */
+/** Contract table: tool → required parameters. `nodeId` on read/patch is intentionally absent: exactly one of `nodeId`/`address` is required, which a flat `required` list cannot express — the call layer enforces it. */
 const REQUIRED_BY_TOOL: Record<string, readonly string[]> = {
   hr_outline: ["filePath"],
-  hr_read_node: ["filePath", "nodeId"],
-  hr_patch_node: ["filePath", "nodeId", "action", "htmlContent"],
+  hr_read_node: ["filePath"],
+  hr_patch_node: ["filePath", "action", "htmlContent"],
   hr_apply_style: ["filePath"],
   hr_list_annotations: [],
   hr_resolve_annotation: ["filePath", "annotationId"],

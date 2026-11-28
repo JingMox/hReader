@@ -1,9 +1,11 @@
 // This layer covers **every entry** of `needs_normalize`.
 //
 // The criterion comes from user symptoms, not implementation shape: a handwritten doc (no `data-hr-id`) handed
-// to any read command must **report the same code and give the same executable next step** — no entry may idle silently while another rephrases.
-// Entries = outline / read / patch; serve no longer refuses unnormalized docs (foreign docs open and read fine),
-// so the HTTP-side 409 shrinks to managed read surfaces like `model`/`outline`.
+// to any node-id read command must **report the same code and give the same executable next step** — no entry may idle silently while another rephrases.
+// Entries = read / patch; `outline` no longer refuses non-managed docs — it lists block addresses
+// (`blocks`) instead, which is the --address flow's entry point. Serve no longer refuses
+// unnormalized docs either (foreign docs open and read fine), so the HTTP-side 409 shrinks to
+// managed read surfaces like `model`/`outline`.
 
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -43,13 +45,12 @@ const refusalOf = async (
 };
 
 const REFUSALS: readonly (readonly string[])[] = [
-  ["outline", "draft.html", "--json"],
   ["read", "draft.html", "h1", "--json"],
   ["patch", "draft.html", "hr-x", "--action", "delete", "--json"],
 ];
 
-describe("needs_normalize · all three read/patch entries report the same code", () => {
-  it("should refuse outline, read and patch with the same code and the same next step", async () => {
+describe("needs_normalize · the node-id read/patch entries report the same code", () => {
+  it("should refuse read and patch with the same code and the same next step", async () => {
     await withTempDir(async (dir) => {
       seed(dir);
 
@@ -60,7 +61,7 @@ describe("needs_normalize · all three read/patch entries report the same code",
         expect(fieldOf(envelope, "code")).toBe("needs_normalize");
         // Exit code 2 = "precondition unmet, fix once per the hint" (not IO failure 3).
         expect(code).toBe(2);
-        // All three point at **the same** command: `hr normalize <file> --write`.
+        // Both point at **the same** command: `hr normalize <file> --write`.
         expect(message).toContain("hr normalize");
         expect(message).toContain("--write");
         expect(message).toContain("draft.html");
@@ -68,11 +69,23 @@ describe("needs_normalize · all three read/patch entries report the same code",
     });
   });
 
+  it("should answer blocks on outline instead of refusing a handwritten document", async () => {
+    await withTempDir(async (dir) => {
+      seed(dir);
+      const result = checked(await runCli(["outline", "draft.html", "--json"], { cwd: dir }));
+
+      expect(result.code).toBe(0);
+      const data = fieldOf(parseJsonLine(result.stdout), "data");
+      const blocks = fieldOf(data, "blocks");
+      expect(Array.isArray(blocks)).toBe(true);
+    });
+  });
+
   it("should leave the handwritten file byte-identical when refusing", async () => {
     await withTempDir(async (dir) => {
       seed(dir);
-      const before = checked(await runCli(["outline", "draft.html"], { cwd: dir }));
-      const after = checked(await runCli(["outline", "draft.html"], { cwd: dir }));
+      const before = checked(await runCli(["read", "draft.html", "h1"], { cwd: dir }));
+      const after = checked(await runCli(["read", "draft.html", "h1"], { cwd: dir }));
 
       expect(before.code).toBe(2);
       expect(before.stderr).toMatch(/hr normalize \S*draft\.html --write/u);

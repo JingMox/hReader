@@ -4,7 +4,7 @@
 import { relative, sep } from "node:path";
 
 import type { PrintHtmlResult } from "@hreader/renderer-html";
-import { cutAtCodePoint } from "@hreader/core";
+import { BLOCKS_OUTLINE_LIMIT, cutAtCodePoint } from "@hreader/core";
 import type {
   ApplyStyleResult,
   DaemonInfo,
@@ -23,10 +23,14 @@ import type {
   LoadedTemplate,
   MigrateResult,
   Outline,
+  OutlineBlock,
+  OutlineBlocks,
   OutlineNode,
   NormalizeResult,
+  PatchBlockResult,
   PatchResult,
   PendingAnnotation,
+  ReadBlockResult,
   ReadNodeResult,
   RelocateResult,
   SavedTemplate,
@@ -119,12 +123,33 @@ export const dataOutline = (outline: Outline): string =>
   `"wordCount":${String(outline.wordCount)},` +
   `"diagnostics":[${outline.diagnostics.map(diagnosticJson).join(",")}]}`;
 
+const blockJson = (block: OutlineBlock): string =>
+  `{"address":${quote(block.address)},"tag":${quote(block.tag)},` +
+  `"textPreview":${quote(block.textPreview)}}`;
+
+/**
+ * `dataOutline` plus the non-managed additive keys — `blocks`/`blocksTruncated`/`blocksHint`
+ * ride after `diagnostics`, the same tail order the MCP `hr_outline` payload spreads.
+ * Managed documents never reach this formatter (`outlineBlocksOf` is `{}` for them anyway,
+ * and the managed contract stays byte-identical by construction).
+ */
+export const dataOutlineBlocks = (outline: Outline, part: OutlineBlocks): string =>
+  dataOutline(outline).slice(0, -1) +
+  (part.blocks === undefined ? "" : `,"blocks":[${part.blocks.map(blockJson).join(",")}]`) +
+  (part.blocksTruncated === true ? `,"blocksTruncated":true` : "") +
+  (part.blocksHint === undefined ? "" : `,"blocksHint":${quote(part.blocksHint)}`) +
+  "}";
+
 /** Keys always present (`false`/`[]` when not truncated): the `--json` contract only grows — conditional keys
  * would push a "key may be absent" branch onto every caller; a stable shape costs just one `false`. */
 export const dataRead = (result: ReadNodeResult, ids: readonly string[]): string =>
   `{"html":${quote(result.html)},"ids":${JSON.stringify(ids)},` +
   `"truncated":${bool(result.truncated)},` +
   `"diagnostics":[${result.diagnostics.map(diagnosticJson).join(",")}]}`;
+
+/** A block-address read: the `dataRead` shape plus the resolved canonical address. */
+export const dataBlockRead = (result: ReadBlockResult, ids: readonly string[]): string =>
+  `${dataRead(result, ids).slice(0, -1)},"address":${quote(result.address)}}`;
 
 /** Key order is pinned (public contract); `historyPath` is `null` when nothing was written (`changed:false`).
  * `replacedIds` appears only when `replace` actually changed the target id: other actions print no empty array,
@@ -145,6 +170,12 @@ export const dataPatch = (result: PatchResult): string =>
       ? []
       : [`"warnings":[${result.warnings.map(diagnosticJson).join(",")}]`]),
   ].join(",") + "}";
+
+/** A block-address patch: `dataPatch`'s pinned order plus the written block's canonical address (`null` after `delete` — same convention as the MCP result). */
+export const dataBlockPatch = (result: PatchBlockResult): string =>
+  `${dataPatch(result).slice(0, -1)},"address":${
+    result.address === undefined ? "null" : quote(result.address)
+  }}`;
 
 const hitJson = (hit: LintHit): string =>
   `{"path":${quote(hit.path)},"word":${quote(hit.word)},"excerpt":${quote(hit.excerpt)},"offset":${String(hit.offset)}}`;
@@ -250,15 +281,37 @@ const outlineLines = (nodes: readonly OutlineNode[], depth: number): readonly st
 /** An empty outline cannot be silent: 0-byte stdout + exit 0 reads as "document is fine" when it is really "no headings at all".
  * The second line names the next move: a heading-less document (paper body, Word export) can only be navigated by content, and `read` is that path.
  * The path default is a placeholder for unit tests calling this directly; the CLI always passes the user's-view path.
+ * `readTarget` is how the hint spells the target: `<nodeId|selector>` on managed documents,
+ * `--address <块地址>` on non-managed ones (node ids cannot resolve there).
  */
-export const humanOutline = (outline: Outline, displayPath = "<文件>"): string =>
+export const humanOutline = (
+  outline: Outline,
+  displayPath = "<文件>",
+  readTarget = "<nodeId|selector>",
+): string =>
   outline.nodes.length === 0
-    ? term(`（没有标题）\n本文没有标题；用 hr read ${displayPath} <nodeId|selector> 取内容\n`)
+    ? term(`（没有标题）\n本文没有标题；用 hr read ${displayPath} ${readTarget} 取内容\n`)
     : [...outlineLines(outline.nodes, 0), ""].join("\n");
 
 /** Diagnostics line in human mode: same source as `--json`'s `diagnostics`, just compressed to one line. */
 export const humanDiagnostic = (diagnostic: DiagnosticShape): string =>
   term(`${diagnostic.severity}: ${diagnostic.message}\n`);
+
+/**
+ * The block-address section appended after a non-managed outline in human mode:
+ * one line per block (`address  tag  preview`), or the script-rendered hint instead.
+ * All fields are document-derived — every line goes through `term()`.
+ */
+export const humanBlocks = (part: OutlineBlocks): string => {
+  if (part.blocksHint !== undefined) return term(`${part.blocksHint}\n`);
+  const lines = (part.blocks ?? []).map(
+    (block) => `${term(block.address)}  ${term(block.tag)}  ${term(block.textPreview)}`,
+  );
+  if (part.blocksTruncated === true) {
+    lines.push(term(`（块超出上限：只列前 ${String(BLOCKS_OUTLINE_LIMIT)} 个）`));
+  }
+  return lines.length === 0 ? "" : `${lines.join("\n")}\n`;
+};
 
 /** Truncation cannot live only in JSON `diagnostics`: human-mode stdout would be identical to the untruncated case, and the user would just think the node is that short.
  * It prints core's `truncated_output` text verbatim (no second set of numbers): one source for both outputs, so they cannot disagree.
@@ -295,6 +348,23 @@ export const humanPatch = (result: PatchResult, path: string = result.path): str
   return term(
     `patched ${path} (${String(result.bytes)} bytes, id 变更: ${pairs}${extraText})\n${warnings}`,
   );
+};
+
+/**
+ * The `hr patch --address` receipt: same `patched`/`unchanged` frame as `humanPatch`,
+ * but the new block's canonical address replaces the id-change mapping — block writes
+ * never mint `data-hr-id`s, and after `delete` (or a fragment with no addressable
+ * block) there is simply no address to print.
+ */
+export const humanBlockPatch = (result: PatchBlockResult, path: string = result.path): string => {
+  const warnings = (result.warnings ?? [])
+    .map((diagnostic) => `warning: ${diagnostic.code} — ${diagnostic.message}\n`)
+    .join("");
+  if (!result.changed) {
+    return term(`unchanged ${path} (${String(result.bytes)} bytes)\n${warnings}`);
+  }
+  const address = result.address === undefined ? "" : `, address ${result.address}`;
+  return term(`patched ${path} (${String(result.bytes)} bytes${address})\n${warnings}`);
 };
 
 export const humanLint = (report: LintReport): string =>

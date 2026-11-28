@@ -24,7 +24,7 @@ describe("exit code 0 · success", () => {
   it("should print --help and exit 0", async () => {
     const result = checked(await runCli(["--help"]));
     expect(result.code).toBe(0);
-    expect(result.stdout).toContain("hr patch <file> <nodeId|selector>");
+    expect(result.stdout).toContain("hr patch <file> (<nodeId|selector> | --address <块地址>)");
   });
 });
 

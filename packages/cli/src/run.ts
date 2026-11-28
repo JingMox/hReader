@@ -101,6 +101,7 @@ const runPatch = async (
   return patchCommand({
     path: paths.file,
     nodeId: intent.nodeId,
+    address: intent.address,
     action: intent.action,
     html,
     workspace: paths.workspace,

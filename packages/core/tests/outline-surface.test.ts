@@ -101,16 +101,22 @@ describe("ops facade", () => {
     // 必须与它们同住一层，否则 `patch` 会自己再写一份重试链；`patchTargetIdOf` 是给 patch 的“取一个 id”收口。
     // `applyBlockPatch`/`listBlocks`/`resolveAddress`/`patchBlock` are the block-address
     // four-pack (`css:<path>@<fingerprint>`) — the same read/write entry layer, for documents without data-hr-id.
+    // `readBlock`/`outlineBlocksOf` plus the `ADDRESS_LIMIT`/`BLOCKS_OUTLINE_LIMIT` caps are the
+    // adapter-facing additions the CLI/MCP surfaces consume.
     expect(Object.keys(opsEntry).sort()).toEqual([
+      "ADDRESS_LIMIT",
+      "BLOCKS_OUTLINE_LIMIT",
       "applyBlockPatch",
       "applyPatch",
       "buildOutline",
       "importForeign",
       "listBlocks",
       "locateTarget",
+      "outlineBlocksOf",
       "parseFragment",
       "patchBlock",
       "patchTargetIdOf",
+      "readBlock",
       "readNode",
       "resolveAddress",
     ]);

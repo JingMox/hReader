@@ -174,6 +174,16 @@ export const outlineIntent = (raw: Raw, rest: readonly string[], cwd: string): P
   };
 };
 
+/** The `--address` vs positional-target fork shared by `read` and `patch`: `verb` only feeds the missing-positional wording. */
+const addressProblemOf = (raw: Raw, target: string, verb: "read" | "patch"): string | undefined => {
+  const addresses = raw.addresses;
+  if (addresses.length > 1) return "--address 只能给一次";
+  if (addresses[0] === "") return "--address 不能为空";
+  if (target !== "" && addresses.length > 0) return "nodeId 和 address 只能给一个";
+  if (target === "" && addresses.length === 0) return `${verb} 缺少 <nodeId|selector>`;
+  return undefined;
+};
+
 export const readIntent = (raw: Raw, rest: readonly string[], cwd: string): ParsedArgs => {
   const [file = "", target = "", ...extra] = rest;
   const message =
@@ -181,9 +191,8 @@ export const readIntent = (raw: Raw, rest: readonly string[], cwd: string): Pars
       ? `read 只接受 2 个位置参数，多出 ${String(extra.length)} 个`
       : file === ""
         ? "read 缺少 <file>"
-        : target === ""
-          ? "read 缺少 <nodeId|selector>"
-          : unusedFlag(raw, ["--json", "--max-bytes", "--workspace"]);
+        : (addressProblemOf(raw, target, "read") ??
+          unusedFlag(raw, ["--address", "--json", "--max-bytes", "--workspace"]));
   if (message !== undefined) return failure(message, "read");
   const maxBytes = intInRange(raw, "--max-bytes", 1, MAX_BYTES_CEILING);
   if (maxBytes === "invalid") {
@@ -191,7 +200,14 @@ export const readIntent = (raw: Raw, rest: readonly string[], cwd: string): Pars
   }
   return {
     ok: true,
-    intent: { kind: "read", path: absoluteOf(file, cwd), target, maxBytes, ...commonOf(raw, cwd) },
+    intent: {
+      kind: "read",
+      path: absoluteOf(file, cwd),
+      target,
+      address: raw.addresses[0],
+      maxBytes,
+      ...commonOf(raw, cwd),
+    },
   };
 };
 
@@ -225,20 +241,25 @@ export const patchIntent = (raw: Raw, rest: readonly string[], cwd: string): Par
       ? `patch 只接受 2 个位置参数，多出 ${String(extra.length)} 个`
       : file === ""
         ? "patch 缺少 <file>"
-        : nodeId === ""
-          ? "patch 缺少 <nodeId|selector>"
-          : unusedFlag(raw, [
-              "--action",
-              "--html",
-              "--html-file",
-              "--html-stdin",
-              "--json",
-              "--workspace",
-            ]);
+        : (addressProblemOf(raw, nodeId, "patch") ??
+          unusedFlag(raw, [
+            "--action",
+            "--address",
+            "--html",
+            "--html-file",
+            "--html-stdin",
+            "--json",
+            "--workspace",
+          ]));
   if (message !== undefined) return failure(message, "patch");
   const action = raw.values.get("--action");
   if (action === undefined) return failure("patch 缺少 --action", "patch");
   if (!isAction(action)) return failure(`未知的 --action：${action}`, "patch");
+  const address = raw.addresses[0];
+  if (address !== undefined && action === "append") {
+    // A leaf block has no children to append into — `replace` covers the same need.
+    return failure("append 不能配 --address（块地址定位的是叶子块，没有子级可插）", "patch");
+  }
   const source = sourceOf(raw, action, cwd);
   if (!source.ok) return failure(source.message, "patch");
   const common = commonOf(raw, cwd);
@@ -248,6 +269,7 @@ export const patchIntent = (raw: Raw, rest: readonly string[], cwd: string): Par
       kind: "patch",
       path: absoluteOf(file, cwd),
       nodeId,
+      address,
       action,
       html: source.source,
       ...common,
