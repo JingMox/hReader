@@ -12,9 +12,13 @@ import { parse } from "parse5";
 import type { DefaultTreeAdapterTypes } from "parse5";
 
 import {
+  CallerError,
   CheckerInternalError,
+  errorText,
   resolveWalkLimits,
-  showValue,
+  safeShow,
+  toCheckerError,
+  ViolationError,
   type WalkLimits,
 } from "./no-elements-from-data.ts";
 
@@ -271,6 +275,20 @@ const pushChildren = (
 };
 
 /**
+ * Calls the caller's locator, boxing any error it throws in {@link CallerError}
+ * so the outermost wrapper can rethrow the ORIGINAL value untouched — a caller
+ * bug is never relabeled a checker defect.
+ */
+const callLocator = (locator: EditedElementLocator, element: Element): boolean => {
+  try {
+    const matched: unknown = locator(element);
+    return matched === true;
+  } catch (error) {
+    throw new CallerError(error);
+  }
+};
+
+/**
  * Kind letters of `kids` in order — `E` element, `C` comment (including bogus
  * comments like `<?x>`), `T` text/cdata-ish, `X` anything else. The located
  * edited element is skipped: the edit's own position is judged by the `moved`
@@ -283,7 +301,7 @@ const orderSignature = (
   let sig = "";
   for (const child of kids) {
     if ("tagName" in child) {
-      if (edited?.(child) !== true) sig += "E";
+      if (edited === undefined || !callLocator(edited, child)) sig += "E";
     } else if (child.nodeName === "#comment") {
       sig += "C";
     } else if ("value" in child || "data" in child) {
@@ -326,10 +344,10 @@ const collect = (
       );
     }
     if ("tagName" in node) {
-      if (edited?.(node) === true) {
+      if (edited !== undefined && callLocator(edited, node)) {
         matches.push({ tag: node.tagName, frame });
         if (matches.length > 1) {
-          throw new Error(
+          throw new ViolationError(
             `edited locator matched ${String(matches.length)} elements in the ${label} document — it must identify at most one element`,
           );
         }
@@ -421,8 +439,27 @@ const sameTexts = (a: readonly string[], b: readonly string[]): boolean =>
  * exactly once in each document, its full child-index path (every ancestor's index
  * among ALL its parent's child nodes, text and comments included) is still
  * compared, and a change is reported as `moved` unless `options.allowMove`.
+ *
+ * Behind the single outermost wrapper every checker shares (see
+ * `toCheckerError`): a judgment or internal diagnostic is rethrown unchanged,
+ * a throwing `edited` locator propagates its ORIGINAL error (it is the
+ * caller's own function — never relabeled a checker defect), and any other
+ * thrown value becomes `CheckerInternalError` — no raw error can escape.
  */
 export const diffStructure = (
+  beforeHtml: string,
+  afterHtml: string,
+  edited?: EditedElementLocator,
+  options?: DiffStructureOptions,
+): StructureDiff[] => {
+  try {
+    return diffStructureImpl(beforeHtml, afterHtml, edited, options);
+  } catch (error) {
+    return toCheckerError("diffStructure", error);
+  }
+};
+
+const diffStructureImpl = (
   beforeHtml: string,
   afterHtml: string,
   edited?: EditedElementLocator,
@@ -440,19 +477,21 @@ export const diffStructure = (
     statsOption = options?.stats;
     allowMoveOption = options?.allowMove;
   } catch (error) {
-    throw new CheckerInternalError(
-      `options could not be read: ${error instanceof Error ? error.message : String(error)}`,
-      { cause: error },
-    );
+    throw new CheckerInternalError(`options could not be read: ${errorText(error)}`, {
+      cause: error,
+    });
   }
   if (allowMoveOption !== undefined && typeof allowMoveOption !== "boolean") {
     throw new CheckerInternalError(
-      `options.allowMove must be a boolean — got ${showValue(allowMoveOption)}`,
+      `options.allowMove must be a boolean — got ${safeShow(allowMoveOption)}`,
     );
   }
-  if (statsOption !== undefined && (typeof statsOption !== "object" || statsOption === null)) {
+  if (
+    statsOption !== undefined &&
+    (typeof statsOption !== "object" || statsOption === null || Array.isArray(statsOption))
+  ) {
     throw new CheckerInternalError(
-      `options.stats must be an object — got ${showValue(statsOption)}`,
+      `options.stats must be an object — got ${Array.isArray(statsOption) ? "an array" : safeShow(statsOption)}`,
     );
   }
   const allowMove = allowMoveOption;
@@ -584,10 +623,9 @@ export const diffStructure = (
       statsGiven.chainsCreated = localStats.chainsCreated;
       statsGiven.chainStringsBuilt = localStats.chainStringsBuilt;
     } catch (error) {
-      throw new CheckerInternalError(
-        `options.stats could not be written: ${error instanceof Error ? error.message : String(error)}`,
-        { cause: error },
-      );
+      throw new CheckerInternalError(`options.stats could not be written: ${errorText(error)}`, {
+        cause: error,
+      });
     }
   }
   return diffs;

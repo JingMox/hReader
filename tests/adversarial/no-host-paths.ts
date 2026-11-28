@@ -24,6 +24,8 @@
 // `extra` is for per-test roots — typically the workspace's lexical path AND its
 // realpath (symlinked tmpdirs differ on macOS: /var → /private/var).
 
+import { toCheckerError, ViolationError } from "./no-elements-from-data.ts";
+
 /** Host roots that must never appear in user-facing output. */
 const HOST_ROOTS = ["/Users", "/private", "/tmp", "/var", "/home"] as const;
 
@@ -88,7 +90,7 @@ const contextOf = (output: string, index: number, length: number): string =>
   JSON.stringify(output.slice(Math.max(0, index - 40), index + length + 40));
 
 const fail = (what: string, output: string, index: number): never => {
-  throw new Error(
+  throw new ViolationError(
     `host path leaked into output: ${what} at index ${String(index)} (…${contextOf(output, index, what.length)}…)`,
   );
 };
@@ -136,7 +138,15 @@ const scan = (output: string, label: string, extra: readonly string[]): void => 
  *
  * `extra` is for per-test roots — pass the workspace's lexical path and its realpath so
  * both spellings are covered. Empty strings are skipped (an empty root would flag all output).
+ *
+ * Behind the single outermost wrapper every checker shares (see `toCheckerError`):
+ * a violation is rethrown unchanged and ANY other thrown value — a bug, a hostile
+ * `extra`, an engine exception — becomes `CheckerInternalError`, never a raw escape.
  */
 export const assertNoHostPaths = (output: string, extra: readonly string[] = []): void => {
-  for (const [variant, label] of variantsOf(output)) scan(variant, label, extra);
+  try {
+    for (const [variant, label] of variantsOf(output)) scan(variant, label, extra);
+  } catch (error) {
+    toCheckerError("assertNoHostPaths", error);
+  }
 };

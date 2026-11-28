@@ -10,13 +10,17 @@
 //   2. the text nodes equal exactly the given data, in order.
 // It answers "did the payload stay text" end to end, not "was some pattern filtered".
 //
-// Failure taxonomy: a judgment throws an Error whose message names the violation
-// ("data rendered as …" or a text mismatch). A checker defect throws
+// Failure taxonomy: a judgment throws a ViolationError whose message names the
+// violation ("data rendered as …" or a text mismatch). A checker defect throws
 // `CheckerInternalError` — e.g. an element that exposes neither `attributes` nor
 // parse5 `attrs` (a getAttribute-only node cannot be enumerated for `on*`
-// handlers, so silence would pass `<b onmouseover=x>`), or any unexpected
-// exception inside the walk. An internal crash can therefore never be mistaken
-// for a detected violation — and a violation can never hide inside a crash.
+// handlers, so silence would pass `<b onmouseover=x>`). Every public checker
+// runs inside ONE outermost wrapper (`toCheckerError`): judgments and internal
+// diagnostics rethrow unchanged, errors thrown by caller-supplied functions are
+// boxed in CallerError and rethrown untouched, and ANY other thrown value —
+// a bug, a hostile getter/Proxy, an engine exception — becomes
+// CheckerInternalError. An internal crash can therefore never be mistaken for a
+// detected violation — and no raw error can ever escape a checker.
 
 /** One attribute as the checker needs it — DOM Attr, NamedNodeMap entries and parse5 attrs fit. */
 export interface DomAttrLike {
@@ -61,12 +65,51 @@ export class CheckerInternalError extends Error {
 }
 
 /** A deliberate judgment — kept distinct so the catch can tell violations from crashes. */
-class ViolationError extends Error {
+export class ViolationError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "ViolationError";
   }
 }
+
+/**
+ * Boxes an error thrown by a CALLER-SUPPLIED function (a locator) so the outer
+ * wrapper can recognize it and rethrow the ORIGINAL value untouched — a caller
+ * bug is not a checker defect and must never be relabeled as one.
+ */
+export class CallerError extends Error {
+  constructor(readonly error: unknown) {
+    super("caller-supplied error — boxed for passthrough");
+    this.name = "CallerError";
+  }
+}
+
+/**
+ * The single exit discipline every public checker shares. Rethrown unchanged:
+ * a boxed caller error ({@link CallerError} — unboxed), an internal diagnostic
+ * ({@link CheckerInternalError}) or a deliberate judgment ({@link ViolationError}).
+ * Anything else — a bug, a hostile thrown value, an engine exception — becomes
+ * `CheckerInternalError("<checker> failed internally")`, so no raw value can
+ * ever escape a checker.
+ */
+export const toCheckerError = (checkerName: string, error: unknown): never => {
+  let passthrough = false;
+  let value: unknown;
+  try {
+    if (error instanceof CallerError) {
+      value = error.error;
+      passthrough = true;
+    } else if (error instanceof CheckerInternalError || error instanceof ViolationError) {
+      value = error;
+      passthrough = true;
+    }
+  } catch {
+    // `instanceof` or the `.error` read on a hostile thrown Proxy can itself
+    // throw — the value stays unclassified and is wrapped below.
+  }
+  if (passthrough) throw value;
+  throw new CheckerInternalError(`${checkerName} failed internally`, { cause: error });
+};
 
 /** Tags whose mere presence under rendered data means the payload executed structural control. */
 const DANGEROUS_TAGS: ReadonlySet<string> = new Set([
@@ -221,15 +264,44 @@ export interface WalkLimits {
   readonly maxChildren?: number;
 }
 
-/** Renders a rejected value faithfully — quotes strings, keeps `NaN`/`Infinity` readable. */
-export const showValue = (value: unknown): string =>
-  typeof value === "string" ? JSON.stringify(value) : String(value);
+/**
+ * Renders a rejected or caught value faithfully — quotes strings, keeps
+ * `NaN`/`Infinity` readable. NEVER throws: a value whose `toString` or
+ * `Symbol.toPrimitive` throws (or which `String()` cannot render at all)
+ * degrades to `"<unprintable>"`, and output is truncated past 200 characters.
+ */
+export const safeShow = (value: unknown): string => {
+  try {
+    const text = typeof value === "string" ? JSON.stringify(value) : String(value);
+    if (typeof text !== "string") return "<unprintable>";
+    return text.length > 200 ? `${text.slice(0, 200)}…` : text;
+  } catch {
+    return "<unprintable>";
+  }
+};
+
+/**
+ * The `.message` of a caught Error, or a rendered non-Error — never throws:
+ * `instanceof` and the `message` read run inside a guard, so a thrown Proxy or
+ * an Error with a hostile `message` getter degrades to `"<unprintable>"`.
+ */
+export const errorText = (error: unknown): string => {
+  try {
+    if (error instanceof Error) {
+      const message: unknown = error.message;
+      if (typeof message === "string") return message;
+    }
+  } catch {
+    return "<unprintable>";
+  }
+  return safeShow(error);
+};
 
 const checkLimit = (value: unknown, field: string, max: number): number => {
   if (value === undefined) return max;
   if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > max) {
     throw new CheckerInternalError(
-      `limits.${field} must be an integer between 1 and ${String(max)} — got ${showValue(value)}`,
+      `limits.${field} must be an integer between 1 and ${String(max)} — got ${safeShow(value)}`,
     );
   }
   return value;
@@ -250,10 +322,9 @@ export const resolveWalkLimits = (limits?: WalkLimits): Required<WalkLimits> => 
     maxVisited = limits?.maxVisited;
     maxChildren = limits?.maxChildren;
   } catch (error) {
-    throw new CheckerInternalError(
-      `limits could not be read: ${error instanceof Error ? error.message : String(error)}`,
-      { cause: error },
-    );
+    throw new CheckerInternalError(`limits could not be read: ${errorText(error)}`, {
+      cause: error,
+    });
   }
   return {
     maxVisited: checkLimit(maxVisited, "maxVisited", DEFAULT_MAX_VISITED_NODES),
@@ -379,24 +450,24 @@ const walkContainer = (
 };
 
 /**
- * Public entry — same judgment as {@link walkContainer} with the internal-crash
- * wrapper. `limits` may shrink the walk bounds for tests; omitted fields (or an
- * omitted argument) keep the 5,000,000 production defaults. Validation runs
- * once here, before the walk: a bound that would disable or widen a cap throws
- * `CheckerInternalError` (see {@link WalkLimits}).
+ * Public entry — same judgment as {@link walkContainer}, behind the single
+ * outermost wrapper every checker shares (see {@link toCheckerError}): a
+ * judgment or internal diagnostic is rethrown unchanged and ANY other thrown
+ * value becomes `CheckerInternalError` — no raw error can escape, whatever a
+ * hostile container, `expectedTexts` or `limits` does. `limits` may shrink the
+ * walk bounds for tests; omitted fields (or an omitted argument) keep the
+ * 5,000,000 production defaults. Validation runs once here, before the walk:
+ * a bound that would disable or widen a cap throws `CheckerInternalError`
+ * (see {@link WalkLimits}).
  */
 export const assertNoElementsFromData = (
   container: DomContainerLike,
   expectedTexts: readonly string[],
   limits?: WalkLimits,
 ): void => {
-  const bounds = resolveWalkLimits(limits);
   try {
-    walkContainer(container, expectedTexts, bounds);
+    walkContainer(container, expectedTexts, resolveWalkLimits(limits));
   } catch (error) {
-    if (error instanceof ViolationError || error instanceof CheckerInternalError) throw error;
-    throw new CheckerInternalError("assertNoElementsFromData crashed internally", {
-      cause: error,
-    });
+    toCheckerError("assertNoElementsFromData", error);
   }
 };

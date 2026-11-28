@@ -4,6 +4,7 @@
 // happy-dom and real DOM nodes satisfy the same DomNodeLike shape in feature suites.
 
 import { parseFragment, type DefaultTreeAdapterTypes } from "parse5";
+import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -13,6 +14,7 @@ import {
   DEFAULT_MAX_VISITED_NODES,
   type DomContainerLike,
   type DomNodeLike,
+  ViolationError,
   type WalkLimits,
 } from "./no-elements-from-data.ts";
 import { assertNoHostPaths } from "./no-host-paths.ts";
@@ -1216,18 +1218,20 @@ describe("checker entry guards", () => {
     expect(walked).toBeGreaterThan(0);
   });
 
-  it("should let a throwing edited locator propagate as a plain Error", () => {
+  it("should let a throwing edited locator propagate as the caller's own error", () => {
     // The locator is the caller's own function — its failure is not a checker
-    // defect, so it is deliberately NOT wrapped in CheckerInternalError.
+    // defect, so it is deliberately NOT wrapped in CheckerInternalError, and the
+    // ORIGINAL object comes back (boxed internally, unboxed at the boundary).
+    const callerBug = new Error("caller bug");
     let caught: unknown;
     try {
       diffStructure(doc, doc, () => {
-        throw new Error("caller bug");
+        throw callerBug;
       });
     } catch (error) {
       caught = error;
     }
-    expect(caught).toBeInstanceOf(Error);
+    expect(caught).toBe(callerBug);
     expect(caught).not.toBeInstanceOf(CheckerInternalError);
   });
 
@@ -1243,7 +1247,373 @@ describe("checker entry guards", () => {
       assertNoElementsFromData(root([el("b", [text("x")])]), hostileTexts);
     };
     expect(call).toThrowError(CheckerInternalError);
-    expect(call).toThrowError("assertNoElementsFromData crashed internally");
+    expect(call).toThrowError("assertNoElementsFromData failed internally");
+  });
+});
+
+// The guarantee is structural, not per-read: each public checker runs inside
+// ONE outermost guard. Deliberate judgments (ViolationError) and internal
+// diagnostics (CheckerInternalError) rethrow unchanged; a boxed caller error
+// unboxes untouched; anything else — a bug, a hostile value, an engine
+// exception — becomes CheckerInternalError. No caught or caller-supplied value
+// is ever stringified outside a never-throwing renderer.
+describe("no raw error escapes a checker", () => {
+  const doc = "<body><p>x</p></body>";
+  const container = (): DomContainerLike => root([el("b", [text("x")])]);
+
+  // A value no stringification survives — every interpolation of a rejected or
+  // caught value must degrade to <unprintable> instead of rethrowing.
+  const unprintableValues: [label: string, make: () => unknown][] = [
+    [
+      "a hostile toString",
+      () => ({
+        toString() {
+          throw new Error("hostile toString");
+        },
+      }),
+    ],
+    [
+      "a hostile Symbol.toPrimitive",
+      () => ({
+        [Symbol.toPrimitive]() {
+          throw new Error("hostile toPrimitive");
+        },
+      }),
+    ],
+    [
+      "hostile toString AND valueOf",
+      () => ({
+        toString() {
+          throw new Error("hostile toString");
+        },
+        valueOf() {
+          throw new Error("hostile valueOf");
+        },
+      }),
+    ],
+  ];
+
+  it.each(unprintableValues)(
+    "should wrap %s used as a limits bound — both checkers",
+    (_label, make) => {
+      for (const field of ["maxVisited", "maxChildren"] as const) {
+        const limits = { [field]: make() as number };
+        const callDom = (): void => {
+          assertNoElementsFromData(container(), ["x"], limits);
+        };
+        expect(callDom).toThrowError(CheckerInternalError);
+        expect(callDom).toThrowError(
+          `limits.${field} must be an integer between 1 and 5000000 — got <unprintable>`,
+        );
+        const callDiff = (): StructureDiff[] => diffStructure(doc, doc, undefined, { limits });
+        expect(callDiff).toThrowError(CheckerInternalError);
+        expect(callDiff).toThrowError(
+          `limits.${field} must be an integer between 1 and 5000000 — got <unprintable>`,
+        );
+      }
+    },
+  );
+
+  it.each(unprintableValues)("should wrap %s used as options.allowMove", (_label, make) => {
+    const options: DiffStructureOptions = {};
+    Reflect.set(options, "allowMove", make());
+    const call = (): StructureDiff[] => diffStructure(doc, doc, undefined, options);
+    expect(call).toThrowError(CheckerInternalError);
+    expect(call).toThrowError("options.allowMove must be a boolean — got <unprintable>");
+  });
+
+  it.each(unprintableValues)(
+    "should accept %s used as options.stats — it is never stringified",
+    (_label, make) => {
+      // An unprintable object is still a valid stats target: counters write
+      // onto it plainly and the run completes.
+      const options: DiffStructureOptions = {};
+      Reflect.set(options, "stats", make());
+      expect(() => {
+        diffStructure(doc, doc, undefined, options);
+      }).not.toThrow();
+    },
+  );
+
+  it.each(unprintableValues)(
+    "should ignore %s used as the limits object itself — only its fields are read",
+    (_label, make) => {
+      const limits = make() as WalkLimits;
+      expect(() => {
+        assertNoElementsFromData(container(), ["x"], limits);
+      }).not.toThrow();
+      expect(diffStructure(doc, doc, undefined, { limits })).toEqual([]);
+    },
+  );
+
+  const hostileThrown = (): unknown => ({
+    toString() {
+      throw new Error("unprintable thrown value");
+    },
+  });
+
+  it.each(["maxVisited", "maxChildren"] as const)(
+    "should wrap a limits.%s getter throwing a hostile non-Error — both checkers",
+    (field) => {
+      const limits: WalkLimits = {};
+      Object.defineProperty(limits, field, {
+        get() {
+          throw hostileThrown();
+        },
+      });
+      const callDom = (): void => {
+        assertNoElementsFromData(container(), ["x"], limits);
+      };
+      expect(callDom).toThrowError(CheckerInternalError);
+      expect(callDom).toThrowError("limits could not be read: <unprintable>");
+      const callDiff = (): StructureDiff[] => diffStructure(doc, doc, undefined, { limits });
+      expect(callDiff).toThrowError(CheckerInternalError);
+      expect(callDiff).toThrowError("limits could not be read: <unprintable>");
+    },
+  );
+
+  it("should wrap an options getter throwing a hostile non-Error", () => {
+    const options: DiffStructureOptions = {};
+    Object.defineProperty(options, "allowMove", {
+      get() {
+        throw hostileThrown();
+      },
+    });
+    const call = (): StructureDiff[] => diffStructure(doc, doc, undefined, options);
+    expect(call).toThrowError(CheckerInternalError);
+    expect(call).toThrowError("options could not be read: <unprintable>");
+  });
+
+  it("should wrap a thrown Error whose message getter throws", () => {
+    const hostileError = new Error("hidden");
+    Object.defineProperty(hostileError, "message", {
+      get() {
+        throw new Error("hostile message getter");
+      },
+    });
+    const limits: WalkLimits = {};
+    Object.defineProperty(limits, "maxVisited", {
+      get() {
+        throw hostileError;
+      },
+    });
+    const callDom = (): void => {
+      assertNoElementsFromData(container(), ["x"], limits);
+    };
+    expect(callDom).toThrowError(CheckerInternalError);
+    expect(callDom).toThrowError("limits could not be read: <unprintable>");
+    const options: DiffStructureOptions = {};
+    Object.defineProperty(options, "stats", {
+      get() {
+        throw hostileError;
+      },
+    });
+    const callDiff = (): StructureDiff[] => diffStructure(doc, doc, undefined, options);
+    expect(callDiff).toThrowError(CheckerInternalError);
+    expect(callDiff).toThrowError("options could not be read: <unprintable>");
+  });
+
+  it("should reject an array as options.stats", () => {
+    const options: DiffStructureOptions = {};
+    Reflect.set(options, "stats", [1, 2]);
+    const call = (): StructureDiff[] => diffStructure(doc, doc, undefined, options);
+    expect(call).toThrowError(CheckerInternalError);
+    expect(call).toThrowError("options.stats must be an object — got an array");
+  });
+
+  it.each([
+    [
+      "a Proxy extra array with a throwing get",
+      () =>
+        new Proxy([] as string[], {
+          get() {
+            throw new Error("boom");
+          },
+        }),
+    ],
+    ["a non-iterable extra", () => 42 as unknown as readonly string[]],
+  ])("should wrap %s on assertNoHostPaths as CheckerInternalError", (_label, makeExtra) => {
+    const call = (): void => {
+      assertNoHostPaths("clean output", makeExtra());
+    };
+    expect(call).toThrowError(CheckerInternalError);
+    expect(call).toThrowError("assertNoHostPaths failed internally");
+  });
+
+  it("should never leak a raw error for arbitrary hostile inputs (property)", () => {
+    const callerBug = new Error("caller sentinel");
+    // Hostile values are built INSIDE the predicate from a kind index — putting
+    // a trap-throwing Proxy in an arbitrary would let fast-check's clone probe
+    // touch the traps before the checker ever sees the value.
+    const makeHostile = (kind: number): unknown => {
+      switch (kind) {
+        case 0:
+          return {
+            toString() {
+              throw new Error("hostile toString");
+            },
+          };
+        case 1:
+          return {
+            [Symbol.toPrimitive]() {
+              throw new Error("hostile toPrimitive");
+            },
+          };
+        case 2:
+          return {
+            valueOf() {
+              throw new Error("hostile valueOf");
+            },
+          };
+        case 3:
+          return new Proxy(
+            {},
+            {
+              get() {
+                throw new Error("hostile get");
+              },
+            },
+          );
+        case 4:
+          return new Proxy(
+            {},
+            {
+              get() {
+                throw new Error("hostile get");
+              },
+              set() {
+                throw new Error("hostile set");
+              },
+              getPrototypeOf() {
+                throw new Error("hostile getPrototypeOf");
+              },
+            },
+          );
+        default:
+          return new Proxy(
+            {},
+            {
+              has() {
+                throw new Error("hostile has");
+              },
+              ownKeys() {
+                throw new Error("hostile ownKeys");
+              },
+              getOwnPropertyDescriptor() {
+                throw new Error("hostile getOwnPropertyDescriptor");
+              },
+            },
+          );
+      }
+    };
+    // Every value the checkers can receive is a "slot": either an ordinary
+    // arbitrary value or the kind index of a hostile object — resolved inside
+    // the predicate so no Proxy ever sits in a generated structure.
+    interface Slot {
+      h: boolean;
+      v: unknown;
+    }
+    const slot: fc.Arbitrary<Slot> = fc.oneof(
+      fc.anything().map((v): Slot => ({ h: false, v })),
+      fc.integer({ min: 0, max: 5 }).map((kind): Slot => ({ h: true, v: kind })),
+    );
+    const isSlot = (spec: unknown): spec is Slot =>
+      typeof spec === "object" && spec !== null && "h" in spec && "v" in spec;
+    const unwrap = (s: Slot): unknown => (s.h ? makeHostile(s.v as number) : s.v);
+    const resolve = (spec: unknown): unknown => {
+      if (isSlot(spec)) return unwrap(spec);
+      const out: Record<string, unknown> = {};
+      for (const [key, inner] of Object.entries(spec as Record<string, unknown>)) {
+        out[key] = resolve(inner);
+      }
+      return out;
+    };
+    const limitsRecord = fc.record({ maxVisited: slot, maxChildren: slot }, { requiredKeys: [] });
+    const limitsSpec = fc.oneof(slot, limitsRecord);
+    const optionsSpec = fc.oneof(
+      slot,
+      fc.record({ limits: limitsSpec, stats: slot, allowMove: slot }, { requiredKeys: [] }),
+    );
+    const locatorKind = fc.constantFrom("none", "safe", "throwing", "ambiguous");
+    const dangerous = fc.boolean();
+
+    // A thrown value is allowed to be exactly one of: the caller's own error
+    // (passed through untouched), a deliberate judgment (ViolationError), or an
+    // internal diagnostic (CheckerInternalError). Anything else is a leak.
+    const classify = (caught: unknown): string => {
+      if (caught === callerBug) return "caller";
+      try {
+        if (caught instanceof CheckerInternalError) return "internal";
+        if (caught instanceof ViolationError) return "violation";
+      } catch {
+        return "unclassifiable";
+      }
+      return "raw";
+    };
+    const ALLOWED = ["return", "caller", "internal", "violation"];
+    const outcomeOf = (run: () => void): string => {
+      try {
+        run();
+        return "return";
+      } catch (error) {
+        return classify(error);
+      }
+    };
+
+    fc.assert(
+      fc.property(
+        limitsSpec,
+        optionsSpec,
+        slot,
+        slot,
+        locatorKind,
+        dangerous,
+        (limitsSpecValue, optionsSpecValue, outputSpec, extraSpec, locator, useDangerous) => {
+          const limits = resolve(limitsSpecValue) as WalkLimits;
+          const options = resolve(optionsSpecValue) as DiffStructureOptions;
+          const output = resolve(outputSpec) as string;
+          const extra = resolve(extraSpec) as readonly string[];
+          const assertOutcome = (outcome: string): void => {
+            expect(ALLOWED).toContain(outcome);
+          };
+          assertOutcome(
+            outcomeOf(() => {
+              assertNoElementsFromData(
+                useDangerous ? root([el("img", [])]) : container(),
+                ["x"],
+                limits,
+              );
+            }),
+          );
+          const edited =
+            locator === "none"
+              ? undefined
+              : locator === "safe"
+                ? () => false
+                : locator === "throwing"
+                  ? (): boolean => {
+                      throw callerBug;
+                    }
+                  : byTag("p");
+          assertOutcome(
+            outcomeOf(() => {
+              diffStructure(
+                doc,
+                locator === "ambiguous" ? "<body><p>a</p><p>b</p></body>" : doc,
+                edited,
+                options,
+              );
+            }),
+          );
+          assertOutcome(
+            outcomeOf(() => {
+              assertNoHostPaths(output, extra);
+            }),
+          );
+        },
+      ),
+      { numRuns: 1_000, seed: 202_611_28 },
+    );
   });
 });
 
