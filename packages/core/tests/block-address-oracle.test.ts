@@ -571,6 +571,31 @@ describe("patch-time oracle (D60)", () => {
     );
   });
 
+  it("should refuse a non-text divergence immediately after a text sibling", () => {
+    // The wound's child list is [text, fragment-node]: `textMerged` may fold a
+    // text node into the one before it, but folding must never swallow a
+    // NON-text sibling. If it did, both sides collapse to one text node whose
+    // value ends "...undefined" — equal — and the pairwise compare never sees
+    // the payload divergence: here `html:circle` (the fragment's own parse)
+    // vs `svg:circle` (where the splice actually lands inside `<svg>`).
+    // A comment-vs-element pair cannot reach the oracle this way — comment
+    // roots fail invalid_fragment upstream, and `<!--` is a comment in every
+    // insertion mode, so no bytes parse as comment on one side and element on
+    // the other.
+    const html = "<svg>t<section>x</section></svg>";
+    const [block] = listBlocks(html);
+    expect(block?.tag).toBe("section");
+    for (const action of ["replace", "insertBefore"] as const) {
+      const { outcome, refused } = patchOrRefused(html, {
+        address: block?.address ?? "",
+        action,
+        html: "<circle/>",
+      });
+      expect(refused, `${action} on ${html}`).toBe(true);
+      expect(outcome).toBeUndefined();
+    }
+  });
+
   it("should verify a mode-divergent fragment against each mode's own expected shape", () => {
     // A `<noscript>` fragment's subtree differs between scripting modes (element
     // children vs raw text — a bare top-level `<noscript>` is a head element and
