@@ -38,9 +38,18 @@ export const packageTest = {
   include: ["tests/**/*.test.ts"],
   maxWorkers: MAX_WORKERS,
   testTimeout: TEST_TIMEOUT_MS,
+  // Same HOME isolation as the root suite (issue #58): package configs root at the package
+  // dir, so the setup file must resolve from the repo root — a homedir() fallback then
+  // lands in a per-worker temp dir under per-package runs too.
+  setupFiles: [fromRepoRoot("./tests/setup/isolate-home.ts")],
   // Leak gate: every run registers its spawned children per-run; teardown fails the
   // run if any of them is still alive at the end (tests/leak-guard/global-setup.ts).
-  globalSetup: [fromRepoRoot("./tests/leak-guard/global-setup.ts")],
+  // Run root: one hreader-test-run-* dir per run holding all worker homes; teardown
+  // removes it in the main process so signal-killed workers leave nothing behind.
+  globalSetup: [
+    fromRepoRoot("./tests/leak-guard/global-setup.ts"),
+    fromRepoRoot("./tests/setup/run-root.ts"),
+  ],
 };
 
 export const definePackageConfig = () =>

@@ -22,7 +22,15 @@ export default defineConfig({
     // The heaviest cases build ~1MB documents and measure them in repeated
     // windows; the unit-suite 30s budget would false-kill them under load.
     testTimeout: 120_000,
+    // Same HOME isolation as the unit suite (issue #58): this config runs in CI,
+    // so a homedir() fallback must not reach the runner's real home here either.
+    setupFiles: [fromRepoRoot("./tests/setup/isolate-home.ts")],
     // Same leak gate as the unit/integration runs: perf cases spawn real processes too.
-    globalSetup: [fromRepoRoot("./tests/leak-guard/global-setup.ts")],
+    // Same run root as the unit suite too: worker homes live under it and the main
+    // process sweeps the whole root at teardown.
+    globalSetup: [
+      fromRepoRoot("./tests/leak-guard/global-setup.ts"),
+      fromRepoRoot("./tests/setup/run-root.ts"),
+    ],
   },
 });
