@@ -221,15 +221,15 @@ export interface WalkLimits {
   readonly maxChildren?: number;
 }
 
-/** Renders a rejected bound faithfully — quotes strings, keeps `NaN`/`Infinity` readable. */
-const showLimitValue = (value: unknown): string =>
+/** Renders a rejected value faithfully — quotes strings, keeps `NaN`/`Infinity` readable. */
+export const showValue = (value: unknown): string =>
   typeof value === "string" ? JSON.stringify(value) : String(value);
 
 const checkLimit = (value: unknown, field: string, max: number): number => {
   if (value === undefined) return max;
   if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > max) {
     throw new CheckerInternalError(
-      `limits.${field} must be an integer between 1 and ${String(max)} — got ${showLimitValue(value)}`,
+      `limits.${field} must be an integer between 1 and ${String(max)} — got ${showValue(value)}`,
     );
   }
   return value;

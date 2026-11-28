@@ -1083,6 +1083,170 @@ describe("walk caps", () => {
   });
 });
 
+// The same discipline holds one level up: caller-supplied OPTION objects are
+// snapshotted once at entry inside a single guard — a hostile getter or Proxy
+// surfaces as CheckerInternalError, never a raw escape, before any walk runs.
+describe("checker entry guards", () => {
+  const doc = "<body><p>x</p></body>";
+
+  const optionsWithGetter = (field: string): DiffStructureOptions => {
+    const options: DiffStructureOptions = {};
+    Object.defineProperty(options, field, {
+      get() {
+        throw new Error("boom");
+      },
+    });
+    return options;
+  };
+
+  const unreadableOptions: [label: string, make: () => DiffStructureOptions][] = [
+    [
+      "a throwing-get Proxy as options",
+      () => {
+        const target: DiffStructureOptions = {};
+        return new Proxy(target, {
+          get() {
+            throw new Error("boom");
+          },
+        });
+      },
+    ],
+    ["a throwing getter on options.limits", () => optionsWithGetter("limits")],
+    ["a throwing getter on options.stats", () => optionsWithGetter("stats")],
+    ["a throwing getter on options.allowMove", () => optionsWithGetter("allowMove")],
+  ];
+
+  it.each(unreadableOptions)(
+    "should wrap %s on diffStructure as CheckerInternalError before any walk",
+    (_label, make) => {
+      let walked = 0;
+      const locator = (): boolean => {
+        walked += 1;
+        return false;
+      };
+      const call = (): StructureDiff[] => diffStructure(doc, doc, locator, make());
+      expect(call).toThrowError(CheckerInternalError);
+      expect(call).toThrowError("options could not be read: boom");
+      expect(walked).toBe(0);
+    },
+  );
+
+  it("should reject a non-boolean options.allowMove", () => {
+    const options: DiffStructureOptions = {};
+    Reflect.set(options, "allowMove", "yes");
+    let walked = 0;
+    const locator = (): boolean => {
+      walked += 1;
+      return false;
+    };
+    const call = (): StructureDiff[] => diffStructure(doc, doc, locator, options);
+    expect(call).toThrowError(CheckerInternalError);
+    expect(call).toThrowError('options.allowMove must be a boolean — got "yes"');
+    expect(walked).toBe(0);
+  });
+
+  it("should reject a non-object options.stats", () => {
+    const options: DiffStructureOptions = {};
+    Reflect.set(options, "stats", "x");
+    let walked = 0;
+    const locator = (): boolean => {
+      walked += 1;
+      return false;
+    };
+    const call = (): StructureDiff[] => diffStructure(doc, doc, locator, options);
+    expect(call).toThrowError(CheckerInternalError);
+    expect(call).toThrowError('options.stats must be an object — got "x"');
+    expect(walked).toBe(0);
+  });
+
+  it.each([
+    [
+      "a frozen stats object",
+      (): DiffStructureStats =>
+        Object.freeze({ nodesVisited: 0, chainsCreated: 0, chainStringsBuilt: 0 }),
+    ],
+    [
+      "a stats Proxy that throws on set",
+      (): DiffStructureStats =>
+        new Proxy(
+          { nodesVisited: 0, chainsCreated: 0, chainStringsBuilt: 0 },
+          {
+            set() {
+              throw new Error("boom");
+            },
+          },
+        ),
+    ],
+  ])("should wrap the stats write-back on %s as CheckerInternalError", (_label, makeStats) => {
+    // The write-back happens at the END, after both collects — the walks
+    // legitimately ran, so the locator WAS called; only the raw escape is
+    // what must not happen.
+    let walked = 0;
+    const locator = (): boolean => {
+      walked += 1;
+      return false;
+    };
+    const call = (): StructureDiff[] => diffStructure(doc, doc, locator, { stats: makeStats() });
+    expect(call).toThrowError(CheckerInternalError);
+    expect(call).toThrowError("options.stats could not be written");
+    expect(walked).toBeGreaterThan(0);
+  });
+
+  it("should read options.allowMove exactly once, at entry (no TOCTOU re-read)", () => {
+    // A getter that throws on its SECOND read proves the field is snapshotted
+    // once: the late read the old code did after the walks no longer exists.
+    let reads = 0;
+    let walked = 0;
+    const options: DiffStructureOptions = {};
+    Object.defineProperty(options, "allowMove", {
+      get() {
+        reads += 1;
+        if (reads > 1) throw new Error("boom");
+        return false;
+      },
+    });
+    const locator = (): boolean => {
+      walked += 1;
+      return false;
+    };
+    expect(() => {
+      diffStructure(doc, doc, locator, options);
+    }).not.toThrow();
+    expect(reads).toBe(1);
+    expect(walked).toBeGreaterThan(0);
+  });
+
+  it("should let a throwing edited locator propagate as a plain Error", () => {
+    // The locator is the caller's own function — its failure is not a checker
+    // defect, so it is deliberately NOT wrapped in CheckerInternalError.
+    let caught: unknown;
+    try {
+      diffStructure(doc, doc, () => {
+        throw new Error("caller bug");
+      });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(Error);
+    expect(caught).not.toBeInstanceOf(CheckerInternalError);
+  });
+
+  it("should wrap a hostile expectedTexts read as CheckerInternalError", () => {
+    // expectedTexts is read inside walkContainer's crash wrapper — a Proxy
+    // whose `length` get throws surfaces as the internal crash, not a raw Error.
+    const hostileTexts = new Proxy([] as string[], {
+      get() {
+        throw new Error("boom");
+      },
+    });
+    const call = (): void => {
+      assertNoElementsFromData(root([el("b", [text("x")])]), hostileTexts);
+    };
+    expect(call).toThrowError(CheckerInternalError);
+    expect(call).toThrowError("assertNoElementsFromData crashed internally");
+  });
+});
+
 // The corpus itself is the regression matrix: every payload that parses to markup
 // must be rejected, and every entry marked inert must genuinely parse inert.
 describe("XSS_PAYLOADS under assertNoElementsFromData", () => {

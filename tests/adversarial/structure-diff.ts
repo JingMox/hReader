@@ -14,6 +14,7 @@ import type { DefaultTreeAdapterTypes } from "parse5";
 import {
   CheckerInternalError,
   resolveWalkLimits,
+  showValue,
   type WalkLimits,
 } from "./no-elements-from-data.ts";
 
@@ -28,6 +29,10 @@ type Element = DefaultTreeAdapterTypes.Element;
  * subtrees); matching zero is allowed and is how inserts and deletes are
  * expressed — for an insert the element lands in the aligned list as
  * `extra-after` and the caller asserts its position separately.
+ *
+ * A locator that THROWS propagates its error untouched — it is the caller's
+ * own function, so its failure is a caller bug, not a checker defect, and it
+ * is deliberately not wrapped in CheckerInternalError.
  */
 export type EditedElementLocator = (element: Element) => boolean;
 
@@ -94,10 +99,16 @@ export interface DiffStructureOptions {
   /**
    * Permit the edited element to sit at a different ancestor chain or sibling
    * index in `after` — for patches whose contract includes re-ordering. Default
-   * false: an unmatched position change is reported as `moved`.
+   * false: an unmatched position change is reported as `moved`. Must be a
+   * boolean when given — anything else throws CheckerInternalError at entry.
    */
   readonly allowMove?: boolean;
-  /** Optional counters object the run fills — see {@link DiffStructureStats}. */
+  /**
+   * Optional counters object the run fills — see {@link DiffStructureStats}.
+   * Must be an object when given; its fields are written once, at the end of
+   * the run (a hostile object — frozen, throwing setter — is wrapped as
+   * CheckerInternalError rather than escaping raw mid-walk).
+   */
   readonly stats?: DiffStructureStats;
   /**
    * Optional walk bounds — see {@link WalkLimits}. Omitted fields keep the
@@ -417,8 +428,44 @@ export const diffStructure = (
   edited?: EditedElementLocator,
   options?: DiffStructureOptions,
 ): StructureDiff[] => {
-  const stats = options?.stats;
-  const limits: ResolvedLimits = resolveWalkLimits(options?.limits);
+  // Every option field is read exactly once, inside this one guard, at entry —
+  // a hostile getter or a Proxy `get` trap on `options` must surface as
+  // CheckerInternalError, never a raw escape. After this point nothing touches
+  // `options` again.
+  let limitsOption: WalkLimits | undefined;
+  let statsOption: unknown;
+  let allowMoveOption: unknown;
+  try {
+    limitsOption = options?.limits;
+    statsOption = options?.stats;
+    allowMoveOption = options?.allowMove;
+  } catch (error) {
+    throw new CheckerInternalError(
+      `options could not be read: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
+    );
+  }
+  if (allowMoveOption !== undefined && typeof allowMoveOption !== "boolean") {
+    throw new CheckerInternalError(
+      `options.allowMove must be a boolean — got ${showValue(allowMoveOption)}`,
+    );
+  }
+  if (statsOption !== undefined && (typeof statsOption !== "object" || statsOption === null)) {
+    throw new CheckerInternalError(
+      `options.stats must be an object — got ${showValue(statsOption)}`,
+    );
+  }
+  const allowMove = allowMoveOption;
+  const statsGiven = statsOption as DiffStructureStats | undefined;
+  const limits: ResolvedLimits = resolveWalkLimits(limitsOption);
+  // Counter writes go to a LOCAL object and are copied back once, at the end —
+  // a hostile `stats` (frozen, Proxy `set` trap) cannot throw mid-walk.
+  const localStats: DiffStructureStats = {
+    nodesVisited: 0,
+    chainsCreated: 0,
+    chainStringsBuilt: 0,
+  };
+  const stats = statsGiven === undefined ? undefined : localStats;
   // One root chain shared by both collects — identical ancestor chains across
   // the documents intern to the same object, so `b.chain === a.chain` is
   // equality and `!==` is a real difference.
@@ -514,7 +561,7 @@ export const diffStructure = (
   const { match: beforeMatch } = before;
   const { match: afterMatch } = after;
   if (
-    options?.allowMove !== true &&
+    allowMove !== true &&
     beforeMatch !== undefined &&
     afterMatch !== undefined &&
     !sameIndexPath(beforeMatch.frame, afterMatch.frame)
@@ -527,6 +574,21 @@ export const diffStructure = (
       before: indexPathOf(beforeMatch.frame),
       after: indexPathOf(afterMatch.frame),
     });
+  }
+  // Copy the counters onto the caller's object once, at the end — the object
+  // itself may be hostile (frozen, Proxy `set` trap), so the write-back is
+  // guarded like the read at entry.
+  if (statsGiven !== undefined) {
+    try {
+      statsGiven.nodesVisited = localStats.nodesVisited;
+      statsGiven.chainsCreated = localStats.chainsCreated;
+      statsGiven.chainStringsBuilt = localStats.chainStringsBuilt;
+    } catch (error) {
+      throw new CheckerInternalError(
+        `options.stats could not be written: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error },
+      );
+    }
   }
   return diffs;
 };
