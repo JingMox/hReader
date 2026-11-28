@@ -168,7 +168,28 @@ describe("grid order, grouping and open parity", () => {
     s.hrd.renderFilesPanel("");
     expect(cardDocs(s)).toEqual(["a/deep/y.html", "a/w.html", "a/x.html", "b/z.html", "root.html"]);
     const heads = [...panel(s).querySelectorAll(".hrd-thumb-head")].map((h) => h.textContent);
-    expect(heads).toEqual(["a/deep", "a", "b", "."]);
+    expect(heads).toEqual(["a/deep", "a", "b", "根目录"]);
+    s.dispose();
+  });
+
+  it("should label the workspace-root group and name every section by its header", () => {
+    const s = gridSandbox({
+      ctx: { docId: "root.html", files: ["a/x.html", "root.html"], tree: GROUPED_TREE },
+    });
+    s.hrd.renderFilesPanel("");
+    const secs = [...panel(s).querySelectorAll("section.hrd-thumb-group")];
+    const heads = [...panel(s).querySelectorAll(".hrd-thumb-head")];
+    expect(heads.map((h) => h.textContent)).toEqual(["a/deep", "a", "b", "根目录"]);
+    for (const head of heads) {
+      expect(head.textContent).not.toBe(".");
+      expect(head.textContent.trim()).not.toBe("");
+    }
+    for (const sec of secs) {
+      const head = sec.querySelector(".hrd-thumb-head");
+      expect(head).not.toBeNull();
+      expect(sec.getAttribute("aria-labelledby")).toBe(head?.id ?? "");
+      expect(head?.id ?? "").not.toBe("");
+    }
     s.dispose();
   });
 

@@ -3,6 +3,7 @@ const hrd = window.__hrd;
 
 const THUMB_PAGE_SIZE = 1000;
 const THUMB_ERROR_TITLE = "缩略图暂时无法生成";
+const THUMB_ROOT_LABEL = "根目录";
 
 function treeStorageKey() {
   return "hrd_tree_open_" + String(hrd.state.ctx.workspace || "default");
@@ -436,6 +437,7 @@ function renderThumbGrid(scroll, groups, active) {
   let rendered = 0;
   let remaining = 0;
   const frag = document.createDocumentFragment();
+  let groupIndex = 0;
   for (const group of groups) {
     if (rendered >= limit) {
       remaining += group.docs.length;
@@ -455,7 +457,10 @@ function renderThumbGrid(scroll, groups, active) {
     sec.className = "hrd-thumb-group";
     const head = document.createElement("div");
     head.className = "hrd-thumb-head";
-    head.textContent = group.path === "" ? "." : group.path;
+    head.id = "hrd-thumb-head-" + String(groupIndex);
+    groupIndex += 1;
+    sec.setAttribute("aria-labelledby", head.id);
+    head.textContent = group.path === "" ? THUMB_ROOT_LABEL : group.path;
     sec.appendChild(head);
     sec.appendChild(grid);
     frag.appendChild(sec);
