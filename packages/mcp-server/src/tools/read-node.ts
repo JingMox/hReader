@@ -33,11 +33,14 @@ export const readNodeCall = (args: ReadNodeArgs): Promise<CallToolResult> =>
     if (args.nodeId !== undefined && args.address !== undefined) {
       throw new HrError("invalid_input", "nodeId 和 address 只能给一个");
     }
-    const text = await readInsideWorkspace(documentTargetOf(args.filePath, process.cwd()));
-    if (args.address !== undefined) return okResult(readBlock(text, args.address));
+    if (args.address !== undefined) {
+      const text = await readInsideWorkspace(documentTargetOf(args.filePath, process.cwd()));
+      return okResult(readBlock(text, args.address));
+    }
     if (args.nodeId === undefined) {
       throw new HrError("invalid_input", "需要 nodeId 或 address");
     }
+    const text = await readInsideWorkspace(documentTargetOf(args.filePath, process.cwd()));
     const parsed = parseHtml(text);
     // Same resolution path as CLI `hr read`: selector first, id as fallback, error only after both hops fail —
     // we no longer hand-build `[data-hr-id="…"]` (that would flatten away the whole "input is a selector" layer of meaning).

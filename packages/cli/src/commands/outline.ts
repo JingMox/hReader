@@ -33,7 +33,7 @@ export const outlineCommand = async (input: OutlineInput): Promise<string> => {
     const part = outlineBlocksOf(parsed, text);
     if (input.json) return jsonOk(dataOutlineBlocks(outline, part));
     for (const diagnostic of outline.diagnostics) input.warn?.(humanDiagnostic(diagnostic));
-    return `${humanOutline(outline, input.displayPath ?? input.path)}${humanBlocks(part)}`;
+    return `${humanOutline(outline, input.displayPath ?? input.path, "--address <块地址>")}${humanBlocks(part)}`;
   }
   assertIsDocument(parsed, input.path);
   assertUniqueIds(parsed, input.path);

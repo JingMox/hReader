@@ -281,10 +281,16 @@ const outlineLines = (nodes: readonly OutlineNode[], depth: number): readonly st
 /** An empty outline cannot be silent: 0-byte stdout + exit 0 reads as "document is fine" when it is really "no headings at all".
  * The second line names the next move: a heading-less document (paper body, Word export) can only be navigated by content, and `read` is that path.
  * The path default is a placeholder for unit tests calling this directly; the CLI always passes the user's-view path.
+ * `readTarget` is how the hint spells the target: `<nodeId|selector>` on managed documents,
+ * `--address <块地址>` on non-managed ones (node ids cannot resolve there).
  */
-export const humanOutline = (outline: Outline, displayPath = "<文件>"): string =>
+export const humanOutline = (
+  outline: Outline,
+  displayPath = "<文件>",
+  readTarget = "<nodeId|selector>",
+): string =>
   outline.nodes.length === 0
-    ? term(`（没有标题）\n本文没有标题；用 hr read ${displayPath} <nodeId|selector> 取内容\n`)
+    ? term(`（没有标题）\n本文没有标题；用 hr read ${displayPath} ${readTarget} 取内容\n`)
     : [...outlineLines(outline.nodes, 0), ""].join("\n");
 
 /** Diagnostics line in human mode: same source as `--json`'s `diagnostics`, just compressed to one line. */

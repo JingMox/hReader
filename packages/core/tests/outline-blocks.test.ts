@@ -96,6 +96,21 @@ describe("outlineBlocksOf · script-rendered rule", () => {
     const html = `<body><p>   </p><script>x()</script></body>`;
     expect(partOf(html).blocksHint).toBe(HINT);
   });
+
+  it("should trim before the 200-code-point threshold: 199 chars plus padding still hints", () => {
+    // Untrimmed the body text reads 203 chars — over the threshold — so this only
+    // stays a hint because `scriptRenderedOf` measures `.trim()`med text.
+    const html = `<body>  <p>${"字".repeat(199)}</p>  <script>x()</script></body>`;
+    expect(partOf(html).blocksHint).toBe(HINT);
+  });
+
+  it("should list blocks at exactly 200 trimmed code points with padding around them", () => {
+    const html = `<body>  <p>${"字".repeat(200)}</p>  <script>x()</script></body>`;
+    const part = partOf(html);
+
+    expect(part.blocksHint).toBeUndefined();
+    expect(part.blocks?.length).toBe(1);
+  });
 });
 
 describe("outlineBlocksOf · 2000-entry cap", () => {

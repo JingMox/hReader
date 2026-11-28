@@ -15,7 +15,7 @@ import { parseArgs } from "../src/args";
 import { outlineCommand } from "../src/commands/outline";
 import { patchCommand } from "../src/commands/patch";
 import { readCommand } from "../src/commands/read";
-import { humanBlockPatch, humanBlocks } from "../src/output";
+import { humanBlockPatch, humanBlocks, humanOutline } from "../src/output";
 import { fieldOf, listOf, parseJsonLine, runCli, withTempDir } from "./harness";
 
 /** A foreign page: no `<article>`, no `data-hr-id` anywhere. */
@@ -164,6 +164,47 @@ describe("hr outline · blocks on non-managed documents", () => {
       const blocks = blocksOf(parseJsonLine(result.stdout));
       expect(blocks.length).toBe(2000);
       expect(blocks.at(-1)?.textPreview).toBe("b1999");
+    });
+  });
+
+  it("should emit no blocksTruncated key at exactly the 2000-block cap", async () => {
+    await withTempDir(async (dir) => {
+      const path = seed(
+        dir,
+        `<body>${Array.from({ length: 2000 }, (_, i) => `<p>b${String(i)}</p>`).join("")}</body>`,
+      );
+      // In-process: `dataOutlineBlocks` only emits the key when the part carries it —
+      // a subprocess row could not pin the absence inside the coverage run.
+      const data = fieldOf(parseJsonLine(await outlineCommand({ path, json: true })), "data");
+
+      expect(listOf(fieldOf(data, "blocks")).length).toBe(2000);
+      expect(fieldOf(data, "blocksTruncated")).toBeUndefined();
+    });
+  });
+
+  it("should point the no-headings hint at --address on a non-managed page", async () => {
+    await withTempDir(async (dir) => {
+      // No h1–h6: `humanOutline` prints its fallback hint, and on a foreign page the
+      // old `<nodeId|selector>` spelling would fail if followed — it must say --address.
+      seed(dir, `<body><p>外来段，无标题</p></body>`);
+      const result = await runCli(["outline", "page.html"], { cwd: dir });
+
+      expect(result.code).toBe(0);
+      expect(result.stdout).toContain("（没有标题）");
+      expect(result.stdout).toContain("--address");
+      expect(result.stdout).not.toContain("<nodeId|selector>");
+      assertNoHostPaths(result.stdout, [dir]);
+    });
+  });
+
+  it("should keep the nodeId hint on a managed page with no headings", async () => {
+    await withTempDir(async (dir) => {
+      seed(dir, `<body><article data-hr-id="root"><p data-hr-id="p-1">托管段</p></article></body>`);
+      const result = await runCli(["outline", "page.html"], { cwd: dir });
+
+      expect(result.code).toBe(0);
+      expect(result.stdout).toContain("hr read page.html <nodeId|selector>");
+      expect(result.stdout).not.toContain("--address");
     });
   });
 });
@@ -481,6 +522,126 @@ describe("hostile addresses through the CLI", () => {
       expect(result.code).not.toBe(0);
       expect(result.stderr.length).toBeLessThan(3_000);
       assertNoHostPaths(result.stdout + result.stderr, [dir]);
+    });
+  });
+});
+
+describe("over-limit --address boundedness", () => {
+  // `apply.ts`'s `locateError` echoes the address verbatim and `jsonError` has no cap of
+  // its own — the adapters' over-limit pre-check is the only thing keeping a 10KB
+  // argument out of `--json` stdout. These pins are what kill that mutant.
+  const OVER_LIMIT = `css:body > p@${"a".repeat(10_000)}`;
+  const JSON_BOUND = 512;
+  const STDERR_BOUND = 512;
+  // One char under/over `ADDRESS_LIMIT` (1037): the `>` boundary itself. The path is
+  // `<` repeated — definitely unparseable, so the verdict can only be the verbatim
+  // cannot-parse echo and never `target_moved`.
+  const AT_LIMIT = `css:${"<".repeat(1024)}@00000000`;
+  const PAST_LIMIT = `css:${"<".repeat(1025)}@00000000`;
+
+  it.each(["read", "patch"])(
+    "hr %s bounds --json stdout on an over-limit --address",
+    async (cmd) => {
+      await withTempDir(async (dir) => {
+        seed(dir, FOREIGN_DOC);
+        const argv =
+          cmd === "read"
+            ? ["read", "page.html", "--address", OVER_LIMIT, "--json"]
+            : [
+                "patch",
+                "page.html",
+                "--address",
+                OVER_LIMIT,
+                "--action",
+                "replace",
+                "--html",
+                "<p>x</p>",
+                "--json",
+              ];
+        const result = await runCli(argv, { cwd: dir });
+
+        expect(result.code).toBe(1);
+        expect(result.stdout.length).toBeLessThanOrEqual(JSON_BOUND);
+        expect(result.stdout).toContain("invalid_selector");
+      });
+    },
+  );
+
+  it.each(["read", "patch"])(
+    "hr %s bounds human stderr on an over-limit --address",
+    async (cmd) => {
+      await withTempDir(async (dir) => {
+        seed(dir, FOREIGN_DOC);
+        const argv =
+          cmd === "read"
+            ? ["read", "page.html", "--address", OVER_LIMIT]
+            : [
+                "patch",
+                "page.html",
+                "--address",
+                OVER_LIMIT,
+                "--action",
+                "replace",
+                "--html",
+                "<p>x</p>",
+              ];
+        const result = await runCli(argv, { cwd: dir });
+
+        expect(result.code).toBe(1);
+        expect(result.stderr.length).toBeLessThanOrEqual(STDERR_BOUND);
+      });
+    },
+  );
+
+  it.each(["read", "patch"])(
+    "hr %s takes an exactly-ADDRESS_LIMIT address past the length gate",
+    async (cmd) => {
+      await withTempDir(async (dir) => {
+        seed(dir, FOREIGN_DOC);
+        const argv =
+          cmd === "read"
+            ? ["read", "page.html", "--address", AT_LIMIT]
+            : [
+                "patch",
+                "page.html",
+                "--address",
+                AT_LIMIT,
+                "--action",
+                "replace",
+                "--html",
+                "<p>x</p>",
+              ];
+        const result = await runCli(argv, { cwd: dir });
+
+        // The gate is `>`, not `>=`: at exactly the limit the verdict is "cannot parse"
+        // (the ≤1KiB echo is the format's own bound), never "too long".
+        expect(result.code).toBe(1);
+        expect(result.stderr).toContain("无法解析");
+        expect(result.stderr).not.toContain("过长");
+      });
+    },
+  );
+
+  it.each(["read", "patch"])("hr %s flags the first over-limit character", async (cmd) => {
+    await withTempDir(async (dir) => {
+      seed(dir, FOREIGN_DOC);
+      const argv =
+        cmd === "read"
+          ? ["read", "page.html", "--address", PAST_LIMIT]
+          : [
+              "patch",
+              "page.html",
+              "--address",
+              PAST_LIMIT,
+              "--action",
+              "replace",
+              "--html",
+              "<p>x</p>",
+            ];
+      const result = await runCli(argv, { cwd: dir });
+
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain("过长");
     });
   });
 });
@@ -804,5 +965,21 @@ describe("humanBlocks edge cases", () => {
     });
 
     expect(text).toBe("patched p.html (42 bytes, address css:body > p@00000000)\n");
+  });
+});
+
+describe("humanOutline read-target spellings", () => {
+  const EMPTY = { nodes: [], pendingAnnotations: [], wordCount: 0, diagnostics: [] };
+
+  it("should default the empty-outline hint to nodeId|selector", () => {
+    expect(humanOutline(EMPTY, "m.html")).toBe(
+      "（没有标题）\n本文没有标题；用 hr read m.html <nodeId|selector> 取内容\n",
+    );
+  });
+
+  it("should spell the empty-outline hint as --address when given that target", () => {
+    expect(humanOutline(EMPTY, "f.html", "--address <块地址>")).toBe(
+      "（没有标题）\n本文没有标题；用 hr read f.html --address <块地址> 取内容\n",
+    );
   });
 });

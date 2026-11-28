@@ -429,3 +429,94 @@ describe("hostile addresses", () => {
     expect(await readFile(join(workspace, "page.html"), "utf8")).toBe(FOREIGN_DOC);
   });
 });
+
+describe("exactly-one validation before file access", () => {
+  // The target-spelling rule is pure argument validation: a missing file must not mask it
+  // as `not_found` — `invalid_input` wins on every file state.
+  it.each([
+    ["hr_read_node", { filePath: "missing.html" }],
+    ["hr_patch_node", { filePath: "missing.html", action: "replace", htmlContent: "<p>x</p>" }],
+  ])(
+    "%s answers invalid_input when no target is given and the file is missing",
+    async (tool, args) => {
+      const result = await callText(tool, args);
+
+      expect(result.isError).toBe(true);
+      expect(result.code).toBe("invalid_input");
+      expect(result.text).toContain("需要 nodeId 或 address");
+    },
+  );
+
+  it.each([
+    ["hr_read_node", { filePath: "missing.html", nodeId: "p-1", address: "css:body > p@00000000" }],
+    [
+      "hr_patch_node",
+      {
+        filePath: "missing.html",
+        nodeId: "p-1",
+        address: "css:body > p@00000000",
+        action: "replace",
+        htmlContent: "<p>x</p>",
+      },
+    ],
+  ])(
+    "%s answers invalid_input when both targets are given and the file is missing",
+    async (tool, args) => {
+      const result = await callText(tool, args);
+
+      expect(result.isError).toBe(true);
+      expect(result.code).toBe("invalid_input");
+      expect(result.text).toContain("只能给一个");
+    },
+  );
+});
+
+describe("over-limit address boundedness", () => {
+  // core's error paths echo the address verbatim (apply.ts locateError) — the adapters'
+  // over-limit gate is the only bound on a megabyte-long argument reaching the client.
+  const OVER_LIMIT = `css:body > p@${"a".repeat(10_000)}`;
+  const TEXT_BOUND = 512;
+  // `<` is unparseable in a selector path, so an at-limit address can only ever
+  // produce the verbatim cannot-parse echo — never `target_moved`.
+  const AT_LIMIT = `css:${"<".repeat(1024)}@00000000`;
+  const PAST_LIMIT = `css:${"<".repeat(1025)}@00000000`;
+
+  it.each([
+    ["hr_read_node", { filePath: "page.html" }],
+    ["hr_patch_node", { filePath: "page.html", action: "replace", htmlContent: "<p>x</p>" }],
+  ])("%s keeps the error text bounded on an over-limit address", async (tool, args) => {
+    await docIn("page.html", FOREIGN_DOC);
+    const result = await callText(tool, { ...args, address: OVER_LIMIT });
+
+    expect(result.isError).toBe(true);
+    expect(result.code).toBe("invalid_selector");
+    expect(result.text.length).toBeLessThanOrEqual(TEXT_BOUND);
+    assertNoHostPaths(result.text, roots);
+  });
+
+  it.each([
+    ["hr_read_node", { filePath: "page.html" }],
+    ["hr_patch_node", { filePath: "page.html", action: "replace", htmlContent: "<p>x</p>" }],
+  ])("%s takes an exactly-ADDRESS_LIMIT address past the length gate", async (tool, args) => {
+    await docIn("page.html", FOREIGN_DOC);
+    const result = await callText(tool, { ...args, address: AT_LIMIT });
+
+    // The gate is `>`, not `>=`: exactly at the limit the verdict is the ≤1KiB
+    // verbatim echo (cannot parse), never "too long".
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("无法解析");
+    expect(result.text).not.toContain("过长");
+  });
+
+  it.each([
+    ["hr_read_node", { filePath: "page.html" }],
+    ["hr_patch_node", { filePath: "page.html", action: "replace", htmlContent: "<p>x</p>" }],
+  ])("%s flags the first over-limit character", async (tool, args) => {
+    await docIn("page.html", FOREIGN_DOC);
+    const result = await callText(tool, { ...args, address: PAST_LIMIT });
+
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("过长");
+    expect(result.text.length).toBeLessThanOrEqual(TEXT_BOUND);
+  });
+});

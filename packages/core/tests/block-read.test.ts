@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import { HrError } from "../src/hr-error";
 import { listBlocks, readBlock } from "../src/ops/block-address";
 import { ADDRESS_LIMIT } from "../src/ops/block-address/constants";
+import { MAX_BYTES_LIMIT } from "../src/ops/read-node/constants";
 import { codeOf } from "./io/harness";
 
 const DOC = [
@@ -122,12 +123,28 @@ describe("readBlock · byte budget", () => {
     expect(result.html).toBe("<p>x</p>");
   });
 
-  it.each([0, -1, Number.MAX_SAFE_INTEGER, 1.5])(
+  it("should flag truncation when the budget is one byte under an exact fit", () => {
+    const html = "<body><p>x</p></body>";
+    const exact = new TextEncoder().encode("<p>x</p>").length;
+    const result = readBlock(html, addressAt(html, 0), exact - 1);
+
+    expect(result.truncated).toBe(true);
+    expect(new TextEncoder().encode(result.html).length).toBeLessThanOrEqual(exact - 1);
+    expect(result.diagnostics.some((one) => one.code === "truncated_output")).toBe(true);
+  });
+
+  it.each([0, -1, Number.MAX_SAFE_INTEGER, 1.5, MAX_BYTES_LIMIT + 1])(
     "should reject maxBytes %j as invalid_max_bytes",
     (maxBytes) => {
       expect(codeOf(() => readBlock(DOC, addressAt(DOC, 0), maxBytes))).toBe("invalid_max_bytes");
     },
   );
+
+  it("should accept maxBytes at exactly MAX_BYTES_LIMIT", () => {
+    // `assertMaxBytes` is `<=`, not `<`: the limit itself is a legal budget.
+    const result = readBlock(DOC, addressAt(DOC, 0), MAX_BYTES_LIMIT);
+    expect(result.truncated).toBe(false);
+  });
 });
 
 describe("readBlock · hostile addresses", () => {

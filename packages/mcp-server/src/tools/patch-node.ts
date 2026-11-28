@@ -69,9 +69,6 @@ const patchByAddress = async (
   address: string,
   target: ReturnType<typeof documentTargetOf>,
 ): Promise<CallToolResult> => {
-  if (args.nodeId !== undefined) {
-    throw new HrError("invalid_input", "nodeId 和 address 只能给一个");
-  }
   if (args.action === "append") {
     throw new HrError("invalid_input", "address 定位的是叶子块，append 需要子级容器；请用 replace");
   }
@@ -105,6 +102,10 @@ const patchByAddress = async (
 
 export const patchNodeCall = (args: PatchNodeArgs): Promise<CallToolResult> =>
   guarded("hr_patch_node", async () => {
+    // Exactly one target spelling per call — decided before touching the file.
+    if (args.nodeId !== undefined && args.address !== undefined) {
+      throw new HrError("invalid_input", "nodeId 和 address 只能给一个");
+    }
     const target = documentTargetOf(args.filePath, process.cwd());
     if (args.address !== undefined) return await patchByAddress(args, args.address, target);
     if (args.nodeId === undefined) {

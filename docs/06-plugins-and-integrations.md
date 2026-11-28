@@ -47,7 +47,7 @@ Prompts exported: `use-hreader-style`, `extract-template` (reads 1–5 sample pa
 
 ### Editing Any HTML by Block Address
 
-Managed documents are not the only editable kind: any HTML page — including a foreign document without a single `data-hr-id` — exposes leaf blocks (paragraphs, headings, list items, cells, …) under stable addresses of the form `css:<selector-path>@<fingerprint>`. The flow is the same outline → read → patch loop, with `address` replacing `nodeId`:
+Managed documents are not the only editable kind: any HTML page — including a foreign document without a single `data-hr-id` — exposes leaf blocks (paragraphs, headings, list items, tables, figures, …) under stable addresses of the form `css:<selector-path>@<fingerprint>`. Table cells are not addressable on their own — the whole `table` is the block. The flow is the same outline → read → patch loop, with `address` replacing `nodeId`:
 
 1. `hr_outline` on a non-managed document adds `blocks: [{ address, tag, textPreview }]` in document order (capped at 2000 entries, then `blocksTruncated: true`). Managed documents keep their original payload; script-rendered pages return `blocksHint` instead — their real source is the script that generates the body, which is what you should edit.
 2. `hr_read_node { filePath, address }` returns the block's `outerHTML` (the `nodeId`/`address` pair is exactly-one; both or neither is `invalid_input`).
