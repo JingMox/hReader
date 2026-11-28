@@ -184,7 +184,6 @@ function setupWorkbench() {
   hrd.ensureDefaultThemeLoaded();
   hrd.ensureOverlayTitlebar();
   hrd.buildSidebarEnhancements();
-  hrd.connectThumbEvents();
   hrd.buildNotesDrawerChrome();
   hrd.buildStatusbarEnhancements();
   hrd.wireImmersiveSync();

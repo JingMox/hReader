@@ -54,6 +54,7 @@ function setSidebarMode(mode) {
   if (toc) toc.classList.toggle("hidden", hrd.state.activeSidebarTab !== "toc");
   if (filesPanel) filesPanel.classList.toggle("active", hrd.state.activeSidebarTab === "files");
   if (hrd.state.activeSidebarTab === "files") hrd.renderFilesPanel(search ? search.value : "");
+  else hrd.disconnectThumbEvents();
 }
 
 function toggleSearchBox(force) {

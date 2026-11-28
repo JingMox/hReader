@@ -55,6 +55,46 @@ function pressKeyOn(el: Element, s: Sandbox, key: string): KeyboardEvent {
   return event;
 }
 
+type SseListener = (event: { data?: string | undefined; lastEventId?: string }) => void;
+
+// happy-dom has no EventSource; this stub mirrors the server contract exactly:
+// every frame arrives as `message`, with `id:` exposed as lastEventId and the
+// event type living inside the JSON payload (frameOf never writes `event:`).
+class FakeEventSource {
+  static instances: FakeEventSource[] = [];
+  closed = false;
+  private readonly listeners = new Map<string, SseListener[]>();
+  constructor(
+    public readonly url: string,
+    public readonly opts: unknown,
+  ) {
+    FakeEventSource.instances.push(this);
+  }
+  addEventListener(type: string, fn: SseListener): void {
+    const list = this.listeners.get(type) ?? [];
+    list.push(fn);
+    this.listeners.set(type, list);
+  }
+  removeEventListener(type: string, fn: SseListener): void {
+    const list = this.listeners.get(type) ?? [];
+    const i = list.indexOf(fn);
+    if (i >= 0) list.splice(i, 1);
+  }
+  close(): void {
+    this.closed = true;
+  }
+  emit(type: string, event: { data?: string | undefined; lastEventId?: string }): void {
+    for (const fn of this.listeners.get(type) ?? []) fn(event);
+  }
+  emitServerFrame(id: number, payload: Record<string, unknown>): void {
+    this.emit("message", { data: JSON.stringify(payload), lastEventId: String(id) });
+  }
+}
+
+function withFakeEventSource(win: HrdWindow): void {
+  Object.assign(win, { EventSource: FakeEventSource });
+}
+
 // Same ordering the Rust scanner emits: directories first at every level, then
 // case-insensitive alpha — so a subfolder's section precedes its parent's files.
 const GROUPED_TREE: TreeNode[] = [
@@ -362,10 +402,30 @@ describe("thumbnail load states", () => {
     cardImg(card).dispatchEvent(new s.window.Event("error"));
     expect(media.classList.contains("is-err")).toBe(true);
     expect(ph.getAttribute("title")).toBe("缩略图暂时无法生成");
+    // The placeholder is aria-hidden, so the failure copy must also land in the
+    // visually-hidden span for assistive tech.
+    const sr = media.querySelector(".hrd-thumb-sr");
+    if (!sr) throw new Error("media is missing .hrd-thumb-sr");
+    expect(sr.textContent).toBe("缩略图暂时无法生成");
     // No raw error detail leaks into the card text.
     const text = card.querySelector(".hrd-thumb-text");
     if (!text) throw new Error("card is missing .hrd-thumb-text");
     assertNoElementsFromData(text, ["a", "a.html"]);
+    s.dispose();
+  });
+
+  it("should clear the accessible failure text when the image loads", () => {
+    const s = gridSandbox({ ctx: { files: ["a.html"] } });
+    s.hrd.renderFilesPanel("");
+    const card = cardAt(s, 0);
+    const media = card.querySelector(".hrd-thumb-media");
+    if (!media) throw new Error("card is missing .hrd-thumb-media");
+    const sr = media.querySelector(".hrd-thumb-sr");
+    if (!sr) throw new Error("media is missing .hrd-thumb-sr");
+    cardImg(card).dispatchEvent(new s.window.Event("error"));
+    expect(sr.textContent).toBe("缩略图暂时无法生成");
+    cardImg(card).dispatchEvent(new s.window.Event("load"));
+    expect(sr.textContent).toBe("");
     s.dispose();
   });
 });
@@ -409,34 +469,131 @@ describe("doc.changed refresh", () => {
     expect(img.getAttribute("src")).toBe("/api/doc/a.html/thumb");
     s.dispose();
   });
+});
 
-  it("should deliver SSE doc.changed events through the wired EventSource", () => {
-    const listeners: Record<string, ((e: { data: string }) => void)[]> = {};
-    class FakeEventSource {
-      static last: FakeEventSource | undefined;
-      constructor(
-        public url: string,
-        public opts: unknown,
-      ) {
-        FakeEventSource.last = this;
-      }
-      addEventListener(type: string, fn: (e: { data: string }) => void) {
-        (listeners[type] ??= []).push(fn);
-      }
-    }
+describe("SSE refresh channel", () => {
+  it("should refresh only the active document's card on a doc.changed frame", () => {
+    FakeEventSource.instances = [];
     const s = gridSandbox({
-      ctx: { files: ["a.html"] },
-      beforeLoad: (win) => {
-        Object.assign(win, { EventSource: FakeEventSource });
-      },
+      ctx: { docId: "a.html", files: ["a.html", "b.html"] },
+      beforeLoad: withFakeEventSource,
     });
     s.hrd.renderFilesPanel("");
-    expect(FakeEventSource.last?.url).toBe("/api/events");
+    const es = FakeEventSource.instances[0];
+    expect(es?.url).toBe("/api/events");
+    const imgA = cardImg(cardAt(s, 0));
+    const imgB = cardImg(cardAt(s, 1));
+    const srcB = imgB.getAttribute("src");
+    es?.emitServerFrame(1, { type: "doc.changed", docId: "a.html", revision: "abc" });
+    expect(imgA.getAttribute("src") ?? "").toContain("/api/doc/a.html/thumb?v=");
+    expect(imgB.getAttribute("src")).toBe(srcB);
+    s.dispose();
+  });
+
+  it("should refresh a non-active document's card on a library.changed frame", () => {
+    FakeEventSource.instances = [];
+    const s = gridSandbox({
+      ctx: { docId: "a.html", files: ["a.html", "b.html"] },
+      beforeLoad: withFakeEventSource,
+    });
+    s.hrd.renderFilesPanel("");
+    const es = FakeEventSource.instances[0];
+    const imgA = cardImg(cardAt(s, 0));
+    const imgB = cardImg(cardAt(s, 1));
+    const srcA = imgA.getAttribute("src");
+    es?.emitServerFrame(2, { type: "library.changed", path: "b.html" });
+    expect(imgB.getAttribute("src") ?? "").toContain("/api/doc/b.html/thumb?v=");
+    expect(imgA.getAttribute("src")).toBe(srcA);
+    s.dispose();
+  });
+
+  it("should ignore malformed frames and unknown event types", () => {
+    FakeEventSource.instances = [];
+    const s = gridSandbox({
+      ctx: { files: ["a.html"] },
+      beforeLoad: withFakeEventSource,
+    });
+    s.hrd.renderFilesPanel("");
+    const es = FakeEventSource.instances[0];
     const img = cardImg(cardAt(s, 0));
-    for (const fn of listeners["doc.changed"] ?? []) {
-      fn({ data: JSON.stringify({ docId: "a.html", revision: "abc" }) });
-    }
-    expect(img.getAttribute("src") ?? "").toContain("/api/doc/a.html/thumb?v=");
+    es?.emit("message", { data: "not json" });
+    es?.emit("message", { data: undefined });
+    es?.emitServerFrame(3, {});
+    es?.emitServerFrame(4, { type: "doc.changed" });
+    es?.emitServerFrame(5, { type: "doc.changed", docId: 42 });
+    es?.emitServerFrame(6, { type: "library.changed", path: null });
+    es?.emitServerFrame(7, { type: "doc.reloaded", docId: "a.html" });
+    es?.emitServerFrame(8, { docId: "a.html" });
+    expect(img.getAttribute("src")).toBe("/api/doc/a.html/thumb");
+    s.dispose();
+  });
+
+  it("should not open the channel while the list view is shown", () => {
+    FakeEventSource.instances = [];
+    const s = createSandbox({
+      ctx: { files: ["a.html"] },
+      beforeLoad: withFakeEventSource,
+    });
+    s.hrd.renderFilesPanel("");
+    expect(FakeEventSource.instances.length).toBe(0);
+    s.hrd.setTreeView("grid");
+    s.hrd.renderFilesPanel("");
+    expect(FakeEventSource.instances.length).toBe(1);
+    s.dispose();
+  });
+
+  it("should close the channel when switching back to the list view", () => {
+    FakeEventSource.instances = [];
+    const s = gridSandbox({
+      ctx: { files: ["a.html"] },
+      beforeLoad: withFakeEventSource,
+    });
+    s.hrd.renderFilesPanel("");
+    const es = FakeEventSource.instances[0];
+    expect(es?.closed).toBe(false);
+    s.hrd.setTreeView("list");
+    s.hrd.renderFilesPanel("");
+    expect(es?.closed).toBe(true);
+    s.dispose();
+  });
+
+  it("should close the channel when the files panel unmounts", () => {
+    FakeEventSource.instances = [];
+    const s = gridSandbox({
+      ctx: { files: ["a.html"] },
+      beforeLoad: withFakeEventSource,
+    });
+    s.hrd.renderFilesPanel("");
+    const es = FakeEventSource.instances[0];
+    expect(es?.closed).toBe(false);
+    panel(s).remove();
+    s.hrd.renderFilesPanel("");
+    expect(es?.closed).toBe(true);
+    s.dispose();
+  });
+
+  it("should close the channel when the sidebar hides the files tab", () => {
+    FakeEventSource.instances = [];
+    const s = gridSandbox({
+      ctx: { files: ["a.html"] },
+      beforeLoad: withFakeEventSource,
+    });
+    s.hrd.renderFilesPanel("");
+    const es = FakeEventSource.instances[0];
+    s.hrd.setSidebarMode("toc");
+    expect(es?.closed).toBe(true);
+    s.dispose();
+  });
+
+  it("should not double-open the channel on repeated grid renders", () => {
+    FakeEventSource.instances = [];
+    const s = gridSandbox({
+      ctx: { files: ["a.html"] },
+      beforeLoad: withFakeEventSource,
+    });
+    s.hrd.renderFilesPanel("");
+    s.hrd.renderFilesPanel("");
+    expect(FakeEventSource.instances.length).toBe(1);
     s.dispose();
   });
 });

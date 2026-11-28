@@ -137,6 +137,7 @@ export interface Hrd {
   loadMoreThumbs: (filter: string) => void;
   applyDocChanged: (payload: unknown) => void;
   connectThumbEvents: () => void;
+  disconnectThumbEvents: () => void;
   isSimpleEditableBlock: (el: unknown) => boolean;
   contentBlocks: () => Element[];
   closestTopBlock: (node: unknown) => Element | null;

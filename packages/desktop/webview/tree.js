@@ -403,18 +403,25 @@ function buildThumbCard(doc, active) {
   img.setAttribute("decoding", "async");
   img.setAttribute("alt", "");
   img.setAttribute("src", thumbUrl(doc.docId));
+  // The placeholder is aria-hidden, so the failure copy also lands in a
+  // visually-hidden span — the only failure signal stays readable to AT.
+  const sr = document.createElement("span");
+  sr.className = "hrd-thumb-sr";
   img.addEventListener("load", () => {
     media.classList.add("is-ok");
     media.classList.remove("is-err");
     ph.removeAttribute("title");
+    sr.textContent = "";
   });
   img.addEventListener("error", () => {
     media.classList.add("is-err");
     media.classList.remove("is-ok");
     ph.setAttribute("title", THUMB_ERROR_TITLE);
+    sr.textContent = THUMB_ERROR_TITLE;
   });
   media.appendChild(ph);
   media.appendChild(img);
+  media.appendChild(sr);
 
   const text = document.createElement("span");
   text.className = "hrd-thumb-text";
@@ -487,12 +494,9 @@ function loadMoreThumbs(filterText) {
   renderFilesPanel(filterText);
 }
 
-// A doc.changed frame only re-busts the matching card's image: bumping a
-// per-page counter into `?v=` keeps every other card's request untouched.
-function applyDocChanged(payload) {
-  if (!payload || typeof payload !== "object") return;
-  const docId = typeof payload.docId === "string" ? payload.docId : "";
-  if (!docId) return;
+// A change frame only re-busts the matching card's image: bumping a per-page
+// counter into `?v=` keeps every other card's request untouched.
+function refreshThumbCard(docId) {
   const panel = document.getElementById("hr-files-panel");
   if (!panel) return;
   for (const card of panel.querySelectorAll(".hrd-thumb-card")) {
@@ -505,30 +509,62 @@ function applyDocChanged(payload) {
     media.classList.remove("is-ok", "is-err");
     const ph = media.querySelector(".hrd-thumb-ph");
     if (ph) ph.removeAttribute("title");
+    const sr = media.querySelector(".hrd-thumb-sr");
+    if (sr) sr.textContent = "";
   }
 }
 
-// The shell keeps its own SSE subscription — the reader's channel is internal —
-// and forwards only doc.changed frames; other event types do not touch cards.
+function applyDocChanged(payload) {
+  if (!payload || typeof payload !== "object") return;
+  const docId = typeof payload.docId === "string" ? payload.docId : "";
+  if (docId) refreshThumbCard(docId);
+}
+
+// The SSE writer emits only `id:`/`data:` — every frame lands as `message` with
+// `type` inside the JSON. doc.changed carries `docId` for the active document;
+// edits to any other file arrive as library.changed with `path` (same
+// workspace-relative, "/" separator convention). Unknown types and malformed
+// frames never touch the cards.
+const THUMB_EVENT_KEYS = { "doc.changed": "docId", "library.changed": "path" };
+
+function handleThumbFrame(event) {
+  let payload = null;
+  try {
+    payload = JSON.parse(typeof event.data === "string" ? event.data : "");
+  } catch {
+    return;
+  }
+  if (!payload || typeof payload !== "object") return;
+  const key = THUMB_EVENT_KEYS[String(payload.type)];
+  if (!key) return;
+  const docId = payload[key];
+  if (typeof docId === "string" && docId) refreshThumbCard(docId);
+}
+
+// The channel only lives while the grid is on screen — the list view has no
+// thumbnails to refresh, so opening it early would waste a per-page socket.
 function connectThumbEvents() {
   if (hrd.state.thumbSse) return;
   if (typeof window.EventSource !== "function") return;
   const es = new window.EventSource("/api/events", { withCredentials: true });
-  es.addEventListener("doc.changed", (event) => {
-    let payload = null;
-    try {
-      payload = JSON.parse(event.data || "{}");
-    } catch {
-      payload = null;
-    }
-    if (payload) applyDocChanged(payload);
-  });
+  es.addEventListener("message", handleThumbFrame);
   hrd.state.thumbSse = es;
+}
+
+function disconnectThumbEvents() {
+  const es = hrd.state.thumbSse;
+  if (!es) return;
+  es.removeEventListener("message", handleThumbFrame);
+  es.close();
+  hrd.state.thumbSse = null;
 }
 
 function renderFilesPanel(filterText) {
   const panel = document.getElementById("hr-files-panel");
-  if (!panel) return;
+  if (!panel) {
+    disconnectThumbEvents();
+    return;
+  }
   syncExpandedForActiveDoc();
   const active = hrd.currentDocId();
   const q = (filterText || "").trim().toLowerCase();
@@ -546,9 +582,11 @@ function renderFilesPanel(filterText) {
   `;
   const view = loadTreeView();
   if (view === "grid") {
+    connectThumbEvents();
     panel.innerHTML = `<div class="hrd-tree-scroll hrd-thumb-scroll"></div>${footHtml}`;
     renderThumbGrid(panel.querySelector(".hrd-thumb-scroll"), flattenDocGroups(filtered), active);
   } else {
+    disconnectThumbEvents();
     const bodyHtml = renderTreeRowsHtml(filtered, active, Boolean(q), showAll);
     const emptyMsg =
       '<div style="font-size:12px;color:var(--hr-muted);padding:10px 8px;">当前目录无匹配的 .html 笔记</div>';
@@ -584,4 +622,5 @@ Object.assign(hrd, {
   loadMoreThumbs,
   applyDocChanged,
   connectThumbEvents,
+  disconnectThumbEvents,
 });
