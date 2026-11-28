@@ -28,6 +28,7 @@ import {
   type BlockPatchOutcome,
   type BlockPatchRequest,
 } from "@hreader/core";
+import { blockListStats } from "../../packages/core/src/ops/block-address/blocks";
 
 /**
  * The generated trees can put a block under a parent whose content model rejects its tag
@@ -717,5 +718,21 @@ describe("property · malformed HTML (D58 ownership)", () => {
       }),
       MALFORMED_RUNS,
     );
+  });
+
+  it("should list a flat run of same-tag siblings in one traversal — sibling visits stay linear", () => {
+    // Structural bound, not wall-clock: `blockListStats.siblingVisits` counts
+    // child nodes visited while listing. Computing nth-of-type per block by
+    // rescanning the sibling list costs Σi ≈ N²/2 visits on a flat same-tag run
+    // (~800M for N=40k); counting indices in one pass per parent keeps it ~N.
+    const count = 40_000;
+    const html = `<body>${"<p>x</p>".repeat(count)}</body>`;
+    blockListStats.siblingVisits = 0;
+    const blocks = listBlocks(html);
+    // Blocks past nth-of-type 9999 stay unlisted — the selector grammar's step
+    // bound (`SELECTOR_LIMITS.nth`) keeps minted addresses short and resolvable;
+    // a bigger index could never round-trip through `parseSelectorPath`.
+    expect(blocks).toHaveLength(9_999);
+    expect(blockListStats.siblingVisits).toBeLessThanOrEqual(count * 4);
   });
 });

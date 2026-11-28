@@ -39,6 +39,8 @@ export interface BlockEntry {
 interface Chain {
   readonly up: Chain | undefined;
   readonly node: HtmlElementNode;
+  /** The element's 1-based index among the same-tag element siblings of its parent — counted once, at push time. */
+  readonly nth: number;
 }
 
 const childNodesOf = (node: HtmlNode): readonly HtmlNode[] =>
@@ -92,46 +94,38 @@ const blockInsideOf = (root: HtmlNode): ReadonlyMap<HtmlElementNode, boolean> =>
   return inside;
 };
 
-/** The element's 1-based index among the same-tag element siblings of `children`. */
-const nthOfType = (children: readonly HtmlNode[], node: HtmlElementNode): number => {
-  let nth = 0;
-  for (const child of children) {
-    if (child.kind !== "element" || child.tag !== node.tag) continue;
-    nth += 1;
-    if (child === node) return nth;
-    // The node is always among `children` (the caller iterates a real ancestor chain);
-    // the loop-exit edge is unreachable.
-    /* v8 ignore start */
-  }
-  return nth;
-};
-/* v8 ignore stop */
+/**
+ * Traversal instrumentation for the perf suite: child nodes visited while listing.
+ * A linear listing visits each child once (~node count); a per-block sibling
+ * rescan multiplies it by the block count — the counter is what makes the
+ * quadratic measurable. Tests reset it per measurement; production reads nothing.
+ */
+export const blockListStats = { siblingVisits: 0 };
 
 /**
  * Canonical path steps for a leaf block. Anchored at `body` — the same grammar
  * `parseSelectorPath` reads (`elementByPath` resolves step 0 document-wide, so `body`
- * self-anchors). parse5 always places content under `body`, so the no-body fallback is
+ * self-anchors). Each link carries its own nth-of-type — counted in one pass per
+ * parent when the traversal pushed it, never rescanned here: a per-block scan of
+ * the parent's children made flat sibling runs quadratic (Σi ≈ N²/2 visits).
+ * parse5 always places content under `body`, so the no-body fallback is
  * unreachable for real parses.
  */
-const stepsOf = (root: HtmlNode, chain: Chain): readonly SelectorStep[] => {
-  const ancestors: HtmlElementNode[] = [];
+const stepsOf = (chain: Chain): readonly SelectorStep[] => {
+  const links: Chain[] = [];
   for (let link: Chain | undefined = chain; link !== undefined; link = link.up) {
-    ancestors.push(link.node);
+    links.push(link);
   }
-  ancestors.reverse();
-  const bodyIndex = ancestors.findIndex((element) => element.tag === "body");
+  links.reverse();
+  const bodyIndex = links.findIndex((link) => link.node.tag === "body");
   /* v8 ignore next — parse5 always materializes body: a content element in a non-empty document cannot lack a body ancestor */
   const first = bodyIndex < 0 ? 0 : bodyIndex;
   const steps: SelectorStep[] = [];
-  for (let index = first; index < ancestors.length; index += 1) {
-    const node = ancestors[index];
-    /* v8 ignore next — an in-bounds index always yields a node */
-    if (node === undefined) continue;
-    /* v8 ignore start — same reason as bodyIndex: body always has an html ancestor, so index===0 is unreachable */
-    const parent = index === 0 ? undefined : ancestors[index - 1];
-    const siblings = parent === undefined ? childNodesOf(root) : parent.children;
-    /* v8 ignore stop */
-    steps.push({ tag: node.tag, nth: nthOfType(siblings, node) });
+  for (let index = first; index < links.length; index += 1) {
+    const link = links[index];
+    /* v8 ignore next — an in-bounds index always yields a link */
+    if (link === undefined) continue;
+    steps.push({ tag: link.node.tag, nth: link.nth });
   }
   return steps;
 };
@@ -352,29 +346,44 @@ export const collectBlocks = (root: HtmlNode, html: string): readonly BlockEntry
   const inside = blockInsideOf(root);
   const leaves = leafIndexOf(root);
   const entries: BlockEntry[] = [];
-  const stack: { readonly node: HtmlNode; readonly chain: Chain | undefined }[] = [
-    { node: root, chain: undefined },
-  ];
+  const stack: {
+    readonly node: HtmlNode;
+    readonly chain: Chain | undefined;
+    readonly nth: number;
+  }[] = [{ node: root, chain: undefined, nth: 0 }];
   for (const frame of drainStack(stack)) {
     const node = frame.node;
     if (node.kind !== "element" && node.kind !== "document") continue;
     const own: Chain | undefined =
-      node.kind === "element" ? { up: frame.chain, node } : frame.chain;
+      node.kind === "element" ? { up: frame.chain, node, nth: frame.nth } : frame.chain;
     if (node.kind === "element" && BLOCK_ADDRESS_TAGS.has(node.tag) && inside.get(node) !== true) {
       /* v8 ignore next — the element branch just assigned `own` */
       if (own !== undefined) {
         const range = ownedRangeOf(own.node, leaves, html);
-        const steps = stepsOf(root, own);
+        const steps = stepsOf(own);
         if (range !== undefined && expressibleSteps(steps)) {
           entries.push(entryOf(own, steps, range));
         }
       }
     }
+    // One pass per parent: every element child's nth-of-type counted forward in
+    // document order, then pushed reversed so the LIFO stack walks document
+    // order. Rescanning the sibling list per block (`stepsOf` + `nthOfType`)
+    // made flat same-tag runs quadratic.
+    const counts = new Map<string, number>();
+    const ordered: { readonly node: HtmlNode; readonly nth: number }[] = [];
+    for (const child of node.children) {
+      // Stryker disable next-line AssignmentOperator: perf-suite instrumentation — no unit-test verdict reads it.
+      blockListStats.siblingVisits += 1;
+      const nth = child.kind === "element" ? (counts.get(child.tag) ?? 0) + 1 : 0;
+      if (child.kind === "element") counts.set(child.tag, nth);
+      ordered.push({ node: child, nth });
+    }
     // equivalent — an overshooting index reads undefined, which the guard below already skips.
     // Stryker disable next-line ArithmeticOperator
-    for (let index = node.children.length - 1; index >= 0; index -= 1) {
-      const child = node.children[index];
-      if (child !== undefined) stack.push({ node: child, chain: own });
+    for (let index = ordered.length - 1; index >= 0; index -= 1) {
+      const entry = ordered[index];
+      if (entry !== undefined) stack.push({ node: entry.node, chain: own, nth: entry.nth });
     }
   }
   return entries;

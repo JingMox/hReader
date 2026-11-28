@@ -11,6 +11,7 @@ import {
 } from "parse5";
 import { describe, expect, it } from "vitest";
 
+import { HrError } from "../src/hr-error";
 import {
   applyBlockPatch,
   listBlocks,
@@ -504,6 +505,70 @@ describe("patch-time oracle (D60)", () => {
         "<p>r2</p>",
       ),
     ).toBe(true);
+  });
+
+  it("should refuse when a write diverges in only one scripting mode (nested noscript)", () => {
+    // A write must pass the oracle in BOTH modes — `||` on the two verdicts.
+    // Scripting on: the outer `<noscript>` is raw text ending at the first
+    // `</noscript>`, so `p(y)` is body's only child and the `<svg>` replace lands
+    // exactly at its slot — the scripting-on verdict is clean. Scripting off: the
+    // outer `<noscript>` is a head element, `<p>x` breaks out to body and stays
+    // OPEN across the ignored `</noscript>` end tags; `<svg>` is not in the
+    // p-closing list, so the fragment parses as a CHILD of `p(x)` — a real
+    // divergence only the scripting-off verdict sees. `&&` would accept it.
+    const html = "<noscript><noscript><p>x</noscript></noscript><p>y";
+    const block = listBlocks(html).find(
+      (candidate) => html.slice(candidate.start, candidate.end) === "<p>y",
+    );
+    expect(block).toBeDefined();
+    const { outcome, refused } = patchOrRefused(html, {
+      address: block?.address ?? "",
+      action: "replace",
+      html: "<svg><circle r=1/></svg>",
+    });
+    expect(refused).toBe(true);
+    expect(outcome).toBeUndefined();
+  });
+
+  it("should report target_moved as an HrError — never an uncaught TypeError — when a raw twin is missing", () => {
+    // `<noscript><p>x` lists the `p` (scripting-off listing model), but scripting
+    // on parses the whole input as raw text: there is no element at the block's
+    // extent, so the raw twin is absent in that mode. The contract is an HrError
+    // with code target_moved for every action — a skipped check would crash on
+    // the undefined slot instead.
+    const html = "<noscript><p>x";
+    const [block] = listBlocks(html);
+    expect(block).toBeDefined();
+    for (const action of ["delete", "replace", "insertBefore", "insertAfter"] as const) {
+      let thrown: unknown;
+      try {
+        applyBlockPatch(html, {
+          address: block?.address ?? "",
+          action,
+          ...(action === "delete" ? {} : { html: "<p>f</p>" }),
+        });
+      } catch (error) {
+        thrown = error;
+      }
+      expect(thrown, `${action} on ${html}`).toBeInstanceOf(HrError);
+      expect(Reflect.get(Object(thrown), "code")).toBe("target_moved");
+    }
+  });
+
+  it("should delete a block flanked by raw text siblings", () => {
+    // The wound's child list starts with a text node — text merging must only fold
+    // real adjacent text, never crash or swallow elements on multi-child wounds.
+    const html = "aa<p>x</p>bb";
+    const [block] = listBlocks(html);
+    const { outcome, refused } = patchOrRefused(html, {
+      address: block?.address ?? "",
+      action: "delete",
+    });
+    expect(refused).toBe(false);
+    expect(outcome?.html).toBe("aabb");
+    expect(deleteJudgedRaw(html, outcome?.html ?? "", block?.start ?? -1, block?.end ?? -1)).toBe(
+      true,
+    );
   });
 
   it("should verify a mode-divergent fragment against each mode's own expected shape", () => {
