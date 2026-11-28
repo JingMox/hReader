@@ -1,0 +1,46 @@
+// This layer: proof that the detection half of tests/setup/isolate-home.ts actually fires.
+// The quarantine (isolated HOME) only moves a leak off the real home — `.hreader` inside
+// the worker home still reaches sibling files' user-tier listings, which is the leak that
+// broke CI (issue #58). The afterEach registered by the setup module fails any test that
+// leaves one; these cases exercise the same check the hook runs, through its export.
+
+import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+
+import { assertWorkerHomeClean, WORKER_HOME } from "../setup/isolate-home";
+
+const leaked = join(WORKER_HOME, ".hreader");
+
+describe("worker-home .hreader detection", () => {
+  it("should pass while the worker home has no .hreader", () => {
+    expect(existsSync(leaked)).toBe(false);
+    expect(() => {
+      assertWorkerHomeClean("a clean test");
+    }).not.toThrow();
+  });
+
+  it("should throw naming the test and the leftover when .hreader exists", () => {
+    mkdirSync(join(leaked, "templates", "probe-id"), { recursive: true });
+    try {
+      let thrown: unknown;
+      try {
+        assertWorkerHomeClean("the test that leaked");
+      } catch (error) {
+        thrown = error;
+      }
+      expect(thrown).toBeInstanceOf(Error);
+      const message = String(thrown);
+      expect(message).toContain("the test that leaked");
+      expect(message).toContain(".hreader");
+      expect(message).toContain("probe-id");
+    } finally {
+      // The file's own afterEach pass runs the real check next: it must see the home clean.
+      rmSync(leaked, { recursive: true, force: true });
+    }
+    expect(existsSync(leaked)).toBe(false);
+    expect(() => {
+      assertWorkerHomeClean("post-cleanup");
+    }).not.toThrow();
+  });
+});
