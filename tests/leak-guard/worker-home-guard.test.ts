@@ -8,11 +8,21 @@ import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { assertWorkerHomeClean, WORKER_HOME } from "../setup/isolate-home";
+import { assertWorkerHomeClean, vitestHooksWanted, WORKER_HOME } from "../setup/isolate-home";
 
 const leaked = join(WORKER_HOME, ".hreader");
 
 describe("worker-home .hreader detection", () => {
+  it("should want hooks for every non-empty VITEST value", () => {
+    // `vitest run` exports VITEST="true"; Stryker's vitest runner exports VITEST="1"
+    // (vitest-test-runner.js setEnv) — a strict "true" compare left the guard dead under
+    // mutation runs. Bare-node probes carry no VITEST at all and must skip the hooks.
+    expect(vitestHooksWanted({ VITEST: "true" })).toBe(true);
+    expect(vitestHooksWanted({ VITEST: "1" })).toBe(true);
+    expect(vitestHooksWanted({ VITEST: "" })).toBe(false);
+    expect(vitestHooksWanted({})).toBe(false);
+  });
+
   it("should pass while the worker home has no .hreader", () => {
     expect(existsSync(leaked)).toBe(false);
     expect(() => {

@@ -107,17 +107,28 @@ export const assertWorkerHomeClean = (testName: string, predates = false): void 
   );
 };
 
-if (process.env["VITEST"] === "true") {
-  // Registration must fail loudly inside vitest: only a failed import is tolerated (a
-  // probed bare-node child has no VITEST env and never reaches this block at all).
-  const vitest = await import("vitest").catch(() => undefined);
-  if (vitest !== undefined) {
-    let predates = false;
-    vitest.beforeEach(() => {
-      predates = existsSync(join(workerHome, ".hreader"));
-    });
-    vitest.afterEach((ctx) => {
-      assertWorkerHomeClean(ctx.task.name, predates);
-    });
-  }
+/**
+ * "Are we inside a vitest worker": `vitest run` exports VITEST="true"; Stryker's vitest
+ * runner exports VITEST="1" (vitest-test-runner.js setEnv). Any non-empty value means
+ * hooks must register — a strict "true" compare left this guard dead under mutation
+ * runs. Exported for the unit test.
+ */
+export const vitestHooksWanted = (env: NodeJS.ProcessEnv): boolean => {
+  const vitest = env["VITEST"];
+  return vitest !== undefined && vitest !== "";
+};
+
+if (vitestHooksWanted(process.env)) {
+  // Inside vitest nothing here may be swallowed: a failed import or a failed hook
+  // registration must throw — a silently dead guard is how the leak shipped the first
+  // time. The only tolerance is the gate itself: bare-node probes carry no VITEST env
+  // and skip this block entirely, so they never need a catch.
+  const vitest = await import("vitest");
+  let predates = false;
+  vitest.beforeEach(() => {
+    predates = existsSync(join(workerHome, ".hreader"));
+  });
+  vitest.afterEach((ctx) => {
+    assertWorkerHomeClean(ctx.task.name, predates);
+  });
 }
