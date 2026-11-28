@@ -13,8 +13,7 @@ import type { DefaultTreeAdapterTypes } from "parse5";
 
 import {
   CheckerInternalError,
-  DEFAULT_MAX_CHILDREN_READ,
-  DEFAULT_MAX_VISITED_NODES,
+  resolveWalkLimits,
   type WalkLimits,
 } from "./no-elements-from-data.ts";
 
@@ -102,7 +101,8 @@ export interface DiffStructureOptions {
   readonly stats?: DiffStructureStats;
   /**
    * Optional walk bounds — see {@link WalkLimits}. Omitted fields keep the
-   * shared production defaults (5,000,000), so passing nothing is identical.
+   * shared production defaults (5,000,000), so passing nothing is identical;
+   * provided fields are validated at entry and may only shrink.
    */
   readonly limits?: WalkLimits;
 }
@@ -223,9 +223,9 @@ interface Frame {
 /**
  * Resolved defensive bounds for one run — parse5 trees cannot cycle, but a
  * hostile or corrupt tree shape must fail loud instead of hanging or eating
- * memory. The defaults are shared with the DOM-walking checker (imported from
- * `no-elements-from-data.ts`) so the two stay consistent; `options.limits` can
- * shrink them for tests.
+ * memory. Defaults and validation are shared with the DOM-walking checker
+ * (`resolveWalkLimits` in `no-elements-from-data.ts`) so the two stay
+ * consistent; `options.limits` can shrink them for tests.
  */
 interface ResolvedLimits {
   readonly maxVisited: number;
@@ -418,10 +418,7 @@ export const diffStructure = (
   options?: DiffStructureOptions,
 ): StructureDiff[] => {
   const stats = options?.stats;
-  const limits: ResolvedLimits = {
-    maxVisited: options?.limits?.maxVisited ?? DEFAULT_MAX_VISITED_NODES,
-    maxChildren: options?.limits?.maxChildren ?? DEFAULT_MAX_CHILDREN_READ,
-  };
+  const limits: ResolvedLimits = resolveWalkLimits(options?.limits);
   // One root chain shared by both collects — identical ancestor chains across
   // the documents intern to the same object, so `b.chain === a.chain` is
   // equality and `!==` is a real difference.

@@ -208,6 +208,11 @@ export const DEFAULT_MAX_CHILDREN_READ = 5_000_000;
  * production default above when omitted, so a caller that passes nothing gets
  * identical behavior. Exists so self-tests can prove the caps with small
  * inputs instead of building 5M-node structures.
+ *
+ * A bound may only shrink: every provided field is validated at entry by
+ * {@link resolveWalkLimits} and must be an integer in [1, the default] —
+ * `0`, negatives, non-integers, `Infinity`, `NaN`, non-numbers like `"3"` or
+ * `null`, and values above the default all throw `CheckerInternalError`.
  */
 export interface WalkLimits {
   /** Nodes the walk may visit before throwing `CheckerInternalError`. */
@@ -215,6 +220,30 @@ export interface WalkLimits {
   /** Children one `childNodes` may list before throwing `CheckerInternalError`. */
   readonly maxChildren?: number;
 }
+
+/** Renders a rejected bound faithfully — quotes strings, keeps `NaN`/`Infinity` readable. */
+const showLimitValue = (value: unknown): string =>
+  typeof value === "string" ? JSON.stringify(value) : String(value);
+
+const checkLimit = (value: unknown, field: string, max: number): number => {
+  if (value === undefined) return max;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > max) {
+    throw new CheckerInternalError(
+      `limits.${field} must be an integer between 1 and ${String(max)} — got ${showLimitValue(value)}`,
+    );
+  }
+  return value;
+};
+
+/**
+ * Validates caller-supplied limits once at entry — see {@link WalkLimits} for
+ * the rule. Omitted fields (and an omitted argument) resolve to the production
+ * defaults, so `{}` is identical to passing nothing.
+ */
+export const resolveWalkLimits = (limits?: WalkLimits): Required<WalkLimits> => ({
+  maxVisited: checkLimit(limits?.maxVisited, "maxVisited", DEFAULT_MAX_VISITED_NODES),
+  maxChildren: checkLimit(limits?.maxChildren, "maxChildren", DEFAULT_MAX_CHILDREN_READ),
+});
 
 /**
  * Reads an iterable of children into an array with a hard bound. `for..of`
@@ -248,10 +277,9 @@ const readChildren = (
 const walkContainer = (
   container: DomContainerLike,
   expectedTexts: readonly string[],
-  limits: WalkLimits | undefined,
+  limits: Required<WalkLimits>,
 ): void => {
-  const maxVisited = limits?.maxVisited ?? DEFAULT_MAX_VISITED_NODES;
-  const maxChildren = limits?.maxChildren ?? DEFAULT_MAX_CHILDREN_READ;
+  const { maxVisited, maxChildren } = limits;
   const texts: string[] = [];
   const visited = new Set<DomNodeLike>();
   // An explicit stack, not recursion — corpus payloads nest thousands deep.
@@ -337,15 +365,18 @@ const walkContainer = (
 /**
  * Public entry — same judgment as {@link walkContainer} with the internal-crash
  * wrapper. `limits` may shrink the walk bounds for tests; omitted fields (or an
- * omitted argument) keep the 5,000,000 production defaults.
+ * omitted argument) keep the 5,000,000 production defaults. Validation runs
+ * once here, before the walk: a bound that would disable or widen a cap throws
+ * `CheckerInternalError` (see {@link WalkLimits}).
  */
 export const assertNoElementsFromData = (
   container: DomContainerLike,
   expectedTexts: readonly string[],
   limits?: WalkLimits,
 ): void => {
+  const bounds = resolveWalkLimits(limits);
   try {
-    walkContainer(container, expectedTexts, limits);
+    walkContainer(container, expectedTexts, bounds);
   } catch (error) {
     if (error instanceof ViolationError || error instanceof CheckerInternalError) throw error;
     throw new CheckerInternalError("assertNoElementsFromData crashed internally", {

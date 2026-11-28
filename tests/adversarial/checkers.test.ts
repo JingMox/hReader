@@ -13,6 +13,7 @@ import {
   DEFAULT_MAX_VISITED_NODES,
   type DomContainerLike,
   type DomNodeLike,
+  type WalkLimits,
 } from "./no-elements-from-data.ts";
 import { assertNoHostPaths } from "./no-host-paths.ts";
 import {
@@ -901,6 +902,109 @@ describe("walk caps", () => {
   it("should keep the production defaults at 5,000,000", () => {
     expect(DEFAULT_MAX_VISITED_NODES).toBe(5_000_000);
     expect(DEFAULT_MAX_CHILDREN_READ).toBe(5_000_000);
+  });
+
+  // A bound may only shrink: anything that would disable (0, Infinity, NaN) or
+  // widen (> default) the cap — or that is not an integer at all — throws
+  // CheckerInternalError at entry, before a single node is read.
+  const hostileLimits = [
+    ["zero", 0, "0"],
+    ["negative", -7, "-7"],
+    ["non-integer", 1.5, "1.5"],
+    ["NaN", Number.NaN, "NaN"],
+    ["Infinity", Number.POSITIVE_INFINITY, "Infinity"],
+    ["-Infinity", Number.NEGATIVE_INFINITY, "-Infinity"],
+    ["a string", "3", '"3"'],
+    ["a boolean", true, "true"],
+    ["null", null, "null"],
+    ["above the default", 5_000_001, "5000001"],
+  ] as const;
+
+  const safeContainer = (): DomContainerLike => root([el("b", [text("x")])]);
+  const safeDoc = "<body><p>x</p></body>";
+
+  /** Builds a limits object holding a hostile value — bypasses the type, like a JS caller would. */
+  const limitsOf = (field: "maxVisited" | "maxChildren", value: unknown): WalkLimits => ({
+    [field]: value as number,
+  });
+
+  it.each(hostileLimits)(
+    "should reject assertNoElementsFromData limits { maxVisited: %s }",
+    (_label, value, shown) => {
+      const call = (): void => {
+        assertNoElementsFromData(safeContainer(), ["x"], limitsOf("maxVisited", value));
+      };
+      expect(call).toThrowError(CheckerInternalError);
+      expect(call).toThrowError(
+        `limits.maxVisited must be an integer between 1 and 5000000 — got ${shown}`,
+      );
+    },
+  );
+
+  it.each(hostileLimits)(
+    "should reject assertNoElementsFromData limits { maxChildren: %s }",
+    (_label, value, shown) => {
+      const call = (): void => {
+        assertNoElementsFromData(safeContainer(), ["x"], limitsOf("maxChildren", value));
+      };
+      expect(call).toThrowError(CheckerInternalError);
+      expect(call).toThrowError(
+        `limits.maxChildren must be an integer between 1 and 5000000 — got ${shown}`,
+      );
+    },
+  );
+
+  it.each(hostileLimits)(
+    "should reject diffStructure limits { maxVisited: %s }",
+    (_label, value, shown) => {
+      const options = { limits: limitsOf("maxVisited", value) };
+      const call = (): StructureDiff[] => diffStructure(safeDoc, safeDoc, undefined, options);
+      expect(call).toThrowError(CheckerInternalError);
+      expect(call).toThrowError(
+        `limits.maxVisited must be an integer between 1 and 5000000 — got ${shown}`,
+      );
+    },
+  );
+
+  it.each(hostileLimits)(
+    "should reject diffStructure limits { maxChildren: %s }",
+    (_label, value, shown) => {
+      const options = { limits: limitsOf("maxChildren", value) };
+      const call = (): StructureDiff[] => diffStructure(safeDoc, safeDoc, undefined, options);
+      expect(call).toThrowError(CheckerInternalError);
+      expect(call).toThrowError(
+        `limits.maxChildren must be an integer between 1 and 5000000 — got ${shown}`,
+      );
+    },
+  );
+
+  it.each(["maxVisited", "maxChildren"] as const)(
+    "should accept limits.%s equal to the default and reject default + 1",
+    (field) => {
+      const defaults = {
+        maxVisited: DEFAULT_MAX_VISITED_NODES,
+        maxChildren: DEFAULT_MAX_CHILDREN_READ,
+      };
+      const at: WalkLimits = { [field]: defaults[field] };
+      const over: WalkLimits = { [field]: defaults[field] + 1 };
+      expect(() => {
+        assertNoElementsFromData(safeContainer(), ["x"], at);
+      }).not.toThrow();
+      expect(() => {
+        assertNoElementsFromData(safeContainer(), ["x"], over);
+      }).toThrowError(CheckerInternalError);
+      expect(diffStructure(safeDoc, safeDoc, undefined, { limits: at })).toEqual([]);
+      expect(() => {
+        diffStructure(safeDoc, safeDoc, undefined, { limits: over });
+      }).toThrowError(CheckerInternalError);
+    },
+  );
+
+  it("should treat an omitted limits object like the defaults", () => {
+    expect(() => {
+      assertNoElementsFromData(safeContainer(), ["x"], {});
+    }).not.toThrow();
+    expect(diffStructure(safeDoc, safeDoc, undefined, { limits: {} })).toEqual([]);
   });
 });
 
