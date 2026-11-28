@@ -238,12 +238,28 @@ const checkLimit = (value: unknown, field: string, max: number): number => {
 /**
  * Validates caller-supplied limits once at entry — see {@link WalkLimits} for
  * the rule. Omitted fields (and an omitted argument) resolve to the production
- * defaults, so `{}` is identical to passing nothing.
+ * defaults, so `{}` is identical to passing nothing. Even READING a bound can
+ * throw (a hostile getter, a Proxy `get` trap): that failure is wrapped as
+ * `CheckerInternalError("limits could not be read: …")` too — never a raw
+ * escape outside the crash-wrapper contract.
  */
-export const resolveWalkLimits = (limits?: WalkLimits): Required<WalkLimits> => ({
-  maxVisited: checkLimit(limits?.maxVisited, "maxVisited", DEFAULT_MAX_VISITED_NODES),
-  maxChildren: checkLimit(limits?.maxChildren, "maxChildren", DEFAULT_MAX_CHILDREN_READ),
-});
+export const resolveWalkLimits = (limits?: WalkLimits): Required<WalkLimits> => {
+  let maxVisited: unknown;
+  let maxChildren: unknown;
+  try {
+    maxVisited = limits?.maxVisited;
+    maxChildren = limits?.maxChildren;
+  } catch (error) {
+    throw new CheckerInternalError(
+      `limits could not be read: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
+    );
+  }
+  return {
+    maxVisited: checkLimit(maxVisited, "maxVisited", DEFAULT_MAX_VISITED_NODES),
+    maxChildren: checkLimit(maxChildren, "maxChildren", DEFAULT_MAX_CHILDREN_READ),
+  };
+};
 
 /**
  * Reads an iterable of children into an array with a hard bound. `for..of`

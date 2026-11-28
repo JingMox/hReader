@@ -978,6 +978,81 @@ describe("walk caps", () => {
     },
   );
 
+  // A limits object whose property READ itself fails — a hostile getter or a
+  // Proxy get trap — must surface as CheckerInternalError too, never a raw
+  // escape, and before a single node is walked.
+  const unreadableLimits: [
+    label: string,
+    make: (field: "maxVisited" | "maxChildren") => WalkLimits,
+  ][] = [
+    [
+      "a throwing getter",
+      (field): WalkLimits => {
+        const limits: WalkLimits = {};
+        Object.defineProperty(limits, field, {
+          get() {
+            throw new Error("boom");
+          },
+        });
+        return limits;
+      },
+    ],
+    [
+      "a Proxy with a throwing get trap",
+      (): WalkLimits => {
+        const target: WalkLimits = {};
+        return new Proxy(target, {
+          get() {
+            throw new Error("boom");
+          },
+        });
+      },
+    ],
+  ];
+
+  const unreadableCases = unreadableLimits.flatMap(([label, make]) =>
+    (["maxVisited", "maxChildren"] as const).map((field) => [label, field, make] as const),
+  );
+
+  it.each(unreadableCases)(
+    "should wrap %s on assertNoElementsFromData limits.%s as CheckerInternalError",
+    (_label, field, makeLimits) => {
+      // Zero childNodes iterations — the read failure must precede the walk.
+      let reads = 0;
+      const counting: DomContainerLike = {
+        childNodes: {
+          [Symbol.iterator]: () => {
+            reads += 1;
+            return [][Symbol.iterator]();
+          },
+        },
+      };
+      const call = (): void => {
+        assertNoElementsFromData(counting, [], makeLimits(field));
+      };
+      expect(call).toThrowError(CheckerInternalError);
+      expect(call).toThrowError("limits could not be read: boom");
+      expect(reads).toBe(0);
+    },
+  );
+
+  it.each(unreadableCases)(
+    "should wrap %s on diffStructure limits.%s as CheckerInternalError",
+    (_label, field, makeLimits) => {
+      // Zero locator calls — the read failure must precede the walk.
+      let walked = 0;
+      const locator = (): boolean => {
+        walked += 1;
+        return false;
+      };
+      const call = (): StructureDiff[] =>
+        diffStructure(safeDoc, safeDoc, locator, { limits: makeLimits(field) });
+      expect(call).toThrowError(CheckerInternalError);
+      expect(call).toThrowError("limits could not be read: boom");
+      expect(walked).toBe(0);
+    },
+  );
+
   it.each(["maxVisited", "maxChildren"] as const)(
     "should accept limits.%s equal to the default and reject default + 1",
     (field) => {
