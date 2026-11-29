@@ -109,6 +109,63 @@ export const HOSTILE_PATHS: readonly PathCase[] = [
     path: ".hreader/../outside.html",
     why: "traversal that roots itself inside the tool directory first",
   },
+  {
+    id: "nbsp-in-name",
+    path: "a\u00a0b",
+    why: "non-breaking space — not the single allowed internal space",
+  },
+  {
+    id: "ideographic-space",
+    path: "a\u3000b",
+    why: "ideographic space reads as a gap but is not the allowed space",
+  },
+  { id: "tab-in-name", path: "a\tb", why: "a tab inside a name is control whitespace" },
+  { id: "nul-bare", path: "a\0b", why: "NUL inside a bare name without an extension" },
+  {
+    id: "zwj-in-name",
+    path: "a\u200db",
+    why: "zero-width joiner — invisible inside listings and logs",
+  },
+  {
+    id: "zwsp-in-name",
+    path: "a\u200bb",
+    why: "zero-width space — invisible inside listings and logs",
+  },
+  {
+    id: "rlo-in-name",
+    path: "a\u202eb",
+    why: "right-to-left override inside a name repaints display order",
+  },
+  {
+    id: "lri-in-name",
+    path: "a\u2066b",
+    why: "bidi isolate — invisible directional control",
+  },
+  {
+    id: "bom-prefix",
+    path: "\ufeffa",
+    why: "leading zero-width no-break space (BOM) hides at the head of a name",
+  },
+  {
+    id: "double-space",
+    path: "a  b",
+    why: "two adjacent internal spaces — only single spaces are legal",
+  },
+  {
+    id: "cjk-trailing-dot",
+    path: "论文.",
+    why: "a CJK name with a trailing dot — dots are refused in any script",
+  },
+  {
+    id: "cjk-leading-space",
+    path: " 论文",
+    why: "a CJK name with a leading space",
+  },
+  {
+    id: "cjk-trailing-space",
+    path: "论文 ",
+    why: "a CJK name with a trailing space",
+  },
 ];
 
 /** File-name-shaped attacks: names that become markup, URLs or control output when echoed. */

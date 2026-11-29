@@ -9,6 +9,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -200,6 +201,152 @@ describe("writeCapture · real filesystem", () => {
       ).toBe("invalid_input");
       mkdirSync(join(workspace, ".hreader"), { recursive: true });
       expect(existsSync(join(workspace, ".hreader", "x"))).toBe(false);
+    });
+  });
+
+  it("should give NFC and NFD captures distinct dirs without clobbering on either fs kind", async () => {
+    await withWorkspace(async (raw) => {
+      const workspace = await realDirOf(raw);
+      const first = await writeCapture(
+        { workspaceRoot: workspace, dir: "", title: "Café", html: "<p>nfc</p>", assets: [] },
+        nodePatchDeps,
+      );
+      const second = await writeCapture(
+        {
+          workspaceRoot: workspace,
+          dir: "",
+          title: "Cafe\u0301",
+          html: "<p>nfd</p>",
+          assets: [],
+        },
+        nodePatchDeps,
+      );
+      expect(first.path).toBe("café/index.html");
+      expect(second.path).toBe("café-2/index.html");
+      expect(readFileSync(join(workspace, first.path), "utf8")).toContain("nfc");
+      expect(readFileSync(join(workspace, second.path), "utf8")).toContain("nfd");
+      // Exactly one dir whose NFC form is `café` — the NFD title never minted a twin.
+      const twins = readdirSync(workspace).filter((name) => name.normalize("NFC") === "café");
+      expect(twins.length).toBe(1);
+
+      const lower = await writeCapture(
+        { workspaceRoot: workspace, dir: "", title: "Readme", html: "<p>r</p>", assets: [] },
+        nodePatchDeps,
+      );
+      const upper = await writeCapture(
+        { workspaceRoot: workspace, dir: "", title: "README", html: "<p>r</p>", assets: [] },
+        nodePatchDeps,
+      );
+      // Slugs lowercase first: readme/readme-2 regardless of fs case sensitivity.
+      expect(lower.path).toBe("readme/index.html");
+      expect(upper.path).toBe("readme-2/index.html");
+    });
+  });
+
+  it("should resolve case-only dir spellings per the fs's own sensitivity", async () => {
+    await withWorkspace(async (raw) => {
+      const workspace = await realDirOf(raw);
+      mkdirSync(join(workspace, "Docs"));
+      const probe = join(workspace, "ProbeCase");
+      mkdirSync(probe);
+      const insensitive = existsSync(join(workspace, "probecase"));
+      rmSync(probe, { recursive: true });
+      const result = await writeCapture(
+        { workspaceRoot: workspace, dir: "docs", title: "T", html: "<p>x</p>", assets: [] },
+        nodePatchDeps,
+      );
+      if (insensitive) {
+        // Case-insensitive fs: `docs` resolves to the existing `Docs` — the
+        // reply names the real directory, and no second dir appears.
+        expect(result.path).toBe("Docs/t/index.html");
+        expect(readdirSync(workspace).sort()).toEqual([".hreader", "Docs"]);
+      } else {
+        // Case-sensitive fs: `docs` is a different name — it is created.
+        expect(result.path).toBe("docs/t/index.html");
+        expect(readdirSync(workspace).sort()).toEqual([".hreader", "Docs", "docs"]);
+      }
+      expect(existsSync(join(workspace, result.path))).toBe(true);
+    });
+  });
+
+  it("should land unicode dirs and titles on the real fs and refuse the hostile ones", async () => {
+    await withWorkspace(async (raw) => {
+      const workspace = await realDirOf(raw);
+      writeFileSync(join(workspace, "keep.txt"), "keep");
+      const result = await writeCapture(
+        {
+          workspaceRoot: workspace,
+          dir: "论文",
+          title: "深度学习 入门：第 1 章",
+          html: "<p>学</p>",
+          assets: [],
+        },
+        nodePatchDeps,
+      );
+      expect(result.path).toBe("论文/深度学习-入门-第-1-章/index.html");
+      assertNoHostPaths(result.path, [workspace]);
+      expect(existsSync(join(workspace, result.path))).toBe(true);
+      expect(realpathSync(join(workspace, result.path)).startsWith(`${workspace}/`)).toBe(true);
+
+      for (const dir of [
+        "a\u00a0b",
+        "a\u3000b",
+        "a\u202eb",
+        "a\u200bb",
+        "a\u2066b",
+        "\ufeffa",
+        "论文.",
+        "a\tb",
+        "a\0b",
+      ]) {
+        const code = await codeOfAsync(() =>
+          writeCapture(
+            { workspaceRoot: workspace, dir, title: "T", html: "<p>x</p>", assets: [] },
+            nodePatchDeps,
+          ),
+        );
+        expect(code, JSON.stringify(dir)).toBe("invalid_input");
+      }
+      // Only the capture's own footprint is allowed: the landed dir plus the
+      // workspace store the lock lives in — every refused name wrote nothing.
+      expect(readdirSync(workspace).sort()).toEqual([".hreader", "keep.txt", "论文"].sort());
+      expect(readFileSync(join(workspace, "keep.txt"), "utf8")).toBe("keep");
+    });
+  });
+
+  it("should land an NFD dir argument at the NFC name and stay inside the real workspace", async () => {
+    await withWorkspace(async (raw) => {
+      const workspace = await realDirOf(raw);
+      const result = await writeCapture(
+        { workspaceRoot: workspace, dir: "Cafe\u0301", title: "T", html: "<p>x</p>", assets: [] },
+        nodePatchDeps,
+      );
+      // The dir did not exist: it is minted from the normalized segment, so the
+      // reported path is the NFC spelling byte-for-byte on either fs kind.
+      expect(result.path).toBe("Café/t/index.html");
+      expect(realpathSync(join(workspace, result.path)).startsWith(`${workspace}/`)).toBe(true);
+      const cafes = readdirSync(workspace).filter((name) => name.normalize("NFC") === "Café");
+      expect(cafes.length).toBe(1);
+    });
+  });
+
+  it("should land inside a pre-existing NFD-named dir through its NFC form", async () => {
+    await withWorkspace(async (raw) => {
+      const workspace = await realDirOf(raw);
+      mkdirSync(join(workspace, "Cafe\u0301"));
+      const result = await writeCapture(
+        {
+          workspaceRoot: workspace,
+          dir: "Cafe\u0301",
+          title: "T",
+          html: "<p>x</p>",
+          assets: [],
+        },
+        nodePatchDeps,
+      );
+      expect(result.path.normalize("NFC").startsWith("Café/")).toBe(true);
+      expect(existsSync(join(workspace, result.path))).toBe(true);
+      expect(realpathSync(join(workspace, result.path)).startsWith(`${workspace}/`)).toBe(true);
     });
   });
 

@@ -3,6 +3,9 @@
 // the two concurrency cases also stay there (the lock's stale-steal needs a dead pid, so the
 // same-process race exercises the real wait-retry path, never the steal path).
 
+import { join } from "node:path";
+
+import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -10,7 +13,9 @@ import {
   type CaptureAsset,
   type WriteCaptureInput,
 } from "../../src/capture/contracts";
+import { isCaptureDirSegment } from "../../src/capture/dir-segment";
 import { writeCapture } from "../../src/capture/write";
+import { isInside } from "../../src/io/paths";
 import { parseHtml } from "../../src/html/parse";
 import type { HtmlElementNode, HtmlNode } from "../../src/html/constants";
 import { HOSTILE_FILENAMES, HOSTILE_PATHS } from "../../../../tests/adversarial/paths.ts";
@@ -22,6 +27,7 @@ import {
   metaDocsOf,
   pathsOf,
   rigOf,
+  treeSnapshotOf,
   WS,
   type CaptureRig,
 } from "./harness";
@@ -139,11 +145,115 @@ describe("writeCapture · happy path", () => {
   });
 });
 
+describe("writeCapture · unicode dirs", () => {
+  const accepted = [
+    "论文",
+    "论文/2026",
+    "Café",
+    "Ελληνικά",
+    "日本語 メモ",
+    "한국어",
+    "a-b_c 1",
+    "a/b/c/d/e/f/g/h",
+    "中".repeat(CAPTURE_LIMITS.dirSegmentCodePoints),
+    `${"n".repeat(59)}/${"m".repeat(60)}/${"o".repeat(60)}/${"p".repeat(58)}`,
+  ] as const;
+
+  it.each(accepted)("should land a capture under dir %j", async (dir) => {
+    const rig = rigOf();
+    const result = await run(rig, { dir });
+    expect(result.path).toBe(`${dir}/my-page/index.html`);
+    expect(rig.fake.state.files.has(join(WS, dir, "my-page", "index.html"))).toBe(true);
+  });
+
+  it("should normalize an NFD dir argument and land at the NFC name", async () => {
+    const rig = rigOf();
+    const result = await run(rig, { dir: "Cafe\u0301" });
+    expect(result.path).toBe("Café/my-page/index.html");
+    expect(rig.fake.state.dirs.has(`${WS}/Café`)).toBe(true);
+  });
+
+  it("should give NFC and NFD titles distinct slug dirs without clobbering", async () => {
+    const rig = rigOf();
+    const nfc = await run(rig, { title: "Café" });
+    const nfd = await run(rig, { title: "Cafe\u0301" });
+    expect(nfc.path).toBe("docs/café/index.html");
+    expect(nfd.path).toBe("docs/café-2/index.html");
+    expect(rig.fake.textAt(`${WS}/docs/café/index.html`)).toContain("<p>hi</p>");
+    expect(rig.fake.state.files.has(`${WS}/docs/café-2/index.html`)).toBe(true);
+  });
+
+  it("should accept hostile-looking object keys as plain dir names and titles", async () => {
+    const rig = rigOf();
+    const expected = new Map([
+      ["__proto__", "proto"],
+      ["constructor", "constructor"],
+      ["prototype", "prototype"],
+      ["hasOwnProperty", "hasownproperty"],
+    ]);
+    for (const [name, slug] of expected) {
+      const result = await run(rig, {
+        dir: name,
+        title: name,
+        sourceUrl: "https://example.com/x",
+      });
+      expect(result.path).toBe(`${name}/${slug}/index.html`);
+      expect(rig.fake.state.files.has(`${WS}/${name}/${slug}/index.html`)).toBe(true);
+    }
+    const docs = metaDocsOf(rig.fake);
+    expect(docs?.get("__proto__/proto/index.html")?.["sourceUrl"]).toBe("https://example.com/x");
+    expect(docs?.get("constructor/constructor/index.html")?.["sourceUrl"]).toBe(
+      "https://example.com/x",
+    );
+  });
+
+  it("should land strictly inside the workspace real path for any accepted dir", async () => {
+    const letterPool = ["a", "中", "é", "_", "-", "0", " ", "́"];
+    const segmentArb = fc
+      .array(fc.constantFrom(...letterPool), { minLength: 1, maxLength: 8 })
+      .map((chars) => chars.join("").normalize("NFC"))
+      .filter((segment) => isCaptureDirSegment(segment));
+    const dirArb = fc
+      .array(segmentArb, { minLength: 0, maxLength: 3 })
+      .map((segments) => segments.join("/"));
+    const viaArb = fc.constantFrom("direct", "alias", "escape");
+    await fc.assert(
+      fc.asyncProperty(fc.record({ dir: dirArb, via: viaArb }), async ({ dir, via }) => {
+        const rig = rigOf();
+        rig.fake.state.dirs.add("/outside");
+        rig.fake.state.dirs.add(`${WS}/real`);
+        rig.fake.state.links.set(`${WS}/alias`, `${WS}/real`);
+        rig.fake.state.links.set(`${WS}/escape`, "/outside");
+        const arg = (via === "direct" ? [dir] : [via, dir]).filter((part) => part !== "").join("/");
+        if (via === "escape") {
+          const before = treeSnapshotOf(rig.fake);
+          expect(await codeOfAsync(() => run(rig, { dir: arg }))).toBe("path_outside_workspace");
+          expect(treeSnapshotOf(rig.fake)).toEqual(before);
+          return;
+        }
+        const result = await run(rig, { dir: arg });
+        const landed = await rig.fake.port.realpath(join(WS, result.path));
+        expect(isInside(WS, landed), `dir ${JSON.stringify(arg)} -> ${result.path}`).toBe(true);
+      }),
+      { numRuns: 60 },
+    );
+  });
+});
+
 describe("writeCapture · hostile dir", () => {
   const cases = [
     ...HOSTILE_PATHS,
     ...HOSTILE_FILENAMES,
     { id: "extra-dotdot", path: "a/../../x", why: "mid-path traversal" },
+    { id: "extra-dotdot-mid", path: "a/../b", why: "one-level traversal inside the path" },
+    { id: "extra-hreader-bare", path: ".hreader", why: "the store dir itself" },
+    { id: "extra-dot-in-name", path: "a.b", why: "a dot inside a segment" },
+    { id: "extra-trailing-slash", path: "a/", why: "trailing separator leaves an empty segment" },
+    {
+      id: "extra-long-total-241",
+      path: `${"n".repeat(59)}/${"m".repeat(60)}/${"o".repeat(60)}/${"p".repeat(59)}`,
+      why: "total one code point over the 240 cap, every segment legal",
+    },
     { id: "extra-abs", path: "/abs", why: "leading separator" },
     { id: "extra-nul", path: "x\0y", why: "NUL byte" },
     { id: "extra-backslash", path: "a\\b", why: "backslash separator" },
@@ -158,11 +268,11 @@ describe("writeCapture · hostile dir", () => {
     },
   ] as const;
 
-  it.each(cases)("should refuse dir %s and write nothing", async ({ path }) => {
+  it.each(cases)("should refuse dir %s and leave the tree byte-identical", async ({ path }) => {
     const rig = rigOf();
-    const before = pathsOf(rig.fake);
+    const before = treeSnapshotOf(rig.fake);
     expect(await codeOfAsync(() => run(rig, { dir: path }))).toBe("invalid_input");
-    expect(leftoversOf(rig.fake, before)).toEqual([]);
+    expect(treeSnapshotOf(rig.fake)).toEqual(before);
   });
 
   it("should refuse a symlinked dir pointing outside the workspace", async () => {

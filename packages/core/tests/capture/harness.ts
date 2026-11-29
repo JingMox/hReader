@@ -37,6 +37,15 @@ export const leftoversOf = (fake: FakeFs, before: readonly string[]): readonly s
   return pathsOf(fake).filter((path) => !known.has(path));
 };
 
+/** Byte-level snapshot: every path plus what it is — file bytes, link target or dir. A refused capture must leave `toEqual` of this untouched. */
+export const treeSnapshotOf = (fake: FakeFs): readonly (readonly [string, string])[] =>
+  pathsOf(fake).map((path) => {
+    const bytes = fake.state.files.get(path);
+    if (bytes !== undefined) return [path, `file:${Buffer.from(bytes).toString("hex")}`] as const;
+    const target = fake.state.links.get(path);
+    return [path, target === undefined ? "dir" : `link:${target}`] as const;
+  });
+
 /** Parse `/ws/.hreader/meta.json` if it exists; `undefined` = the call never wrote meta. */
 export const metaDocsOf = (
   fake: FakeFs,
