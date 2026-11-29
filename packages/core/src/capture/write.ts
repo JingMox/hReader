@@ -21,6 +21,7 @@ import type { FileStat, PatchDeps } from "../io/ports";
 import { setDocMeta } from "../ops/doc-meta-ops";
 import { cutAtCodePoint } from "../text/truncate";
 import { CAPTURE_LIMITS, type WriteCaptureInput, type WriteCaptureResult } from "./contracts";
+import { isCaptureDirSegment } from "./dir-segment";
 import { sanitizeCaptureHtml } from "./sanitize";
 import { slugOf } from "./slug";
 
@@ -38,35 +39,28 @@ const echoOf = (value: string): string => {
   return JSON.stringify(cut === scrubbed ? cut : `${cut}…`);
 };
 
-/**
- * `dir` segments are deliberately far stricter than POSIX needs: every corpus
- * attack shape (encoded traversal, markup names, separators, controls, lookalike
- * unicode, trailing dots/spaces, `.hreader`) fails this one allowlist instead of
- * growing a denylist that has to out-guess decoders. Internal single spaces are
- * legal (they survive macOS/Windows/Linux alike); leading/trailing spaces and
- * dots are not.
- */
-const DIR_SEGMENT = /^[A-Za-z0-9_-]+(?: [A-Za-z0-9_-]+)*$/u;
-
 const invalidDir = (dir: string): HrError =>
   new HrError(
     "invalid_input",
-    `dir 不合法：${echoOf(dir)}（只允许字母/数字/_/-/内部空格的分段，最多 ${String(CAPTURE_LIMITS.dirSegments)} 段）`,
+    `dir 不合法：${echoOf(dir)}（分段只含文字/数字/组合记号、_、- 和单个内部空格，不含点号，最多 ${String(CAPTURE_LIMITS.dirSegments)} 段）`,
   );
 
-/** `""`/`"."` mean the workspace root; anything else must be clean segments, bounded in count and length. */
+/**
+ * `""`/`"."` mean the workspace root; anything else must be clean segments,
+ * bounded in count and length. The whole `dir` is NFC-normalized once up
+ * front — a caller holding the NFD spelling of a name targets the same
+ * directory as the NFC spelling — then split and judged per segment by the
+ * shared allowlist (`isCaptureDirSegment`), the same rule listTargets uses to
+ * flag selectable dirs.
+ */
 const dirSegmentsOf = (dir: string): readonly string[] | undefined => {
   if (dir === "" || dir === ".") return [];
-  if (Array.from(dir).length > CAPTURE_LIMITS.dirCodePoints) return undefined;
-  const segments = dir.split("/");
+  const normalized = dir.normalize("NFC");
+  if (Array.from(normalized).length > CAPTURE_LIMITS.dirCodePoints) return undefined;
+  const segments = normalized.split("/");
   if (segments.length > CAPTURE_LIMITS.dirSegments) return undefined;
   for (const segment of segments) {
-    if (
-      Array.from(segment).length > CAPTURE_LIMITS.dirSegmentCodePoints ||
-      !DIR_SEGMENT.test(segment)
-    ) {
-      return undefined;
-    }
+    if (!isCaptureDirSegment(segment)) return undefined;
   }
   return segments;
 };

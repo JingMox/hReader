@@ -4,6 +4,7 @@
 
 export { CAPTURE_LIMITS } from "./contracts";
 export type { CaptureAsset, WriteCaptureInput, WriteCaptureResult } from "./contracts";
+export { isCaptureDirSegment } from "./dir-segment";
 export { sanitizeCaptureHtml } from "./sanitize";
 export { slugOf } from "./slug";
 export { writeCapture } from "./write";

@@ -37,8 +37,10 @@ export interface WriteCaptureInput {
   readonly workspaceRoot: string;
   /**
    * Target directory, relative to the workspace. `""`/`"."` means the root itself.
-   * Segments are restricted: ASCII letters/digits/`_`/`-`/internal spaces only —
-   * no dots, no `..`, no separators beyond `/`, no control or non-ASCII characters.
+   * The whole `dir` is NFC-normalized, then each `/`-separated segment must pass
+   * `isCaptureDirSegment`: letters/numbers/marks in any script plus `_`/`-` and
+   * single internal spaces — no dots, no `..`, no other separators or
+   * control/format characters.
    */
   readonly dir: string;
   /** Page title; only seeds the directory slug (fallback `page`). */
