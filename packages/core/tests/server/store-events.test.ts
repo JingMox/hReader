@@ -39,9 +39,7 @@ interface SseLike {
 }
 
 const storeFrames = (sse: SseLike, type: string, docId: string): readonly SseFrame[] =>
-  sse.frames.filter(
-    (frame) => frame.event === type && frame.data.includes(`"docId":"${docId}"`),
-  );
+  sse.frames.filter((frame) => frame.event === type && frame.data.includes(`"docId":"${docId}"`));
 
 /**
  * `act` may be re-run inside a bounded window: a write landing inside the watcher's
@@ -54,7 +52,7 @@ const actUntilFrames = async (
   sse: SseLike,
   type: string,
   needles: readonly string[],
-  act: () => Promise<void> | void,
+  act: () => unknown,
 ): Promise<void> => {
   const deadline = Date.now() + STORE_WAIT_MS;
   for (;;) {

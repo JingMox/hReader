@@ -5,6 +5,7 @@ import { basename } from "node:path";
 import { z } from "zod";
 
 import { HrError } from "../hr-error";
+import type { DocMetaRecord } from "../docmeta";
 import { decodeUtf8, encodeUtf8 } from "../io/bytes";
 import { writeAtomic } from "../io/atomic";
 import { nonce } from "../io/digest";
@@ -88,6 +89,18 @@ export interface Written {
    * `doc.meta` — a no-op write broadcasts nothing.
    */
   readonly metaChanged?: boolean;
+  /**
+   * `docMetaSetReply` carries the just-written record here (present exactly when
+   * `metaChanged` is): the store watcher folds it into its diff snapshot so the
+   * watcher's own echo of the write reads as "no change" instead of a second frame.
+   */
+  readonly meta?: DocMetaRecord;
+  /**
+   * The five sidecar write replies carry the just-written file's content hash:
+   * same echo-suppression contract as `meta` — the watcher's reconcile finds the
+   * identical bytes and stays silent.
+   */
+  readonly sidecarRevision?: string;
 }
 
 /** 写锁等不到就回 409：HTTP 请求不能跟着别的请求无限期排队。 */

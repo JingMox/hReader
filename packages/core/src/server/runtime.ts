@@ -1,17 +1,19 @@
 // 这层管：运行期状态（当前文档 / 分发到 handler / SSE 广播）；不监听端口、不写 daemon.json。
 
 import type { IncomingMessage } from "node:http";
-import { basename, dirname, relative, sep } from "node:path";
+import { basename, dirname, join, relative, sep } from "node:path";
 
 import { parseHtml } from "../html/parse";
 import { decodeUtf8 } from "../io/bytes";
-import { resolveTarget, type ResolvedTarget } from "../io/paths";
+import { META_STORE_FILE } from "../io/doc-meta-store";
+import { isInside, resolveTarget, type ResolvedTarget } from "../io/paths";
 import type { PatchDeps } from "../io/ports";
 import { loadDocument } from "../model/load";
 import type { DocumentLoad } from "../model/load";
 import type { StyleDeps } from "../style";
 import { createAnnotateTokenBook } from "./annotate";
 import { createCapabilityBook } from "./capability";
+import { createStoreWatch, type StoreWatch } from "./store-watch";
 import type { Reply, ThumbRender } from "./contracts";
 import { diffNodes } from "./diff-nodes";
 import { annotationDiffReply, annotationsReply } from "./annotation-replies";
@@ -114,13 +116,29 @@ const publishChanged = (input: PublishInput): void => {
 
 /** 整库递归挂载一次覆盖所有子目录（书库是文档级规模，内部目录由 `ignored` 整棵剪掉）；
  *  被服务文档另挂文件级监听——挂载盲窗的 reconcile 心跳只跑在文件级挂载上。 */
-const watchOf = (deps: RuntimeDeps, hub: Hub, state: Watched, workspace: string): Watcher => {
+const watchOf = (
+  deps: RuntimeDeps,
+  hub: Hub,
+  state: Watched,
+  workspace: string,
+): { readonly watcher: Watcher; readonly stores: StoreWatch } => {
   // 事件路径必须与 realPath 同口径：workspace 含符号链接时（macOS /var→/private/var、
   // 软链的家目录），未解析的目录前缀拼出的事件路径永远 ≠ active.realPath——活跃文档的
   // 改动被错报成 library.changed（浏览器不认），MCP/CLI 的写就此丢刷新。整目录监听因此
   // 挂在解析后的真实路径上；realpath 失败退回词法路径（保持旧行为，仍比不报强）。
   let root = workspace;
+  const stores = createStoreWatch({ deps: deps.patch, hub, root: () => root });
   const onFileChange = (path: string, probe?: boolean): void => {
+    // Store paths first: the meta table and the sidecar dir feed doc.meta /
+    // doc.annotations through the store watcher's content diff, never library.changed.
+    if (path === join(root, ".hreader", META_STORE_FILE)) {
+      void stores.onMetaFile();
+      return;
+    }
+    if (isInside(join(root, ".hreader", "annotations"), path)) {
+      void stores.onSidecarFile(path);
+      return;
+    }
     const active = state.active;
     // 盲窗对账只对活跃文档有意义：未活跃路径的探针不能放大成 library.changed 刷屏
     // （心跳每个 tick 一条）。文档没开过的话首开本来就会全量读，盲窗丢它不可惜。
@@ -155,16 +173,25 @@ const watchOf = (deps: RuntimeDeps, hub: Hub, state: Watched, workspace: string)
     );
   };
   const watcher = createWatcher({ onFileChange }, deps.watch);
+  // The seed lands before any mount attaches: the baseline snapshot is silent, and
+  // the meta file-mount's reconcile heartbeat then covers every write that lands
+  // inside the mounts' own blind window.
+  const arm = (dir: string): void => {
+    void stores.seed().then(() => {
+      watcher.add(join(dir, ".hreader"), META_STORE_FILE);
+      watcher.add(dir, undefined);
+    });
+  };
   void deps.patch.fs.realpath(workspace).then(
     (real) => {
       root = real;
-      watcher.add(real, undefined);
+      arm(real);
     },
     () => {
-      watcher.add(workspace, undefined);
+      arm(workspace);
     },
   );
-  return watcher;
+  return { watcher, stores };
 };
 
 /** `/`、`/assets/*`、`/api/theme[/<id>]` 都不碰文档状态，直接由静态层出 `Reply`。 */
@@ -248,6 +275,8 @@ const dispatchOf =
       readonly remember: Runtime["remember"];
       readonly noteWrite: Runtime["noteWrite"];
       readonly hub: Hub;
+      /** The store watcher's snapshots: HTTP write results fold in so watcher echoes dedupe to zero. */
+      readonly stores: StoreWatch;
       /** The announce marker at the moment a write enters dispatch: the echo dedupe's window start. */
       readonly announcedNow: () => Watched["announced"];
     },
@@ -323,6 +352,9 @@ const dispatchOf =
     const announcedBefore = runtime.announcedNow();
     const written = await dispatchWrite(context, route, params, { req, bodyMs });
     runtime.noteWrite(written, announcedBefore);
+    // Fold the committed result into the store snapshots before the watcher can see
+    // this write's echo: the reconcile then diffs to zero instead of doubling the frame.
+    runtime.stores.noteWritten(written);
     // A sidecar write never touches document bytes (changed:false → doc.changed stays
     // silent); annotation changes ride their own event — success broadcasts, failure says nothing.
     if (SIDECAR_WRITE_KINDS.has(route.kind)) {
@@ -445,7 +477,7 @@ export const createRuntime = (
     // Same lifetime rule for annotate tokens: injected clock, per-runtime book.
     annotateTokens: createAnnotateTokenBook(deps.patch.clock),
   };
-  const watcher = watchOf(deps, hub, state, options.workspace);
+  const { watcher, stores } = watchOf(deps, hub, state, options.workspace);
   // 被服务的文档启动时就挂文件级监听，不等第一个 HTTP 触碰：挂载→ready 的盲窗里，
   // 事件源看不见任何写（首轮扫描把窗口内容当存量），高负载下 ready 能拖到几十秒——
   // 盲窗期间的写只有 reconcile 兜底，收敛太晚。启动挂载把盲窗收窄到"服务还没起来"的
@@ -464,7 +496,7 @@ export const createRuntime = (
     dispatch: dispatchOf(
       context,
       options,
-      { remember, noteWrite, hub, announcedNow: () => state.announced },
+      { remember, noteWrite, hub, stores, announcedNow: () => state.announced },
       options.bodyMs,
     ),
     close: () => {

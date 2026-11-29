@@ -40,13 +40,17 @@ const updateSidecar = async <T>(
   deps: PatchDeps,
   options: PatchOptions,
   work: (current: readonly SidecarAnnotation[], now: string) => Update<T>,
-): Promise<{ readonly result: T; readonly diagnostics: readonly string[] }> => {
+): Promise<{
+  readonly result: T;
+  readonly sidecarRevision: string;
+  readonly diagnostics: readonly string[];
+}> => {
   const target = await resolveTarget(input, deps.fs);
   return await runLocked(target, deps, options, async () => {
     const file = await readSidecarFile(target, deps);
     const { next, result } = work(file.annotations, deps.clock.now().toISOString());
-    await writeSidecarFile(target, deps, file, next);
-    return { result, diagnostics: file.diagnostics };
+    const sidecarRevision = await writeSidecarFile(target, deps, file, next);
+    return { result, sidecarRevision, diagnostics: file.diagnostics };
   });
 };
 
@@ -70,6 +74,8 @@ export interface AddSidecarInput extends PatchTargetInput {
 
 export interface SidecarWriteResult {
   readonly annotation: SidecarAnnotation;
+  /** `sha256Hex` of the just-committed sidecar bytes — the store watcher's echo-suppression fingerprint. */
+  readonly sidecarRevision: string;
   readonly diagnostics: readonly string[];
   readonly changed: true;
 }
@@ -115,11 +121,16 @@ export const addSidecarAnnotation = async (
   deps: PatchDeps,
   options: PatchOptions = {},
 ): Promise<SidecarWriteResult> => {
-  const { result, diagnostics } = await updateSidecar(input, deps, options, (current, now) => {
-    const added = newSidecarOf(input, now, current);
-    return { next: [...current, added], result: added };
-  });
-  return { annotation: result, diagnostics, changed: true };
+  const { result, sidecarRevision, diagnostics } = await updateSidecar(
+    input,
+    deps,
+    options,
+    (current, now) => {
+      const added = newSidecarOf(input, now, current);
+      return { next: [...current, added], result: added };
+    },
+  );
+  return { annotation: result, sidecarRevision, diagnostics, changed: true };
 };
 
 // ---- id-keyed patches (resolve / reopen / reply / delete) ----
@@ -148,15 +159,19 @@ export const resolveSidecarAnnotation = async (
   deps: PatchDeps,
   options: PatchOptions = {},
 ): Promise<SidecarWriteResult> => {
-  const { result, diagnostics } = await updateSidecar(input, deps, options, (current, now) =>
-    patchById(current, input.id, (item) => ({
-      ...item,
-      status: "resolved",
-      resolvedAt: now,
-      ...(input.resolutionNote === undefined ? {} : { resolutionNote: input.resolutionNote }),
-    })),
+  const { result, sidecarRevision, diagnostics } = await updateSidecar(
+    input,
+    deps,
+    options,
+    (current, now) =>
+      patchById(current, input.id, (item) => ({
+        ...item,
+        status: "resolved",
+        resolvedAt: now,
+        ...(input.resolutionNote === undefined ? {} : { resolutionNote: input.resolutionNote }),
+      })),
   );
-  return { annotation: result, diagnostics, changed: true };
+  return { annotation: result, sidecarRevision, diagnostics, changed: true };
 };
 
 export const reopenSidecarAnnotation = async (
@@ -164,10 +179,13 @@ export const reopenSidecarAnnotation = async (
   deps: PatchDeps,
   options: PatchOptions = {},
 ): Promise<SidecarWriteResult> => {
-  const { result, diagnostics } = await updateSidecar(input, deps, options, (current) =>
-    patchById(current, input.id, (item) => ({ ...item, status: "pending" })),
+  const { result, sidecarRevision, diagnostics } = await updateSidecar(
+    input,
+    deps,
+    options,
+    (current) => patchById(current, input.id, (item) => ({ ...item, status: "pending" })),
   );
-  return { annotation: result, diagnostics, changed: true };
+  return { annotation: result, sidecarRevision, diagnostics, changed: true };
 };
 
 export interface ReplySidecarInput extends SidecarIdInput {
@@ -178,6 +196,8 @@ export interface ReplySidecarInput extends SidecarIdInput {
 export interface SidecarReplyResult {
   readonly annotation: SidecarAnnotation;
   readonly reply: SidecarReply;
+  /** `sha256Hex` of the just-committed sidecar bytes — the store watcher's echo-suppression fingerprint. */
+  readonly sidecarRevision: string;
   readonly diagnostics: readonly string[];
   readonly changed: true;
 }
@@ -189,30 +209,35 @@ export const replySidecarAnnotation = async (
 ): Promise<SidecarReplyResult> => {
   const author = authorOf(input.author);
   if (input.note.length > NOTE_LIMIT) fail(`note 超过 ${String(NOTE_LIMIT)} 字符`);
-  const { result, diagnostics } = await updateSidecar(input, deps, options, (current, now) => {
-    const hit = current.find((item) => item.id === input.id);
-    if (hit === undefined) throw new HrError("not_found", `批注不存在：${input.id}`);
-    if (hit.replies.length >= SIDECAR_LIMITS.replies) {
-      fail(`回复数超过 ${String(SIDECAR_LIMITS.replies)} 上限`);
-    }
-    const reply: SidecarReply = {
-      id: replyIdOf({
-        annotationId: hit.id,
+  const { result, sidecarRevision, diagnostics } = await updateSidecar(
+    input,
+    deps,
+    options,
+    (current, now) => {
+      const hit = current.find((item) => item.id === input.id);
+      if (hit === undefined) throw new HrError("not_found", `批注不存在：${input.id}`);
+      if (hit.replies.length >= SIDECAR_LIMITS.replies) {
+        fail(`回复数超过 ${String(SIDECAR_LIMITS.replies)} 上限`);
+      }
+      const reply: SidecarReply = {
+        id: replyIdOf({
+          annotationId: hit.id,
+          note: input.note,
+          createdAt: now,
+          ordinal: hit.replies.length,
+        }),
+        author,
         note: input.note,
         createdAt: now,
-        ordinal: hit.replies.length,
-      }),
-      author,
-      note: input.note,
-      createdAt: now,
-    };
-    const annotation: SidecarAnnotation = { ...hit, replies: [...hit.replies, reply] };
-    return {
-      next: current.map((item) => (item.id === input.id ? annotation : item)),
-      result: { annotation, reply },
-    };
-  });
-  return { ...result, diagnostics, changed: true };
+      };
+      const annotation: SidecarAnnotation = { ...hit, replies: [...hit.replies, reply] };
+      return {
+        next: current.map((item) => (item.id === input.id ? annotation : item)),
+        result: { annotation, reply },
+      };
+    },
+  );
+  return { ...result, sidecarRevision, diagnostics, changed: true };
 };
 
 export const deleteSidecarAnnotation = async (
@@ -220,12 +245,17 @@ export const deleteSidecarAnnotation = async (
   deps: PatchDeps,
   options: PatchOptions = {},
 ): Promise<SidecarWriteResult> => {
-  const { result, diagnostics } = await updateSidecar(input, deps, options, (current) => {
-    const hit = current.find((item) => item.id === input.id);
-    if (hit === undefined) throw new HrError("not_found", `批注不存在：${input.id}`);
-    return { next: current.filter((item) => item.id !== input.id), result: hit };
-  });
-  return { annotation: result, diagnostics, changed: true };
+  const { result, sidecarRevision, diagnostics } = await updateSidecar(
+    input,
+    deps,
+    options,
+    (current) => {
+      const hit = current.find((item) => item.id === input.id);
+      if (hit === undefined) throw new HrError("not_found", `批注不存在：${input.id}`);
+      return { next: current.filter((item) => item.id !== input.id), result: hit };
+    },
+  );
+  return { annotation: result, sidecarRevision, diagnostics, changed: true };
 };
 
 // ---- merged read ----

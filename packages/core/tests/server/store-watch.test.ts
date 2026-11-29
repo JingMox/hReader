@@ -11,13 +11,12 @@ import { describe, expect, it } from "vitest";
 import { serializeSidecarFile, type SidecarAnnotation } from "../../src/annotations/sidecar-model";
 import { serializeDocMetaFile, type DocMetaRecord } from "../../src/docmeta";
 import { encodeUtf8 } from "../../src/io/bytes";
-import { sha1Hex } from "../../src/io/digest";
+import { sha1Hex, sha256Hex } from "../../src/io/digest";
 import type { ResolvedTarget } from "../../src/io/paths";
 import type { Reply } from "../../src/server/contracts";
 import { createEventRing, type EventRing } from "../../src/server/event-ring";
 import type { Written } from "../../src/server/handlers";
 import { createHub } from "../../src/server/hub";
-import { revisionOf } from "../../src/server/revision";
 import { createStoreWatch, type StoreWatch } from "../../src/server/store-watch";
 import { depsOf, fakeFs, systemError, type FakeFs } from "../io/fake-fs";
 
@@ -95,6 +94,21 @@ describe("createStoreWatch · meta table reconcile", () => {
     expect(docIds(ring, "doc.meta")).toEqual(["a.html", "c.html", "b.html"]);
   });
 
+  it("seeds nothing when the table is unreadable or corrupt at mount time", async () => {
+    const { fs, ring, stores } = setup({ "/outside/meta.json": tableOf({ "a.html": ["t1"] }) });
+    // Symlinked at seed: readContained refuses before any read → snapshot stays empty.
+    fs.state.links.set(META_PATH, "/outside/meta.json");
+    await stores.seed();
+    // Corrupt at seed: same early-return via file.corrupt.
+    fs.state.links.delete(META_PATH);
+    fs.state.files.set(META_PATH, encodeUtf8("{broken"));
+    await stores.seed();
+    // A valid table then diffs against the empty snapshot: docIds publish as appeared.
+    fs.state.files.set(META_PATH, encodeUtf8(tableOf({ "a.html": ["t1"] })));
+    await stores.onMetaFile();
+    expect(docIds(ring, "doc.meta")).toEqual(["a.html"]);
+  });
+
   it("stays silent when a rewrite lands the same fingerprints", async () => {
     const { fs, ring, stores } = setup({ [META_PATH]: tableOf({ "a.html": ["t1"] }) });
     await stores.seed();
@@ -135,9 +149,10 @@ describe("createStoreWatch · meta table reconcile", () => {
     await stores.seed();
     fs.state.files.delete(META_PATH);
     fs.state.links.set(META_PATH, "/outside/meta.json");
+    fs.state.log.length = 0;
     await stores.onMetaFile();
     expect(ring.since(0).events).toEqual([]);
-    expect(fs.state.log.some((entry) => entry === `readFile:${META_PATH}`)).toBe(false);
+    expect(fs.state.log.some((entry) => entry.startsWith("readFile:"))).toBe(false);
   });
 
   it("ignores a table resolving outside the workspace through a linked .hreader dir", async () => {
@@ -276,6 +291,30 @@ describe("createStoreWatch · sidecar reconcile", () => {
     expect(ring.since(0).events).toEqual([]);
   });
 
+  it("stays silent when the file declares no usable path field", async () => {
+    const { fs, ring, stores } = setup({});
+    const path = sidecarPathOf("doc.html");
+    for (const text of ["{}", `{"path":42}`, `{"path":{"a":1}}`, "[]", "42"]) {
+      fs.state.files.set(path, encodeUtf8(text));
+      await stores.onSidecarFile(path);
+    }
+    expect(ring.since(0).events).toEqual([]);
+  });
+
+  it("treats undecodable bytes like unparseable content: silent, unless a docId was learned", async () => {
+    const { fs, ring, stores } = setup({});
+    const path = sidecarPathOf("doc.html");
+    fs.state.files.set(path, new Uint8Array([0xff, 0xfe, 0xfd]));
+    await stores.onSidecarFile(path);
+    expect(ring.since(0).events).toEqual([]);
+    // Same file after it once declared a docId: the learned id still names it.
+    fs.state.files.set(path, encodeUtf8(sidecarTextOf("doc.html", "n")));
+    await stores.onSidecarFile(path);
+    fs.state.files.set(path, new Uint8Array([0xff, 0xfe, 0xfd]));
+    await stores.onSidecarFile(path);
+    expect(docIds(ring, "doc.annotations")).toEqual(["doc.html", "doc.html"]);
+  });
+
   it("ignores files that are not a sha1-named json directly under annotations/", async () => {
     const { fs, ring, stores } = setup({});
     for (const path of [
@@ -325,7 +364,7 @@ describe("createStoreWatch · sidecar reconcile", () => {
     const { fs, ring, stores } = setup({});
     const path = sidecarPathOf("doc.html");
     const bytes = encodeUtf8(sidecarTextOf("doc.html", "via-http"));
-    stores.noteWritten(written({ sidecarRevision: revisionOf(bytes) }));
+    stores.noteWritten(written({ sidecarRevision: sha256Hex(bytes) }));
     fs.state.files.set(path, bytes);
     await stores.onSidecarFile(path);
     expect(ring.since(0).events).toEqual([]);

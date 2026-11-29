@@ -26,11 +26,7 @@ const meta = (ws: string, file: string, tag: string) =>
   hr(["meta", file, "--workspace", ws, "--tag", tag, "--json"], { cwd: ws });
 
 /** The next frame of `type` must belong to `docId`: an early duplicate for another doc would land here first. */
-const nextFor = async (
-  sse: SseStream,
-  type: string,
-  docId: string,
-): Promise<SseEvent> => {
+const nextFor = async (sse: SseStream, type: string, docId: string): Promise<SseEvent> => {
   const event = await sse.next(type);
   assert(event !== undefined, `${type} frame for ${docId} never arrived`);
   assertEq(event.data["docId"], docId, `${type} frame docId`);

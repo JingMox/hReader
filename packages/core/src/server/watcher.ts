@@ -54,6 +54,26 @@ const FILE_EVENTS: ReadonlySet<string> = new Set(["add", "change", "unlink", "re
  *  `.git`/`node_modules` 是同仓常见大目录——既防广播噪声，也让 `ignored` 整棵剪掉不进遍历。 */
 const INTERNAL_SEGMENTS: ReadonlySet<string> = new Set([".hreader", ".git", "node_modules"]);
 
+/** The store root segment, the one table file and the one subdirectory that carry live
+ *  document state: everything else under `.hreader/` (history, locks, trust, thumbs,
+ *  index, corrupt-backups) stays noise. Kept as literals — INTERNAL_SEGMENTS treats
+ *  `.hreader` as a segment anywhere while the store scope is top-level only. */
+const STORE_ROOT = ".hreader";
+const STORE_TABLE = "meta.json";
+const STORE_SIDECARS = "annotations";
+
+/**
+ * Mount-relative segments inside the store scope: `.hreader` itself (the scope's
+ * descendable root), `.hreader/meta.json`, and everything under `.hreader/annotations/`
+ * — the only internal paths whose events may publish (`doc.meta`/`doc.annotations`
+ * downstream; tmp-shaped sidecar leaves are filtered by the reconcile, not here).
+ */
+const inStoreScope = (segments: readonly string[]): boolean =>
+  segments[0] === STORE_ROOT &&
+  (segments.length === 1 ||
+    segments[1] === STORE_SIDECARS ||
+    (segments.length === 2 && segments[1] === STORE_TABLE));
+
 /** "书库内容"路径的口径：在监听根内、不穿过内部目录段、叶子名不是原子写/编辑器临时名。
  *  tmp 规则只看叶子——`drafts.202410/`、`backup~/` 目录名形似，里面的文件仍是书库内容。
  *  `root` 本身恒真：chokidar 把 `ignored` 也套在监听根上，根被忽略等于整表静默。 */
@@ -78,10 +98,13 @@ export const isLibraryPath = (root: string, path: string): boolean => {
  */
 const chokidarWatch: WatchFn = (dir, onEvent, options) => {
   const ignored: MatchFunction = (path, stats) => {
-    if (stats === undefined || stats.isDirectory()) {
-      const segments = relative(dir, path).split(sep);
-      return segments.some((segment) => INTERNAL_SEGMENTS.has(segment));
+    const segments = relative(dir, path).split(sep);
+    if (segments.some((segment) => INTERNAL_SEGMENTS.has(segment))) {
+      // Store scope stays open: `.hreader` descends so meta.json and annotations/**
+      // reach the event stream; every other internal segment is pruned whole.
+      return !inStoreScope(segments);
     }
+    if (stats === undefined || stats.isDirectory()) return false;
     return !isLibraryPath(dir, path);
   };
   const watcher = watch(dir, {
@@ -94,6 +117,24 @@ const chokidarWatch: WatchFn = (dir, onEvent, options) => {
   watcher.on("all", (event, path) => {
     // 事件名一律"相对监听根"：浅层挂载下它就是 basename，递归挂载下保住子目录前缀。
     onEvent(event, relative(dir, path));
+  });
+  watcher.on("raw", (_event, path, details) => {
+    // chokidar 的归一化流对"一次扫描内 symlink→file 同路径替换"是盲的：条目还按旧类型
+    // 记在 previous 里，之后该路径的事件永远不再归一化（写穿 symlink 恢复成普通文件
+    // 就再也收不到 add/change）——但 raw 流照发。把 raw 的 rename/change 也喂进同一个
+    // 去抖：健康路径只是多一次合并成空的 reconcile，被卡住的路径靠它复活。raw 会多报
+    // tmp 名/锁文件这类噪声，下游按名字与 isLibraryPath 照样滤掉。
+    // raw 的路径口径不统一：目录监听给的是"孩子名"（真实目录在 details.watchedPath），
+    // 文件监听给的 watchedPath 就是文件自身（孩子名=它的 basename）。统一还原成
+    // "相对挂载根"再交给 onEvent；没有 watchedPath 的轮询型 raw 不可定位，交给归一化流。
+    // fs.watch 的 filename 实参实际可为 null——类型上仍是 string，得按 unknown 验。
+    const name: unknown = path;
+    /* v8 ignore next 3 */ // null filename / 无 watchedPath 只在别的 fs 后端出现，macOS fs.watch 下打不到
+    if (typeof name !== "string") return;
+    const watched: unknown = (details as { watchedPath?: unknown }).watchedPath;
+    if (typeof watched !== "string") return;
+    const absolute = basename(watched) === name ? watched : join(watched, name);
+    onEvent("rename", relative(dir, absolute));
   });
   watcher.on("error", () => undefined);
   return {

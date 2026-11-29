@@ -88,5 +88,8 @@ export const docMetaSetReply = async (
     changed: false,
     changedNodes: [],
     metaChanged: result.changed,
+    // The record rides along only when it moved: the store watcher folds it into its
+    // snapshot so the watcher's own echo of this write diffs to zero.
+    ...(result.changed ? { meta: result.meta } : {}),
   };
 };
