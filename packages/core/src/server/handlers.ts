@@ -303,6 +303,20 @@ export interface AnnotateRequest {
 }
 
 /**
+ * The fixed effective row for a normalizable document: it is framed through
+ * the same bare-sandbox shell as a foreign doc, so it must carry a CSP that
+ * lets its same-directory assets load — the foreign scripts-off/network-off
+ * row. The permission store is never consulted for it: the row is a class
+ * property, not a grant.
+ */
+const NORMALIZABLE_EFFECTIVE: EffectivePermissions = {
+  scripts: false,
+  network: false,
+  scriptsSource: "global",
+  networkSource: "global",
+};
+
+/**
  * Serve one resolved document with the permission-matrix headers. `/f/` calls
  * this for the doc-itself exception; `/s/` used to (it now only redirects);
  * the unbuilt home page borrows it for the article excerpt.
@@ -310,8 +324,8 @@ export interface AnnotateRequest {
  * `annotate` (one `?annotate=` token) only means something for foreign
  * documents: a successful burn injects the annotator and swaps in the
  * annotate CSP; invalid/expired/cross-document all fall back to the plain
- * document — not even "close" is observable. Managed/normalizable documents
- * take the early-return branch and the parameter is never read.
+ * document — not even "close" is observable. Managed and normalizable
+ * documents take their early-return branches and the parameter is never read.
  * @internal
  */
 export const documentServeOf = async (
@@ -323,8 +337,27 @@ export const documentServeOf = async (
   const doc = { target, bytes, revision: revisionOf(bytes) };
   const text = decodeUtf8(doc.bytes, doc.target.realPath);
   const parsed = parseHtml(text);
-  // 托管/可归一文档的响应头逐字节不动；外来文档才按生效权限换 CSP。
-  if (classifyDocument(parsed).cls !== "foreign") return { ...doc, reply: htmlReply(doc.bytes) };
+  const cls = classifyDocument(parsed).cls;
+  // Managed documents keep their headers and bytes byte-identical; only
+  // foreign and normalizable documents get a permission-matrix CSP.
+  if (cls === "managed") return { ...doc, reply: htmlReply(doc.bytes) };
+  if (cls === "normalizable") {
+    // Same defense story as the foreign off/off row: `sandbox` keeps the page
+    // an opaque origin even top-level, and 'self' is what lets the doc's own
+    // directory assets through. The prefetch strip applies too — prefetch
+    // hints are not governed by CSP and would bypass the network gate.
+    return {
+      ...doc,
+      reply: {
+        status: 200,
+        headers: {
+          ...HTML_HEADERS,
+          "content-security-policy": foreignCspOf(NORMALIZABLE_EFFECTIVE),
+        },
+        body: stripPrefetchLinks(text),
+      },
+    };
+  }
   const { effective } = await permissionsOf(ctx, doc.target, doc.bytes);
   // 联网关时把 `<link rel=dns-prefetch|preconnect|prefetch|prerender|modulepreload>` 从下发
   // 字节里摘掉：预取提示不受 CSP 约束，是绕过联网闸的残余通道。只改响应，不动文件。
