@@ -154,3 +154,12 @@ Both surfaces render the **first screen** of a document through the same export 
 - **HTTP**: `GET /api/doc/<docId>/thumb` on `hr serve` (cookie auth — `Origin: null` gets 403). Replies `image/png` with `cache-control: private, max-age=0, must-revalidate` and an `etag` equal to the document's sha256; `If-None-Match` gets a 304. A render failure answers the export pipeline's JSON error shape (`chrome_missing` / `chrome_failed` / `render_timeout` / `render_empty`).
 - **CLI**: `hr thumb <file> [--out <png>]` — without `--out` the PNG goes to stdout, but only when stdout is not a TTY (on a terminal, `--out` is required); `--json` reports `{png,bytes,width,height,out}`.
 - **Cache**: generations are cached at `<workspace>/.hreader/thumbs/<sha256 of doc bytes>.png` (LRU-evicted at 500 MB); at most one generation runs at a time per process, queued FIFO, and concurrent requests for the same document share one generation. `.hreader/**` is never indexed, listed, or served.
+
+---
+
+## 7. Browser Extension (`packages/browser-extension`)
+
+Manifest V3 extension for Chrome and Edge: the toolbar action serializes the current page, fetches its assets in the service worker, and hands the bundle to the `hr native-host` native-messaging host, which writes a normal workspace document (`<dir>/<slug>/index.html` + `assets/`).
+
+- Build with `pnpm -F @hreader/browser-extension build`, install the host with `hr install-browser-host --workspace <dir>`, then load `packages/browser-extension/dist` unpacked.
+- Install and browser notes: [`packages/browser-extension/README.md`](../packages/browser-extension/README.md).

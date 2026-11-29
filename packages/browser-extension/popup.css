@@ -1,0 +1,77 @@
+:root {
+  color-scheme: light dark;
+}
+
+body {
+  margin: 0;
+  font-family: -apple-system, "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif;
+  font-size: 13px;
+  min-width: 300px;
+}
+
+main {
+  padding: 12px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+h1 {
+  font-size: 14px;
+  font-weight: 600;
+  margin: 0 0 2px;
+}
+
+#status,
+#result,
+#install-hint {
+  margin: 0;
+  line-height: 1.6;
+  word-break: break-all;
+}
+
+#install-hint {
+  color: #8a6d3b;
+  font-size: 12px;
+}
+
+form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: #666;
+}
+
+select,
+input {
+  font: inherit;
+  padding: 5px 6px;
+  border: 1px solid #bbb;
+  border-radius: 4px;
+  background: Canvas;
+  color: CanvasText;
+}
+
+option:disabled {
+  color: #999;
+}
+
+button {
+  font: inherit;
+  padding: 6px 0;
+  border: 0;
+  border-radius: 4px;
+  background: #1f2937;
+  color: #f8fafc;
+  cursor: pointer;
+}
+
+button:hover {
+  background: #374151;
+}

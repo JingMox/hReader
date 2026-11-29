@@ -17,6 +17,6 @@
 // config.ts's problem, this constant stays the production answer.
 
 /** `chrome-extension://<id>/` — Chrome passes exactly this as the host's argv. */
-const EXTENSION_ID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"; // TODO(F6b): replace with the id derived from the extension's pinned manifest `key`
+export const EXTENSION_ID = "bafbdbgkfikbhdccgfaifklbogdfmpji";
 
 export const EXTENSION_ORIGIN = `chrome-extension://${EXTENSION_ID}/`;
