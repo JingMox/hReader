@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { HrError } from "@hreader/core";
 import { describe, expect, it } from "vitest";
 
-import { renderPdfOf, renderPngOf } from "../src/chrome/session";
+import { renderPdfOf, renderPngOf, renderThumbOf } from "../src/chrome/session";
 import { depsWithOf, fakeBrowserOf, fakeChromeOf, fakePageOf } from "./chrome-helpers";
 import {
   DEVTOOLS_LINE,
@@ -313,6 +313,24 @@ describe("renderPngOf · long image path", () => {
     const error = await failureOf(pending);
     expect(error.code).toBe("render_empty");
     expect(existsSync(setup.dirs[0] ?? "")).toBe(false);
+  });
+});
+
+describe("renderThumbOf · first-screen thumbnail", () => {
+  it("should return the 600x400 shot on success and collect the process group and temp dir", async () => {
+    const setup = renderSetupOf();
+    const pending = renderThumbOf({
+      source: { kind: "sheet", html: "<p>x</p>" },
+      timeoutMs: 1000,
+      stop: NEVER,
+      deps: setup.deps,
+    });
+    setup.fake.stderr(DEVTOOLS_LINE);
+    const image = await pending;
+    expect([image.width, image.height, image.clipped]).toEqual([600, 400, false]);
+    expect(existsSync(setup.dirs[0] ?? "")).toBe(false);
+    await until(() => setup.fake.signals.length === 2, "SIGKILL 升级");
+    expect(setup.fake.signals).toEqual(["SIGTERM", "SIGKILL"]);
   });
 });
 

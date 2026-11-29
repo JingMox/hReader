@@ -39,6 +39,7 @@
         "skills/hreader/scripts/hr.mjs",
         "scripts/**/*.ts",
         "scripts/**/*.mjs",
+        "tests/chrome/**/*.ts",
         "tests/integration/**/*.ts",
         "tests/leak-guard/**/*.ts",
         "tests/perf/**/*.ts"

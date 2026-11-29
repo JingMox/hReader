@@ -132,6 +132,13 @@ describe("pageLikeOf · method mapping", () => {
     expect(calls.setViewport).toEqual([viewport]);
   });
 
+  it("should pass setJavaScriptEnabled through to the page verbatim", async () => {
+    const calls = callsOf();
+    const page = pageLikeOf(puppeteerPageOf(calls));
+    await page.setJavaScriptEnabled(false);
+    expect(calls.jsEnabled).toEqual([false]);
+  });
+
   it("should run metrics through a one-shot CDP session and hand back the raw reply", async () => {
     const calls = callsOf();
     const page = pageLikeOf(puppeteerPageOf(calls));

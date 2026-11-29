@@ -82,6 +82,11 @@ jobs:
       # instrumentation — it slows src ~4x and would false-red any "<Nms"
       # budget — on a single worker. Same check `pnpm verify` runs locally.
       - run: pnpm test:perf
+      # Real-Chrome render tests (tests/chrome): same separation as tests/perf —
+      # under the coverage run's instrumentation + a CPU-busy sibling worker the
+      # spawn->render cycle could not meet the 30s render deadline (issue #73).
+      # Serial, single worker, still on every PR — just not inside coverage.
+      - run: pnpm test:chrome
 
   desktop:
     runs-on: ${{ matrix.os }}

@@ -1,7 +1,7 @@
 // This layer covers `foreignPlanOf`'s plan + gate against the filesystem (no
 // Chrome): classification, the capability URL, the /f/ serving verdicts shared
 // with the server, and the network switch read from effective permissions.
-// The real-Chrome behavior lives in `export-foreign-chrome.test.ts`.
+// The real-Chrome behavior lives in `tests/chrome/export-foreign-chrome.test.ts`.
 
 import { createHash } from "node:crypto";
 import {

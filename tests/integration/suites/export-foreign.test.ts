@@ -20,7 +20,7 @@
 //     loopback canary anyway — the public→private block sits under the gate);
 //   - the managed-document export path is unchanged end-to-end.
 // Pixel-level and audit-level proofs live in
-// packages/cli/tests/export-foreign-chrome.test.ts.
+// tests/chrome/export-foreign-chrome.test.ts.
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

@@ -13,10 +13,14 @@ import { describe, expect, it } from "vitest";
 
 // `normalizeWhitespace` is not on `@hreader/core`'s public export surface (no widening it for one test oracle):
 // cross-package relative import is what `scripts/` already does in this repo; only its semantics are used, its implementation untouched.
-import { normalizeWhitespace } from "../../core/src/html/text.ts";
-import { skipLineOf, skipReasonOf } from "../src/commands/print-skip";
-import { pdfScanOf, type PdfOutlineNode, type PdfScan } from "./helpers/pdf-scan";
-import { expectNoAnsi, fieldOf, runCli, withTempDir } from "./harness";
+import { normalizeWhitespace } from "../../packages/core/src/html/text.ts";
+import { skipLineOf, skipReasonOf } from "../../packages/cli/src/commands/print-skip.ts";
+import {
+  pdfScanOf,
+  type PdfOutlineNode,
+  type PdfScan,
+} from "../../packages/cli/tests/helpers/pdf-scan.ts";
+import { expectNoAnsi, fieldOf, runCli, withTempDir } from "../../packages/cli/tests/harness.ts";
 
 type HtmlNode = ReturnType<typeof parseHtml>["root"];
 

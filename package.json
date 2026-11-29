@@ -35,10 +35,11 @@
     "test:e2e": "node scripts/print-e2e.ts && node scripts/foreign-sandbox-e2e.ts",
     "test:mutation": "stryker run",
     "theme:check": "node scripts/check-theme-contrast.mjs",
+    "test:chrome": "vitest run --config vitest.chrome.config.ts",
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "test:perf": "vitest run --config vitest.perf.config.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json --pretty false",
-    "verify": "pnpm format:check && pnpm lint && pnpm lint:sh && pnpm typecheck && pnpm build && pnpm test:coverage && pnpm test:perf && pnpm theme:check && pnpm depcruise && pnpm knip"
+    "verify": "pnpm format:check && pnpm lint && pnpm lint:sh && pnpm typecheck && pnpm build && pnpm test:coverage && pnpm test:perf && pnpm test:chrome && pnpm theme:check && pnpm depcruise && pnpm knip"
   },
   "devDependencies": {
     "@eslint-community/eslint-plugin-eslint-comments": "^4.8.1",
