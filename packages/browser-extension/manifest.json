@@ -1,0 +1,30 @@
+{
+  "manifest_version": 3,
+  "name": "hReader",
+  "version": "1.0.0",
+  "description": "Save the current page into your local hReader library.",
+  "minimum_chrome_version": "125",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA5LAmDjmmKFALEej+a5L4XF8gMHbgxSUs+JTHCIgrKBNPAH/PvzPnLen3NuPrhJsVg1nnt6sWAeTS0SAqyuHfI8KqqHH9l0is5yfxyd5yc1Vr4q6XmttKBQEF/kTwn2R5Jl78vhwfsWy0Djsj5Niphsoju+DtnjVysMGC/i8eVTsVXFQdspNcxYCwA1FqxCIqOl61V5D6LQ+8Yg1XkCYQYxBYNVL+iI3Pe9NHnQ6ibCz1b9SkuJc3Kg0m+OYt+X3Sc5LGMvB7F3KsxqdEOQ+bN/yLr9mBh0kCWj4vvBjOvbob6wwM3Gmo39DKRdwxkFxoz3xXDuYX6H7o2MP75IHn1wIDAQAB",
+  "permissions": ["nativeMessaging", "activeTab", "scripting", "storage"],
+  "optional_host_permissions": ["<all_urls>"],
+  "action": {
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/16.png",
+      "48": "icons/48.png",
+      "128": "icons/128.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "icons": {
+    "16": "icons/16.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'"
+  }
+}
