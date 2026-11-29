@@ -132,6 +132,12 @@ export interface Hrd {
   saveExpandedDirs: (set: Set<string>) => void;
   renderFilesPanel: (filter: string) => void;
   filterToc: (filter: string) => void;
+  loadTreeView: () => string;
+  setTreeView: (mode: string) => string;
+  loadMoreThumbs: (filter: string) => void;
+  applyDocChanged: (payload: unknown) => void;
+  connectThumbEvents: () => void;
+  disconnectThumbEvents: () => void;
   isSimpleEditableBlock: (el: unknown) => boolean;
   contentBlocks: () => Element[];
   closestTopBlock: (node: unknown) => Element | null;

@@ -1,8 +1,31 @@
 // 左侧工作区文件树渲染、目录展开状态持久化与大纲过滤。
 const hrd = window.__hrd;
 
+const THUMB_PAGE_SIZE = 1000;
+const THUMB_ERROR_TITLE = "缩略图暂时无法生成";
+const THUMB_ROOT_LABEL = "根目录";
+
 function treeStorageKey() {
   return "hrd_tree_open_" + String(hrd.state.ctx.workspace || "default");
+}
+
+// The list/grid choice rides its own per-workspace key — same shape as
+// treeStorageKey() so a workspace switch re-reads the right value.
+function treeViewStorageKey() {
+  return "hrd_tree_view_" + String(hrd.state.ctx.workspace || "default");
+}
+
+// Anything that is not exactly "grid" — including absent and corrupt values —
+// falls back to the list view.
+function loadTreeView() {
+  return hrd.readStorage(window.localStorage, treeViewStorageKey()) === "grid" ? "grid" : "list";
+}
+
+function setTreeView(mode) {
+  const view = mode === "grid" ? "grid" : "list";
+  hrd.writeStorage(window.localStorage, treeViewStorageKey(), view);
+  hrd.state.thumbLimit = THUMB_PAGE_SIZE;
+  return view;
 }
 
 function loadExpandedDirs() {
@@ -287,9 +310,261 @@ function renderTreeRowsHtml(nodes, active, forceExpand, showAll) {
   return nodes.map((node) => renderNodeHtml(node, active, forceExpand, showAll)).join("");
 }
 
-function renderFilesPanel(filterText) {
+// The thumbnail URL only ever combines the same-origin route and the encoded
+// docId: names with `/`, `?`, `#` or markup stay inside the parameter segment.
+function thumbUrl(docId, version) {
+  const base = "/api/doc/" + encodeURIComponent(docId) + "/thumb";
+  return version === undefined ? base : base + "?v=" + encodeURIComponent(String(version));
+}
+
+// The scanner never emits internal names (`.hreader/` and other dot-entries are
+// skipped); this check is the second line so a contract slip cannot leak a
+// thumbnail for tool state.
+function isInternalTreePath(path) {
+  return String(path).split("/").indexOf(".hreader") >= 0;
+}
+
+// DFS over the (filtered) tree yields document entries grouped by their parent
+// folder — the same order the list view renders. Groups appear at first use so
+// an empty directory never leaves a stray header.
+function flattenDocGroups(nodes) {
+  const groups = [];
+  const byPath = new Map();
+  const push = (groupPath, entry) => {
+    let group = byPath.get(groupPath);
+    if (!group) {
+      group = { path: groupPath, docs: [] };
+      byPath.set(groupPath, group);
+      groups.push(group);
+    }
+    group.docs.push(entry);
+  };
+  const walk = (list, groupPath) => {
+    for (const node of list) {
+      if (!node || node.hidden) continue;
+      if (node.kind === "dir") {
+        if (isInternalTreePath(node.path)) continue;
+        walk(node.children || [], node.path);
+        continue;
+      }
+      const docId =
+        node.kind === "page-folder"
+          ? String(node.entry || node.path || "")
+          : String(node.path || "");
+      if (!docId || isInternalTreePath(docId)) continue;
+      const label =
+        typeof node.title === "string" && node.title
+          ? node.title
+          : String(node.name || docId).replace(/\.html?$/i, "");
+      push(groupPath, { docId, label });
+    }
+  };
+  walk(nodes || [], "");
+  return groups;
+}
+
+function buildViewBar(view) {
+  const bar = document.createElement("div");
+  bar.className = "hrd-viewbar";
+  bar.setAttribute("role", "group");
+  bar.setAttribute("aria-label", "文件树视图");
+  for (const opt of [
+    ["list", "列表"],
+    ["grid", "缩略图"],
+  ]) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "hrd-view-btn" + (view === opt[0] ? " active" : "");
+    btn.setAttribute("data-hrd-view", opt[0]);
+    btn.setAttribute("aria-pressed", view === opt[0] ? "true" : "false");
+    btn.textContent = opt[1];
+    bar.appendChild(btn);
+  }
+  return bar;
+}
+
+// Cards are pure DOM building — every attacker-controllable string goes in via
+// textContent or setAttribute, never through innerHTML.
+function buildThumbCard(doc, active) {
+  const card = document.createElement("button");
+  card.type = "button";
+  card.className = "hrd-thumb-card" + (doc.docId === active ? " active" : "");
+  card.setAttribute("data-hrd-file", doc.docId);
+  card.setAttribute("title", doc.docId);
+
+  const media = document.createElement("span");
+  media.className = "hrd-thumb-media";
+  const ph = document.createElement("span");
+  ph.className = "hrd-thumb-ph";
+  ph.setAttribute("aria-hidden", "true");
+  const img = document.createElement("img");
+  img.className = "hrd-thumb-img";
+  img.setAttribute("loading", "lazy");
+  img.setAttribute("decoding", "async");
+  img.setAttribute("alt", "");
+  img.setAttribute("src", thumbUrl(doc.docId));
+  // The placeholder is aria-hidden, so the failure copy also lands in a
+  // visually-hidden span — the only failure signal stays readable to AT.
+  const sr = document.createElement("span");
+  sr.className = "hrd-thumb-sr";
+  img.addEventListener("load", () => {
+    media.classList.add("is-ok");
+    media.classList.remove("is-err");
+    ph.removeAttribute("title");
+    sr.textContent = "";
+  });
+  img.addEventListener("error", () => {
+    media.classList.add("is-err");
+    media.classList.remove("is-ok");
+    ph.setAttribute("title", THUMB_ERROR_TITLE);
+    sr.textContent = THUMB_ERROR_TITLE;
+  });
+  media.appendChild(ph);
+  media.appendChild(img);
+  media.appendChild(sr);
+
+  const text = document.createElement("span");
+  text.className = "hrd-thumb-text";
+  const title = document.createElement("span");
+  title.className = "hrd-thumb-title";
+  title.textContent = doc.label;
+  const path = document.createElement("span");
+  path.className = "hrd-thumb-path";
+  path.textContent = doc.docId;
+  text.appendChild(title);
+  text.appendChild(path);
+
+  card.appendChild(media);
+  card.appendChild(text);
+  return card;
+}
+
+function renderThumbGrid(scroll, groups, active) {
+  const limit = hrd.state.thumbLimit > 0 ? hrd.state.thumbLimit : THUMB_PAGE_SIZE;
+  let rendered = 0;
+  let remaining = 0;
+  const frag = document.createDocumentFragment();
+  let groupIndex = 0;
+  for (const group of groups) {
+    if (rendered >= limit) {
+      remaining += group.docs.length;
+      continue;
+    }
+    const grid = document.createElement("div");
+    grid.className = "hrd-thumb-grid";
+    for (const doc of group.docs) {
+      if (rendered >= limit) {
+        remaining += 1;
+        continue;
+      }
+      grid.appendChild(buildThumbCard(doc, active));
+      rendered += 1;
+    }
+    const sec = document.createElement("section");
+    sec.className = "hrd-thumb-group";
+    const head = document.createElement("div");
+    head.className = "hrd-thumb-head";
+    head.id = "hrd-thumb-head-" + String(groupIndex);
+    groupIndex += 1;
+    sec.setAttribute("aria-labelledby", head.id);
+    head.textContent = group.path === "" ? THUMB_ROOT_LABEL : group.path;
+    sec.appendChild(head);
+    sec.appendChild(grid);
+    frag.appendChild(sec);
+  }
+  if (rendered === 0) {
+    const empty = document.createElement("div");
+    empty.className = "hrd-thumb-empty";
+    empty.textContent = "当前目录无匹配的 .html 笔记";
+    frag.appendChild(empty);
+  }
+  if (remaining > 0) {
+    const more = document.createElement("button");
+    more.type = "button";
+    more.className = "hrd-thumb-more";
+    more.setAttribute("data-hrd-thumb-more", "1");
+    more.textContent = "还有 " + remaining + " 个文档";
+    frag.appendChild(more);
+  }
+  scroll.appendChild(frag);
+}
+
+function loadMoreThumbs(filterText) {
+  hrd.state.thumbLimit = (hrd.state.thumbLimit || THUMB_PAGE_SIZE) + THUMB_PAGE_SIZE;
+  renderFilesPanel(filterText);
+}
+
+// A change frame only re-busts the matching card's image: bumping a per-page
+// counter into `?v=` keeps every other card's request untouched.
+function refreshThumbCard(docId) {
   const panel = document.getElementById("hr-files-panel");
   if (!panel) return;
+  for (const card of panel.querySelectorAll(".hrd-thumb-card")) {
+    if (card.getAttribute("data-hrd-file") !== docId) continue;
+    const media = card.querySelector(".hrd-thumb-media");
+    const img = media && media.querySelector(".hrd-thumb-img");
+    if (!img) continue;
+    hrd.state.thumbSeq = (hrd.state.thumbSeq || 0) + 1;
+    img.setAttribute("src", thumbUrl(docId, hrd.state.thumbSeq));
+    media.classList.remove("is-ok", "is-err");
+    const ph = media.querySelector(".hrd-thumb-ph");
+    if (ph) ph.removeAttribute("title");
+    const sr = media.querySelector(".hrd-thumb-sr");
+    if (sr) sr.textContent = "";
+  }
+}
+
+function applyDocChanged(payload) {
+  if (!payload || typeof payload !== "object") return;
+  const docId = typeof payload.docId === "string" ? payload.docId : "";
+  if (docId) refreshThumbCard(docId);
+}
+
+// The SSE writer emits only `id:`/`data:` — every frame lands as `message` with
+// `type` inside the JSON. doc.changed carries `docId` for the active document;
+// edits to any other file arrive as library.changed with `path` (same
+// workspace-relative, "/" separator convention). Unknown types and malformed
+// frames never touch the cards.
+const THUMB_EVENT_KEYS = { "doc.changed": "docId", "library.changed": "path" };
+
+function handleThumbFrame(event) {
+  let payload = null;
+  try {
+    payload = JSON.parse(typeof event.data === "string" ? event.data : "");
+  } catch {
+    return;
+  }
+  if (!payload || typeof payload !== "object") return;
+  const key = THUMB_EVENT_KEYS[String(payload.type)];
+  if (!key) return;
+  const docId = payload[key];
+  if (typeof docId === "string" && docId) refreshThumbCard(docId);
+}
+
+// The channel only lives while the grid is on screen — the list view has no
+// thumbnails to refresh, so opening it early would waste a per-page socket.
+function connectThumbEvents() {
+  if (hrd.state.thumbSse) return;
+  if (typeof window.EventSource !== "function") return;
+  const es = new window.EventSource("/api/events", { withCredentials: true });
+  es.addEventListener("message", handleThumbFrame);
+  hrd.state.thumbSse = es;
+}
+
+function disconnectThumbEvents() {
+  const es = hrd.state.thumbSse;
+  if (!es) return;
+  es.removeEventListener("message", handleThumbFrame);
+  es.close();
+  hrd.state.thumbSse = null;
+}
+
+function renderFilesPanel(filterText) {
+  const panel = document.getElementById("hr-files-panel");
+  if (!panel) {
+    disconnectThumbEvents();
+    return;
+  }
   syncExpandedForActiveDoc();
   const active = hrd.currentDocId();
   const q = (filterText || "").trim().toLowerCase();
@@ -297,22 +572,30 @@ function renderFilesPanel(filterText) {
   const rawTree = workspaceTreeNodes();
   const tree = showAll ? unfoldNodes(rawTree) : rawTree;
   const stats = countTreeStats(tree);
-  const bodyHtml = renderTreeRowsHtml(
-    filterTreeNodes(tree, q, showAll),
-    active,
-    Boolean(q),
-    showAll,
-  );
-  const emptyMsg =
-    '<div style="font-size:12px;color:var(--hr-muted);padding:10px 8px;">当前目录无匹配的 .html 笔记</div>';
+  const filtered = filterTreeNodes(tree, q, showAll);
   const filesPart = showAll ? ` · ${stats.files} 个其他文件` : "";
-  panel.innerHTML = `
-    <div class="hrd-tree-scroll">${bodyHtml || emptyMsg}</div>
+  const footHtml = `
     <div class="hrd-vault-foot">
       <span>${stats.docs} 篇笔记 · ${stats.dirs} 个文件夹${filesPart}</span>
       <button type="button" class="hrd-vault-new" id="hrd-vault-new-btn" title="新建笔记 (⌘N)">+ 新建笔记</button>
     </div>
   `;
+  const view = loadTreeView();
+  if (view === "grid") {
+    connectThumbEvents();
+    panel.innerHTML = `<div class="hrd-tree-scroll hrd-thumb-scroll"></div>${footHtml}`;
+    renderThumbGrid(panel.querySelector(".hrd-thumb-scroll"), flattenDocGroups(filtered), active);
+  } else {
+    disconnectThumbEvents();
+    const bodyHtml = renderTreeRowsHtml(filtered, active, Boolean(q), showAll);
+    const emptyMsg =
+      '<div style="font-size:12px;color:var(--hr-muted);padding:10px 8px;">当前目录无匹配的 .html 笔记</div>';
+    panel.innerHTML = `
+      <div class="hrd-tree-scroll">${bodyHtml || emptyMsg}</div>
+      ${footHtml}
+    `;
+  }
+  panel.prepend(buildViewBar(view));
 }
 
 function filterToc(filterText) {
@@ -326,9 +609,18 @@ function filterToc(filterText) {
 }
 
 hrd.state.expandedDirs = loadExpandedDirs();
+hrd.state.thumbLimit = THUMB_PAGE_SIZE;
+hrd.state.thumbSeq = 0;
+hrd.state.thumbSse = null;
 
 Object.assign(hrd, {
   saveExpandedDirs,
   renderFilesPanel,
   filterToc,
+  loadTreeView,
+  setTreeView,
+  loadMoreThumbs,
+  applyDocChanged,
+  connectThumbEvents,
+  disconnectThumbEvents,
 });

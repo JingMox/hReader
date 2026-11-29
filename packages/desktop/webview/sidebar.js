@@ -54,6 +54,7 @@ function setSidebarMode(mode) {
   if (toc) toc.classList.toggle("hidden", hrd.state.activeSidebarTab !== "toc");
   if (filesPanel) filesPanel.classList.toggle("active", hrd.state.activeSidebarTab === "files");
   if (hrd.state.activeSidebarTab === "files") hrd.renderFilesPanel(search ? search.value : "");
+  else hrd.disconnectThumbEvents();
 }
 
 function toggleSearchBox(force) {
@@ -128,9 +129,27 @@ function handleSidebarHeadClick(e) {
   else if (e.target.closest("#hrd-toggle-search")) toggleSearchBox();
 }
 
+// Opening a document is one path shared by the tree row, the thumbnail card
+// and keyboard activation — duplicated branches would drift apart.
+function openDocFromTree(file) {
+  hrd.writeStorage(window.sessionStorage, "hrd_auto_outline", "1");
+  hrd.writeStorage(window.sessionStorage, "hrd_sidebar_tab", "toc");
+  hrd.bridgeNavigate("/open?doc=" + encodeURIComponent(file));
+}
+
 function handleFilesPanelClick(e, search) {
   if (e.target.closest("#hrd-vault-new-btn")) {
     hrd.openNewDocModal();
+    return;
+  }
+  const viewBtn = e.target.closest("[data-hrd-view]");
+  if (viewBtn) {
+    hrd.setTreeView(viewBtn.getAttribute("data-hrd-view"));
+    hrd.renderFilesPanel(search.value);
+    return;
+  }
+  if (e.target.closest("[data-hrd-thumb-more]")) {
+    hrd.loadMoreThumbs(search.value);
     return;
   }
   // 页面资源标记：展开/收起该页的资源列表，不影响"点击行打开文档"。
@@ -162,11 +181,20 @@ function handleFilesPanelClick(e, search) {
   }
   const item = e.target.closest("[data-hrd-file]");
   const file = item && item.getAttribute("data-hrd-file");
-  if (file) {
-    hrd.writeStorage(window.sessionStorage, "hrd_auto_outline", "1");
-    hrd.writeStorage(window.sessionStorage, "hrd_sidebar_tab", "toc");
-    hrd.bridgeNavigate("/open?doc=" + encodeURIComponent(file));
-  }
+  if (file) openDocFromTree(file);
+}
+
+// Enter/Space on an activatable element routes through the click delegation —
+// preventDefault suppresses the native activation so the click() stays single.
+function handleFilesPanelKeydown(e) {
+  if (e.key !== "Enter" && e.key !== " ") return;
+  const act =
+    e.target && e.target.closest
+      ? e.target.closest("[data-hrd-view],[data-hrd-thumb-more],.hrd-thumb-card")
+      : null;
+  if (!act) return;
+  e.preventDefault();
+  act.click();
 }
 
 function buildSidebarEnhancements() {
@@ -198,6 +226,7 @@ function buildSidebarEnhancements() {
 
   head.addEventListener("click", handleSidebarHeadClick);
   filesPanel.addEventListener("click", (e) => handleFilesPanelClick(e, search));
+  filesPanel.addEventListener("keydown", handleFilesPanelKeydown);
   search.addEventListener("input", () => {
     hrd.filterToc(search.value);
     hrd.renderFilesPanel(search.value);
