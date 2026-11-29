@@ -227,9 +227,9 @@ describe("createWatcher · 边界输入", () => {
     const watcher = createWatcher({ onFileChange: () => undefined }, watch);
     watcher.add("/tmp/dir", "a.html");
     watcher.close();
-    // arm() 的 .hreader 挂载排在 seed() 的 .then 里：close 先到、seed 后落地时
-    // 迟到的 add 得直接吞掉——进不了 Map 的句柄没人关，fs.watch 吊住事件循环，
-    // serve 收了 SIGTERM 也退不出去。
+    // arm() queues the .hreader mount in seed()'s .then: when close lands first and the seed
+    // resolves later, the late add must be swallowed. A handle that never enters the Map is
+    // never closed, fs.watch pins the event loop, and serve cannot exit after SIGTERM.
     watcher.add("/tmp/dir", "meta.json");
     expect(fires).toHaveLength(1);
   });

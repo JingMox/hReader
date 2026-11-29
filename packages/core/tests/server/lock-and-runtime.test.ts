@@ -280,7 +280,7 @@ describe("runtime · 没有活动文档时的库变更", () => {
     );
 
     try {
-      // 目录监听挂在 realpath 解析之后：等 attach（有 emit 被收进 fires）再发事件。
+      // The directory watcher attaches after realpath resolution: wait for the attach (an emit captured in fires) before firing.
       await waitFor(() => fires.length > 0);
       for (const fire of fires) fire("change", "loose.html"); // 不调用 remember：active 仍是 undefined。
       await waitFor(() => ring.since(0).events.length > 0);

@@ -119,17 +119,20 @@ const chokidarWatch: WatchFn = (dir, onEvent, options) => {
     onEvent(event, relative(dir, path));
   });
   watcher.on("raw", (_event, path, details) => {
-    // chokidar 的归一化流对"一次扫描内 symlink→file 同路径替换"是盲的：条目还按旧类型
-    // 记在 previous 里，之后该路径的事件永远不再归一化（写穿 symlink 恢复成普通文件
-    // 就再也收不到 add/change）——但 raw 流照发。把 raw 的 rename/change 也喂进同一个
-    // 去抖：健康路径只是多一次合并成空的 reconcile，被卡住的路径靠它复活。raw 会多报
-    // tmp 名/锁文件这类噪声，下游按名字与 isLibraryPath 照样滤掉。
-    // raw 的路径口径不统一：目录监听给的是"孩子名"（真实目录在 details.watchedPath），
-    // 文件监听给的 watchedPath 就是文件自身（孩子名=它的 basename）。统一还原成
-    // "相对挂载根"再交给 onEvent；没有 watchedPath 的轮询型 raw 不可定位，交给归一化流。
-    // fs.watch 的 filename 实参实际可为 null——类型上仍是 string，得按 unknown 验。
+    // chokidar's normalized stream is blind to a same-path symlink→file swap inside one
+    // scan: the entry stays recorded under its old type in `previous`, so that path never
+    // normalizes again (restoring a symlink to a plain file stops add/change forever), while
+    // the raw stream keeps firing. Feed raw rename/change into the same debounce: healthy
+    // paths just get one extra reconcile that merges to nothing, and wedged paths recover.
+    // Raw also reports noise such as tmp names and lock files; downstream filters drop it
+    // by name and isLibraryPath as usual.
+    // Raw paths are not uniform: directory watchers report the child name (the real dir is
+    // details.watchedPath), file watchers report watchedPath as the file itself (child name =
+    // its basename). Normalize both to "relative to the mount root" before onEvent; polling
+    // raw events without watchedPath cannot be located and are left to the normalized stream.
+    // fs.watch can pass a null filename even though the type says string, so check unknown.
     const name: unknown = path;
-    /* v8 ignore next 3 */ // null filename / 无 watchedPath 只在别的 fs 后端出现，macOS fs.watch 下打不到
+    /* v8 ignore next 3 */ // a null filename / missing watchedPath only occurs on other fs backends, never under macOS fs.watch
     if (typeof name !== "string") return;
     const watched: unknown = (details as { watchedPath?: unknown }).watchedPath;
     if (typeof watched !== "string") return;
@@ -182,8 +185,9 @@ export const createWatcher = (input: WatcherInput, watchFn: WatchFn = chokidarWa
   let closed = false;
   return {
     add: (dir, file) => {
-      // close() 之后的挂载没有归宿：句柄进了 Map 才会被关，晚到的 add 得直接吞掉，
-      // 否则新 watcher 无人关，句柄吊住事件循环（serve 收 SIGTERM 后进程不退）。
+      // A mount after close() has no owner: handles are only closed once they are in the Map,
+      // so a late add must be swallowed. Otherwise nobody closes the new watcher and its
+      // handle pins the event loop (serve would not exit after SIGTERM).
       if (closed) return;
       const key = `${dir}\0${file ?? "*"}`;
       if (watchers.has(key)) return;

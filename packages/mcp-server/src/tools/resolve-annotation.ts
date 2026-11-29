@@ -44,7 +44,7 @@ export const resolveAnnotationCall = (args: ResolveAnnotationArgs): Promise<Call
     const sidecar = await resolveSidecarAnnotation(input, nodePatchDeps).catch((error: unknown) => {
       throw coreFailureOf(error, target);
     });
-    // 字段点名而非展开：sidecarRevision 是给服务端事件去重用的，不该进工具输出。
+    // Name the fields instead of spreading: sidecarRevision exists for server-side event dedupe and must not reach tool output.
     return okResult({
       annotation: sidecar.annotation,
       diagnostics: sidecar.diagnostics,
