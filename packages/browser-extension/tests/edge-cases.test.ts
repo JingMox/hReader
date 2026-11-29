@@ -596,7 +596,7 @@ describe("serializePage attribute and tag edges", () => {
     canvas.toDataURL = () => "https://a.example/not-data";
     const r = serializePage(win.document as unknown as DomDocument);
     expect(r.skipped).toBe(1);
-    expect(Object.keys(r.canvases).length).toBe(0);
+    expect(r.canvases.size).toBe(0);
   });
 
   it("should copy a canvas alt and only the size attrs present", () => {

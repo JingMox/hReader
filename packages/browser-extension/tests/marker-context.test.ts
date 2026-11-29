@@ -38,7 +38,7 @@ const run = async (
   );
 };
 
-// ---- parse5 oracle: what a hostile splice must never produce ----
+// ---- parse5 oracle: what a hostile value must never produce ----
 
 type P5Node = DefaultTreeAdapterTypes.Node;
 type P5Element = DefaultTreeAdapterTypes.Element;

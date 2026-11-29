@@ -385,8 +385,8 @@ describe("serializePage", () => {
       },
     });
     const r = serializePage(doc as unknown as DomDocument);
-    expect(Object.keys(r.canvases)).toEqual(["c0"]);
-    expect(r.canvases["c0"]).toBe("data:image/png;base64,AAAA");
+    expect([...r.canvases.keys()]).toEqual(["c0"]);
+    expect(r.canvases.get("c0")).toBe("data:image/png;base64,AAAA");
     // The <img> carries only the id — never the data url itself.
     expect(r.html).toContain('<img data-hr-canvas="c0" alt="" width="4" height="4">');
     expect(r.html).not.toContain("<canvas");
@@ -404,7 +404,7 @@ describe("serializePage", () => {
   it("should strip a page-supplied data-hr-canvas attribute so it can never alias a snapshot", () => {
     const r = serializePage(docOf(`<body><img data-hr-canvas="c0" src="a.png"></body>`));
     expect(r.html).not.toContain("data-hr-canvas");
-    expect(Object.keys(r.canvases)).toEqual([]);
+    expect(r.canvases.size).toBe(0);
   });
 
   it("should persist form state: input value/checked, textarea text, option selected", () => {
@@ -460,7 +460,7 @@ describe("serializePage", () => {
     const r = serializePage(
       docOf(`<body><p>__hreader_res_0_0_</p><img src="a.png"><style>x:y</style></body>`),
     );
-    // The literal page text survives; nothing marker-shaped is added anywhere.
+    // The literal page text survives; nothing placeholder-shaped is added anywhere.
     expect(r.html).toContain("__hreader_res_0_0_");
     expect(r.html.match(/__hreader_res_0_0_/gu)?.length).toBe(1);
     expect(r.html).toContain('src="https://a.example/dir/a.png"');

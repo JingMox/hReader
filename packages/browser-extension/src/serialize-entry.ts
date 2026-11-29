@@ -9,4 +9,9 @@ declare const document: DomDocument;
 
 const result = serializePage(document);
 
-(globalThis as { __hreaderSerializeResult?: unknown }).__hreaderSerializeResult = result;
+// The completion value must stay JSON-shaped: the canvases Map crosses the
+// boundary as [id, dataUrl] pairs, and the worker rebuilds the Map from them.
+(globalThis as { __hreaderSerializeResult?: unknown }).__hreaderSerializeResult = {
+  ...result,
+  canvases: [...result.canvases],
+};

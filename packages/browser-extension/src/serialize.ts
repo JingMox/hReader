@@ -8,8 +8,11 @@
 // absolute URL (or the inert `#`), every <style> body already carries its full
 // css text, and canvases travel as PNG data urls keyed by a generated
 // `data-hr-canvas` id the worker resolves on the parsed tree — never by string
-// search. A hostile page therefore cannot corrupt another slot's value: the
-// worker rewrites attribute objects, not byte offsets in a string.
+// search. The id -> data url table is a Map everywhere in-process; on the wire
+// (the executeScript completion value) it becomes [id, dataUrl] pairs so the
+// shape stays JSON-compatible and no key can ever reach a prototype slot. A
+// hostile page therefore cannot corrupt another slot's value: the worker
+// rewrites attribute objects, not byte offsets in a string.
 
 import { rewriteCssUrls, tokenizeCssUrls } from "./css";
 import {
@@ -32,8 +35,12 @@ export interface SerializeResult {
   readonly title: string;
   /** The page URL — absolute, travels as the capture's sourceUrl. */
   readonly url: string;
-  /** `data-hr-canvas` id -> PNG data url, for each converted `<canvas>`. */
-  readonly canvases: Readonly<Record<string, string>>;
+  /**
+   * `data-hr-canvas` id -> PNG data url, for each converted `<canvas>` — a Map
+   * so no id can collide with an inherited object key. serialize-entry emits
+   * it as `[id, dataUrl]` pairs, the JSON-compatible wire shape.
+   */
+  readonly canvases: ReadonlyMap<string, string>;
   /** Items counted but unrecoverable at serialize time (tainted canvases). */
   readonly skipped: number;
 }
@@ -139,7 +146,7 @@ export const tokenizeSrcset = (value: string): SrcsetCandidate[] => {
 interface BuildCtx {
   readonly doc: DomDocument;
   readonly baseUrl: string;
-  readonly canvases: Record<string, string>;
+  readonly canvases: Map<string, string>;
   canvasSeq: number;
   skipped: number;
 }
@@ -233,7 +240,7 @@ const writeFormState = (src: DomElement, out: DomElement, tag: string): void => 
 /**
  * A canvas becomes an `<img>` carrying only the generated `data-hr-canvas` id
  * — deliberately no `src`, so the detached clone triggers no request. The id
- * keys into `canvases`; the worker resolves it on the parsed tree.
+ * keys into the `canvases` Map; the worker resolves it on the parsed tree.
  */
 const buildCanvas = (ctx: BuildCtx, src: DomElement): DomElement => {
   const out = ctx.doc.createElement("img");
@@ -252,7 +259,7 @@ const buildCanvas = (ctx: BuildCtx, src: DomElement): DomElement => {
   } else {
     const id = `c${String(ctx.canvasSeq)}`;
     ctx.canvasSeq += 1;
-    ctx.canvases[id] = dataUrl;
+    ctx.canvases.set(id, dataUrl);
     out.setAttribute("data-hr-canvas", id);
   }
   out.setAttribute("alt", src.getAttribute("alt") ?? "");
@@ -425,7 +432,7 @@ export const serializePage = (doc: DomDocument): SerializeResult => {
   const ctx: BuildCtx = {
     doc,
     baseUrl: doc.baseURI,
-    canvases: {},
+    canvases: new Map(),
     canvasSeq: 0,
     skipped: 0,
   };

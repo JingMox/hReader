@@ -2,7 +2,7 @@
 // check that decides whether the constructed bytes may leave the worker at
 // all. The final HTML is re-parsed with parse5 — the same parser the host's
 // sanitize layer uses — and the first construct that could only have come
-// from a splice bug or hostile input refuses the whole capture with
+// from a rewrite bug or hostile input refuses the whole capture with
 // `unsafe_output`. The checks duplicate the serializer's invariants on
 // purpose: escaping is the mechanism, this gate is the guarantee that the
 // mechanism held. Nothing here can turn a good capture bad — every forbidden

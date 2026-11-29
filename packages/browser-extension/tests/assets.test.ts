@@ -71,7 +71,6 @@ const run = (
     pageUrl: PAGE,
   };
   if (canvases !== undefined) input.canvases = canvases;
-  // @ts-expect-error -- the not-yet-fixed signature still declares a Record
   return processResources(input, { fetch, ...deps }).then((r) => ({
     ...r,
     calls,
@@ -961,7 +960,12 @@ describe("processResources · remaining edges", () => {
     // Attrs and css neutralize a mime-less data: url before decode — the
     // canvas snapshot is the one path that decodes whatever it is handed.
     const data = `data:;base64,${toBase64(PNG)}`;
-    const r = await run(doc("", `<img data-hr-canvas="c0" alt="">`), {}, {}, new Map([["c0", data]]));
+    const r = await run(
+      doc("", `<img data-hr-canvas="c0" alt="">`),
+      {},
+      {},
+      new Map([["c0", data]]),
+    );
     expect(r.assets[0]?.path.endsWith(".png")).toBe(true);
     expect(r.assets[0]?.mime).toBe("image/png");
   });

@@ -1,6 +1,6 @@
 // The fail-closed output audit: every forbidden shape below is one the
-// serializer never emits, so their presence in final bytes means a splice bug
-// or hostile input — the capture must refuse before the host is ever asked.
+// serializer never emits, so their presence in final bytes means a rewrite
+// bug or hostile input — the capture must refuse before the host is ever asked.
 
 import { describe, expect, it, vi } from "vitest";
 
