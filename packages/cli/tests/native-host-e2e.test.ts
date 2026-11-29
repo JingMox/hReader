@@ -13,6 +13,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -158,6 +159,16 @@ describe("hr install-browser-host", () => {
         const { config, launcher } = hostHomeOf(home);
         expect(existsSync(config)).toBe(true);
         expect(existsSync(launcher)).toBe(true);
+        // The installer must pin the trust registry owner-only — wider modes
+        // would trip the load-time refusal. Skipped on win32: Node synthesizes
+        // modes there, ACLs carry the real policy.
+        if (process.platform !== "win32") {
+          expect(statSync(config).mode & 0o777).toBe(0o600);
+        }
+        const registry = JSON.parse(readFileSync(config, "utf8")) as {
+          workspaces: { path: string; realPath?: string }[];
+        };
+        expect(registry.workspaces[0]?.realPath).toBe(realpathSync(workspace));
         const manifest = join(manifestDirOf(home, "chrome"), "app.hreader.capture.json");
         expect(existsSync(manifest)).toBe(true);
         const body = JSON.parse(readFileSync(manifest, "utf8")) as Record<string, unknown>;
