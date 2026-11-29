@@ -23,7 +23,7 @@ import {
   serveHost,
   writeFrame,
 } from "../src/native-host/protocol";
-import { fieldOf } from "./harness";
+import { fieldOf, listOf } from "./harness";
 
 const WS = "/ws";
 
@@ -492,5 +492,43 @@ describe("listTargets via protocol", () => {
     expect(names).not.toContain("node_modules");
     expect(names).not.toContain("linked");
     expect(names).not.toContain("plain.txt");
+  });
+
+  it("should flag selectable on the tree and round-trip a CJK capture dir", async () => {
+    const fake = fakeFs({});
+    fake.state.dirs.add(WS);
+    fake.state.dirs.add(`${WS}/论文`);
+    fake.state.dirs.add(`${WS}/a.b`);
+    const out: Uint8Array[] = [];
+    const clock = fixedClock(0);
+    await serveHost({
+      stdin: stdinOf(
+        frameOf({ type: "listTargets" }),
+        frameOf({
+          type: "capture",
+          dir: "论文",
+          title: "深度学习 入门：第 1 章",
+          html: "<p>学</p>",
+        }),
+        frameOf({ type: "capture", dir: "a.b", title: "X", html: "<p>x</p>" }),
+      ),
+      stdout: (chunk) => out.push(chunk),
+      origin: EXTENSION_ORIGIN,
+      config: configOf(),
+      deps: depsOf(fake.port, clock.clock, recordingSleep(clock).sleep),
+      roots: [WS],
+      diagnose: () => undefined,
+    });
+    const frames = parseFrames(concatBytes(out));
+    const workspaces = listOf(fieldOf(frames[0], "workspaces"));
+    const names = JSON.stringify(fieldOf(workspaces[0], "dirs"));
+    expect(names).toContain('"selectable":true');
+    expect(names).toContain('"selectable":false');
+    expect(frames[1]).toEqual({
+      ok: true,
+      path: "论文/深度学习-入门-第-1-章/index.html",
+    });
+    expect(fieldOf(frames[2], "code")).toBe("invalid_input");
+    expect(fake.state.files.has(`${WS}/论文/深度学习-入门-第-1-章/index.html`)).toBe(true);
   });
 });

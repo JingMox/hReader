@@ -1,8 +1,9 @@
-// This layer: slugOf — title -> directory name; the charset collapse, the 48-code-point cap, the `page` fallback.
+// This layer: slugOf — title -> directory name; the Unicode charset collapse, the 48-code-point cap, the `page` fallback.
 
 import { describe, expect, it } from "vitest";
 
 import { CAPTURE_LIMITS } from "../../src/capture/contracts";
+import { isCaptureDirSegment } from "../../src/capture/dir-segment";
 import { slugOf } from "../../src/capture/slug";
 
 describe("slugOf", () => {
@@ -14,14 +15,46 @@ describe("slugOf", () => {
     expect(slugOf("  --title--  ")).toBe("title");
   });
 
-  it("should fold NFKC lookalikes to ASCII before the charset test", () => {
-    expect(slugOf("ＦＵＬＬＷＩＤＴＨ １２３")).toBe("fullwidth-123");
-    expect(slugOf("ﬁle")).toBe("file");
+  it("should keep letters in their own scripts instead of folding compatibility forms", () => {
+    // NFC (not NFKC): fullwidth letters stay fullwidth, the fi ligature stays a
+    // ligature — both are \p{L}, so they are kept rather than folded to ASCII.
+    expect(slugOf("ＦＵＬＬＷＩＤＴＨ １２３")).toBe("ｆｕｌｌｗｉｄｔｈ-１２３");
+    expect(slugOf("ﬁle")).toBe("ﬁle");
+  });
+
+  it("should slug CJK, Greek and accented titles in their own scripts", () => {
+    expect(slugOf("深度学习 入门：第 1 章")).toBe("深度学习-入门-第-1-章");
+    expect(slugOf("Hello, World!")).toBe("hello-world");
+    expect(slugOf("ÉCOLE")).toBe("école");
+    expect(slugOf("日本語のページ")).toBe("日本語のページ");
+    expect(slugOf("한국어 제목")).toBe("한국어-제목");
+    expect(slugOf("Ελληνικά")).toBe("ελληνικά");
+  });
+
+  it("should drop emoji, ZWJ and bidi controls into separator runs", () => {
+    expect(slugOf("👨\u200d👩\u200d👧 family")).toBe("family");
+    expect(slugOf("\u202eevil")).toBe("evil");
+    expect(slugOf("\u200b")).toBe("page");
+  });
+
+  it("should fold NFD titles to the same NFC slug as their composed spelling", () => {
+    expect(slugOf("Cafe\u0301")).toBe("café");
+    expect(slugOf("Café")).toBe("café");
+  });
+
+  it("should re-normalize after lowercasing reintroduces a decomposable sequence", () => {
+    // Capital J+caron has no precomposed form, but lowercase j+caron does: the
+    // slug must still come out in NFC so it passes the dir-segment validator.
+    const slug = slugOf("J\u030c");
+    expect(slug).toBe("ǰ");
+    expect(slug).toBe(slug.normalize("NFC"));
+    expect(isCaptureDirSegment(slug)).toBe(true);
   });
 
   it("should fall back to `page` when nothing slug-safe survives", () => {
     expect(slugOf("")).toBe("page");
-    expect(slugOf("日本語のページ")).toBe("page");
+    expect(slugOf("!!!")).toBe("page");
+    expect(slugOf("\u200b")).toBe("page");
     expect(slugOf("!!!—…")).toBe("page");
     expect(slugOf("🚀🚀🚀")).toBe("page");
   });
@@ -34,9 +67,31 @@ describe("slugOf", () => {
     expect(slugOf(edge)).toBe("b".repeat(CAPTURE_LIMITS.slugCodePoints - 1));
   });
 
+  it("should cap a 200-character CJK title at 48 code points", () => {
+    expect(slugOf("深".repeat(200))).toBe("深".repeat(CAPTURE_LIMITS.slugCodePoints));
+  });
+
+  it("should cut on code points, never inside a surrogate pair", () => {
+    // Astral letters are \p{L}: they stay in the slug, two UTF-16 units each.
+    const slug = slugOf("𠀋".repeat(CAPTURE_LIMITS.slugCodePoints + 20));
+    expect(Array.from(slug).length).toBe(CAPTURE_LIMITS.slugCodePoints);
+    for (const char of slug) {
+      const cp = char.codePointAt(0) ?? 0;
+      expect(cp < 0xd800 || cp > 0xdfff).toBe(true);
+    }
+    expect(isCaptureDirSegment(slug)).toBe(true);
+  });
+
+  it("should keep a slug valid when the cap falls after a combining mark run", () => {
+    const slug = slugOf(`a${"\u0301".repeat(CAPTURE_LIMITS.slugCodePoints + 10)}`);
+    expect(Array.from(slug).length).toBeLessThanOrEqual(CAPTURE_LIMITS.slugCodePoints);
+    expect(slug).toBe(slug.normalize("NFC"));
+    expect(isCaptureDirSegment(slug)).toBe(true);
+  });
+
   it("should treat astral characters as single code points for the cap", () => {
     // One astral char = one code point but two UTF-16 units: it never keeps a
-    // surrogate half, and it is non-ASCII so it collapses to a dash anyway.
+    // surrogate half, and non-letter astrals collapse to a dash anyway.
     expect(slugOf(`x${"😀".repeat(100)}y`)).toBe("x-y");
   });
 

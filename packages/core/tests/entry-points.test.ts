@@ -92,6 +92,7 @@ const PUBLIC = [
   "hasExternalResource",
   "importForeign",
   "injectNodeIds",
+  "isCaptureDirSegment",
   "isCountedImage",
   "isDocKind",
   "isDroppedNode",

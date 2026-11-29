@@ -8,7 +8,7 @@
 
 import { join } from "node:path";
 
-import type { FileSystem } from "@hreader/core";
+import { isCaptureDirSegment, type FileSystem } from "@hreader/core";
 
 import type { HostConfig, HostWorkspace } from "./config";
 
@@ -19,11 +19,21 @@ export const REPLY_MAX_BYTES = 1024 * 1024;
 
 const SKIP_DIRS: ReadonlySet<string> = new Set([".hreader", ".git", "node_modules"]);
 
-/** One selectable directory. `path` is POSIX, relative to the workspace root ("" = the root itself). */
+/**
+ * One listed directory. `path` is POSIX, relative to the workspace root
+ * ("" = the root itself). `selectable` flags whether `path` would pass
+ * writeCapture's dir rule as given — every `/`-separated segment NFC'd and
+ * allowlisted — so the picker can grey out names writeCapture would refuse
+ * (dot-bearing, control/format chars, unnormalizable whitespace). A child of
+ * a non-selectable dir is still listed, and its flag judges its own full
+ * path — a valid `a.b/ok` descendant can't rescue the picker into sending
+ * a refused `dir`.
+ */
 export interface TargetDir {
   readonly name: string;
   readonly path: string;
   readonly children: TargetDir[];
+  readonly selectable: boolean;
 }
 
 export interface TargetWorkspace {
@@ -80,6 +90,9 @@ const scan = async (
     out.push({
       name,
       path: childRel,
+      selectable: childRel
+        .split("/")
+        .every((segment) => isCaptureDirSegment(segment.normalize("NFC"))),
       children:
         depth >= TARGETS_DEPTH
           ? []

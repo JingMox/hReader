@@ -342,6 +342,43 @@ describe("hr native-host over real stdio", () => {
     });
   });
 
+  it("should flag selectable dirs and round-trip a CJK capture end to end", async () => {
+    await withHost(async ({ workspace, home }) => {
+      mkdirSync(join(workspace, "论文"));
+      mkdirSync(join(workspace, "a.b"));
+      const result = await serve(workspace, home, [
+        frameOf({ type: "listTargets" }),
+        frameOf({
+          type: "capture",
+          dir: "论文",
+          title: "深度学习 入门：第 1 章",
+          html: "<p>学</p>",
+        }),
+        frameOf({ type: "capture", dir: "a.b", title: "X", html: "<p>x</p>" }),
+      ]);
+      expect(result.code).toBe(0);
+      const workspaces = listOf(fieldOf(result.frames[0], "workspaces"));
+      const dirs = listOf(fieldOf(workspaces[0], "dirs"));
+      const byName = new Map(
+        dirs.map((dir) => [String(fieldOf(dir, "name")), fieldOf(dir, "selectable")]),
+      );
+      expect(byName.get("论文")).toBe(true);
+      expect(byName.get("a.b")).toBe(false);
+      expect(result.frames[1]).toEqual({
+        ok: true,
+        path: "论文/深度学习-入门-第-1-章/index.html",
+      });
+      expect(existsSync(join(workspace, "论文", "深度学习-入门-第-1-章", "index.html"))).toBe(true);
+      expect(result.frames[2]).toEqual({
+        ok: false,
+        code: "invalid_input",
+        message: expect.any(String) as string,
+      });
+      assertNoHostPaths(JSON.stringify(result.frames), [workspace, home]);
+      assertNoHostPaths(result.stderr, [workspace, home]);
+    });
+  });
+
   it("should serve sequential requests in order", async () => {
     await withHost(async ({ workspace, home }) => {
       const result = await serve(workspace, home, [
