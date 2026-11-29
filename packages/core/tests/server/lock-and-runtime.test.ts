@@ -163,24 +163,24 @@ describe("runtime · 活跃文档加载失败", () => {
     const workspace = tmp("hr-loaderr-ws-");
     writeFileSync(join(workspace, "doc.html"), DOC, "utf8");
     const { ring, hub } = ringOf();
-    let fire: ((event: string, name: string | undefined) => void) | undefined;
+    const fires: ((event: string, name: string | undefined) => void)[] = [];
     const runtime = createRuntime(
       { workspace, docId: "doc.html", bodyMs: 200 },
       {
         patch: nodePatchDeps,
         style: nodeStyleDeps(workspace),
         watch: (_dir, onEvent) => {
-          fire = onEvent;
+          fires.push(onEvent);
           return watcherLike();
         },
       },
       hub,
     );
     try {
-      await waitFor(() => fire !== undefined);
+      await waitFor(() => fires.length > 0);
       await runtime.remember("doc.html");
       writeFileSync(join(workspace, "doc.html"), Buffer.from([0x61, 0xff, 0xfe, 0x62]));
-      fire?.("change", "doc.html");
+      for (const fire of fires) fire("change", "doc.html");
       await waitFor(() => ring.since(0).events.length > 0);
       const types = ring.since(0).events.map((event) => event.type);
       expect(types).toContain("doc.error");
@@ -199,7 +199,7 @@ describe("runtime · 在途事件与并写竞争", () => {
     const workspace = tmp("hr-inflight-ws-");
     writeFileSync(join(workspace, "doc.html"), DOC, "utf8");
     const { ring, hub } = ringOf();
-    let fire: ((event: string, name: string | undefined) => void) | undefined;
+    const fires: ((event: string, name: string | undefined) => void)[] = [];
     // 闸门：arm 后第 2 次 readFile（load 内部那次）挂住，给 noteWrite 留出插队窗口。
     let held: (() => void) | undefined;
     let armed = false;
@@ -227,19 +227,19 @@ describe("runtime · 在途事件与并写竞争", () => {
         patch,
         style: nodeStyleDeps(workspace),
         watch: (_dir, onEvent) => {
-          fire = onEvent;
+          fires.push(onEvent);
           return watcherLike();
         },
       },
       hub,
     );
     try {
-      await waitFor(() => fire !== undefined);
+      await waitFor(() => fires.length > 0);
       const target = await runtime.remember("doc.html");
       const after = DOC.replace("一", "二");
       writeFileSync(join(workspace, "doc.html"), after, "utf8");
       armed = true;
-      fire?.("change", "doc.html");
+      for (const fire of fires) fire("change", "doc.html");
       await waitFor(() => held !== undefined);
       runtime.noteWrite({
         reply: { status: 200, headers: {}, body: "" },
@@ -265,14 +265,14 @@ describe("runtime · 没有活动文档时的库变更", () => {
     const workspace = tmp("hr-nodoc-ws-");
     writeFileSync(join(workspace, "loose.html"), DOC, "utf8");
     const { ring, hub } = ringOf();
-    let fire: ((event: string, name: string | undefined) => void) | undefined;
+    const fires: ((event: string, name: string | undefined) => void)[] = [];
     const runtime = createRuntime(
       { workspace, docId: "doc.html", bodyMs: 200 },
       {
         patch: nodePatchDeps,
         style: nodeStyleDeps(workspace),
         watch: (_dir, onEvent) => {
-          fire = onEvent;
+          fires.push(onEvent);
           return watcherLike();
         },
       },
@@ -280,9 +280,9 @@ describe("runtime · 没有活动文档时的库变更", () => {
     );
 
     try {
-      // 目录监听挂在 realpath 解析之后：等 attach（fire 被赋值）再发事件。
-      await waitFor(() => fire !== undefined);
-      fire?.("change", "loose.html"); // 不调用 remember：active 仍是 undefined。
+      // 目录监听挂在 realpath 解析之后：等 attach（有 emit 被收进 fires）再发事件。
+      await waitFor(() => fires.length > 0);
+      for (const fire of fires) fire("change", "loose.html"); // 不调用 remember：active 仍是 undefined。
       await waitFor(() => ring.since(0).events.length > 0);
       const events: readonly SseEvent[] = ring.since(0).events;
 
@@ -327,7 +327,7 @@ describe("runtime · 路由没带 docId 参数时回落默认文档", () => {
 
 const firstPublishEvents = async (workspace: string): Promise<readonly SseEvent[]> => {
   const { ring, hub } = ringOf();
-  let fire: ((event: string, name: string | undefined) => void) | undefined;
+  const fires: ((event: string, name: string | undefined) => void)[] = [];
   // 第一次 readFile 失败：noteWrite 的 modelOfPath 建不出模型 → state.load 保持 undefined。
   let reads = 0;
   const patch = {
@@ -347,14 +347,16 @@ const firstPublishEvents = async (workspace: string): Promise<readonly SseEvent[
       patch,
       style: nodeStyleDeps(workspace),
       watch: (_dir, onEvent) => {
-        fire = onEvent;
+        fires.push(onEvent);
         return watcherLike();
       },
     },
     hub,
   );
   try {
-    return await publishFirstChange(runtime, workspace, ring, (name) => fire?.("change", name));
+    return await publishFirstChange(runtime, workspace, ring, (name) => {
+      for (const fire of fires) fire("change", name);
+    });
   } finally {
     runtime.close();
     hub.close();

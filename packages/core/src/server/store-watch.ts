@@ -177,14 +177,18 @@ export const createStoreWatch = (input: {
   };
 
   return {
-    seed: async () => {
-      const file = await readContained(metaPathOf(), root(), deps);
-      if (file === undefined || file.corrupt) return;
-      const seeded = adopt(file);
-      for (const [docId, fp] of seeded) {
-        if (!metaFps.has(docId)) metaFps.set(docId, fp);
-      }
-    },
+    // The seed shares the reconcile chain: a wedged table read wedges only store
+    // events, and a meta event arriving while the seed is in flight queues behind
+    // it instead of racing the baseline merge.
+    seed: () =>
+      enqueue(async () => {
+        const file = await readContained(metaPathOf(), root(), deps);
+        if (file === undefined || file.corrupt) return;
+        const seeded = adopt(file);
+        for (const [docId, fp] of seeded) {
+          if (!metaFps.has(docId)) metaFps.set(docId, fp);
+        }
+      }),
     onMetaFile: () => enqueue(reconcileMeta),
     onSidecarFile: (path) => enqueue(() => reconcileSidecar(path)),
     noteWritten: (written) => {

@@ -173,14 +173,20 @@ const watchOf = (
     );
   };
   const watcher = createWatcher({ onFileChange }, deps.watch);
-  // The seed lands before any mount attaches: the baseline snapshot is silent, and
-  // the meta file-mount's reconcile heartbeat then covers every write that lands
-  // inside the mounts' own blind window.
+  // The workspace mount is unconditional: a store table that never resolves (a hung
+  // fs read, a wedged device) must not hold the library watch hostage — doc.changed
+  // and library.changed route around the store chain entirely.
+  // The meta file-mount still waits on the seed: its reconcile heartbeat diffs
+  // against the baseline snapshot, so the baseline must land before the mount
+  // attaches — the heartbeat then also covers the mount's own blind window.
   const arm = (dir: string): void => {
-    void stores.seed().then(() => {
-      watcher.add(join(dir, ".hreader"), META_STORE_FILE);
-      watcher.add(dir, undefined);
-    });
+    watcher.add(dir, undefined);
+    void stores.seed().then(
+      () => {
+        watcher.add(join(dir, ".hreader"), META_STORE_FILE);
+      },
+      () => undefined,
+    );
   };
   void deps.patch.fs.realpath(workspace).then(
     (real) => {

@@ -566,7 +566,9 @@ describe("runtime · self-write echo winning the noteWrite race", () => {
         ...nodePatchDeps.fs,
         lstat: (path) =>
           path.endsWith(metaTable)
-            ? new Promise<FileStat>(() => {})
+            ? new Promise<FileStat>(() => {
+                // Never settles: the wedged store read under test.
+              })
             : nodePatchDeps.fs.lstat(path),
       },
     };
