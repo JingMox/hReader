@@ -1,0 +1,499 @@
+// This layer: writeCapture — the happy landing, slug claims, hostile `dir`/`assets` refusals,
+// limits, mid-write failure rollback, and the doc-meta write. Everything runs on the fake fs;
+// the two concurrency cases also stay there (the lock's stale-steal needs a dead pid, so the
+// same-process race exercises the real wait-retry path, never the steal path).
+
+import { describe, expect, it } from "vitest";
+
+import {
+  CAPTURE_LIMITS,
+  type CaptureAsset,
+  type WriteCaptureInput,
+} from "../../src/capture/contracts";
+import { writeCapture } from "../../src/capture/write";
+import { parseHtml } from "../../src/html/parse";
+import type { HtmlElementNode, HtmlNode } from "../../src/html/constants";
+import { HOSTILE_FILENAMES, HOSTILE_PATHS } from "../../../../tests/adversarial/paths.ts";
+import { codeOfAsync, systemError } from "../io/harness";
+import {
+  assetOf,
+  bytesOf,
+  leftoversOf,
+  metaDocsOf,
+  pathsOf,
+  rigOf,
+  WS,
+  type CaptureRig,
+} from "./harness";
+
+const run = (rig: CaptureRig, over: Partial<WriteCaptureInput> = {}) =>
+  writeCapture(
+    {
+      workspaceRoot: WS,
+      dir: "docs",
+      title: "My Page",
+      html: "<!doctype html><p>hi</p>",
+      assets: [],
+      ...over,
+    },
+    rig.deps,
+  );
+
+const elementsOf = (root: HtmlNode): readonly HtmlElementNode[] => {
+  const out: HtmlElementNode[] = [];
+  const stack: HtmlNode[] = [root];
+  for (let node = stack.pop(); node !== undefined; node = stack.pop()) {
+    if (node.kind === "element") out.push(node);
+    if (node.kind === "element" || node.kind === "document") stack.push(...node.children);
+  }
+  return out;
+};
+
+describe("writeCapture · happy path", () => {
+  it("should land assets first, index.html last, and write doc meta", async () => {
+    const rig = rigOf();
+    const result = await run(rig, {
+      title: "My Page!",
+      sourceUrl: "https://example.com/article?x=1",
+      html: '<p onclick="x">hi<script>boot()</script></p>',
+      assets: [
+        assetOf("a.css"),
+        assetOf("img/logo.png", "\x89PNG"),
+        assetOf("sub/deep/font.woff2"),
+      ],
+    });
+
+    expect(result.path).toBe("docs/my-page/index.html");
+    const index = `${WS}/docs/my-page/index.html`;
+    for (const path of [
+      index,
+      `${WS}/docs/my-page/assets/a.css`,
+      `${WS}/docs/my-page/assets/img/logo.png`,
+      `${WS}/docs/my-page/assets/sub/deep/font.woff2`,
+    ]) {
+      expect(rig.fake.state.files.has(path), path).toBe(true);
+    }
+    // index.html's exclusive create is the publish step: every write it lands
+    // (tmp + link + unlink) must come after every assets/ write in the fs log.
+    const log = rig.fake.state.log;
+    const lastAssetWrite = Math.max(
+      ...log.flatMap((entry, i) => (entry.includes("/assets/") ? [i] : [])),
+    );
+    const firstIndexWrite = log.findIndex((entry) => entry.includes("index.html"));
+    expect(firstIndexWrite).toBeGreaterThan(lastAssetWrite);
+
+    const stored = rig.fake.textAt(index);
+    expect(stored).not.toContain("<script");
+    expect(stored).not.toContain("onclick");
+    const tags = elementsOf(parseHtml(stored).root).map((el) => el.tag);
+    expect(tags).not.toContain("script");
+
+    const docs = metaDocsOf(rig.fake)?.get("docs/my-page/index.html");
+    expect(docs?.["sourceUrl"]).toBe("https://example.com/article?x=1");
+    expect(docs?.["createdBy"]).toBe("clipper");
+    expect(typeof docs?.["savedAt"]).toBe("string");
+  });
+
+  it("should land at the workspace root for '' and '.' dirs", async () => {
+    const rig = rigOf();
+    for (const dir of ["", "."]) {
+      const result = await run(rig, { dir, title: "Root" });
+      expect(result.path.startsWith("root-") || result.path === "root/index.html").toBe(true);
+      expect(result.path).not.toContain("/root/");
+    }
+  });
+
+  it("should create the missing dir chain and keep weird-but-legal asset names", async () => {
+    const rig = rigOf();
+    const result = await run(rig, {
+      dir: "a b/c-d_e",
+      title: "T",
+      assets: [assetOf("sub dir/weird name!.png")],
+    });
+    expect(result.path).toBe("a b/c-d_e/t/index.html");
+    expect(rig.fake.state.files.has(`${WS}/a b/c-d_e/t/assets/sub dir/weird name!.png`)).toBe(true);
+  });
+
+  it("should dedupe slugs across sequential captures without overwriting", async () => {
+    const rig = rigOf();
+    const first = await run(rig, { title: "Same" });
+    const second = await run(rig, { title: "Same" });
+    const third = await run(rig, { title: "Same" });
+    expect(first.path).toBe("docs/same/index.html");
+    expect(second.path).toBe("docs/same-2/index.html");
+    expect(third.path).toBe("docs/same-3/index.html");
+    expect(rig.fake.state.files.has(`${WS}/docs/same/index.html`)).toBe(true);
+    expect(rig.fake.state.files.has(`${WS}/docs/same-2/index.html`)).toBe(true);
+    expect(rig.fake.state.files.has(`${WS}/docs/same-3/index.html`)).toBe(true);
+  });
+
+  it("should skip doc meta when sourceUrl is absent or not a clean http(s) URL", async () => {
+    const rig = rigOf();
+    await run(rig, { title: "No Url", dir: "a" });
+    expect(metaDocsOf(rig.fake)).toBeUndefined();
+    for (const sourceUrl of ["javascript:alert(1)", "ftp://x/y", "http://u:pw@x/y"]) {
+      await run(rig, { title: "Bad Url", dir: "b", sourceUrl });
+    }
+    expect(metaDocsOf(rig.fake)).toBeUndefined();
+    expect(rig.fake.state.files.has(`${WS}/b/bad-url/index.html`)).toBe(true);
+  });
+});
+
+describe("writeCapture · hostile dir", () => {
+  const cases = [
+    ...HOSTILE_PATHS,
+    ...HOSTILE_FILENAMES,
+    { id: "extra-dotdot", path: "a/../../x", why: "mid-path traversal" },
+    { id: "extra-abs", path: "/abs", why: "leading separator" },
+    { id: "extra-nul", path: "x\0y", why: "NUL byte" },
+    { id: "extra-backslash", path: "a\\b", why: "backslash separator" },
+    { id: "extra-double-slash", path: "a//b", why: "empty segment" },
+    { id: "extra-trailing-dot", path: "d..d", why: "dots inside a segment" },
+    { id: "extra-segments", path: "a/b/c/d/e/f/g/h/i", why: "deeper than the 8-segment cap" },
+    { id: "extra-long-seg", path: "n".repeat(65), why: "segment over the 64-code-point cap" },
+    {
+      id: "extra-long-total",
+      path: `${"n".repeat(60)}/${"m".repeat(60)}/${"o".repeat(60)}/${"p".repeat(65)}`,
+      why: "total over the 240-code-point cap",
+    },
+  ] as const;
+
+  it.each(cases)("should refuse dir %s and write nothing", async ({ path }) => {
+    const rig = rigOf();
+    const before = pathsOf(rig.fake);
+    expect(await codeOfAsync(() => run(rig, { dir: path }))).toBe("invalid_input");
+    expect(leftoversOf(rig.fake, before)).toEqual([]);
+  });
+
+  it("should refuse a symlinked dir pointing outside the workspace", async () => {
+    const rig = rigOf();
+    rig.fake.state.dirs.add("/outside");
+    rig.fake.state.links.set(`${WS}/escape`, "/outside");
+    const before = pathsOf(rig.fake);
+    expect(await codeOfAsync(() => run(rig, { dir: "escape" }))).toBe("path_outside_workspace");
+    expect(leftoversOf(rig.fake, before)).toEqual([]);
+  });
+
+  it("should refuse a symlinked dir resolving into .hreader", async () => {
+    const rig = rigOf();
+    rig.fake.state.dirs.add(`${WS}/.hreader`);
+    rig.fake.state.dirs.add(`${WS}/.hreader/meta`);
+    rig.fake.state.links.set(`${WS}/sneak`, `${WS}/.hreader`);
+    rig.fake.state.links.set(`${WS}/sneak2`, `${WS}/.hreader/meta`);
+    for (const dir of ["sneak", "sneak2"]) {
+      const before = pathsOf(rig.fake);
+      expect(await codeOfAsync(() => run(rig, { dir }))).toBe("path_outside_workspace");
+      expect(leftoversOf(rig.fake, before)).toEqual([]);
+    }
+  });
+});
+
+describe("writeCapture · hostile asset paths", () => {
+  const badPaths = [
+    "../x",
+    "/x",
+    "assets/../../x",
+    "a\0b",
+    "a\\b",
+    "a//b",
+    "./x",
+    "a/./x",
+    "a/../x",
+    "x".repeat(CAPTURE_LIMITS.assetPathBytes + 1),
+  ] as const;
+
+  it.each(badPaths)("should refuse asset path %j and write nothing", async (path) => {
+    const rig = rigOf();
+    const before = pathsOf(rig.fake);
+    expect(
+      await codeOfAsync(() => run(rig, { assets: [assetOf("ok.png"), { ...assetOf(path) }] })),
+    ).toBe("invalid_input");
+    expect(leftoversOf(rig.fake, before)).toEqual([]);
+  });
+
+  it("should refuse a duplicated asset path before any write", async () => {
+    const rig = rigOf();
+    const before = pathsOf(rig.fake);
+    expect(
+      await codeOfAsync(() => run(rig, { assets: [assetOf("a.png"), assetOf("a.png")] })),
+    ).toBe("invalid_input");
+    expect(leftoversOf(rig.fake, before)).toEqual([]);
+  });
+
+  it("should accept an asset path at exactly the 512-byte cap", async () => {
+    const rig = rigOf();
+    const name = "n".repeat(CAPTURE_LIMITS.assetPathBytes - "a/".length);
+    const result = await run(rig, { assets: [assetOf(`a/${name}`)] });
+    expect(rig.fake.state.files.has(`${WS}/docs/my-page/assets/a/${name}`)).toBe(true);
+    expect(result.path).toBe("docs/my-page/index.html");
+  });
+});
+
+describe("writeCapture · limits", () => {
+  it("should refuse more than 2000 assets before any write", async () => {
+    const rig = rigOf();
+    const before = pathsOf(rig.fake);
+    const assets: CaptureAsset[] = Array.from({ length: CAPTURE_LIMITS.assets + 1 }, (_, i) =>
+      assetOf(`a/${String(i)}.bin`),
+    );
+    expect(await codeOfAsync(() => run(rig, { assets }))).toBe("too_large");
+    expect(leftoversOf(rig.fake, before)).toEqual([]);
+  });
+
+  it("should refuse html+asset bytes above 50MB before any write", async () => {
+    const rig = rigOf();
+    const before = pathsOf(rig.fake);
+    const assets: CaptureAsset[] = [
+      {
+        path: "big.bin",
+        mime: "application/octet-stream",
+        bytes: new Uint8Array(CAPTURE_LIMITS.totalBytes),
+      },
+    ];
+    expect(await codeOfAsync(() => run(rig, { assets }))).toBe("too_large");
+    expect(leftoversOf(rig.fake, before)).toEqual([]);
+  });
+});
+
+describe("writeCapture · failure midway", () => {
+  it("should roll back earlier assets and the slug dir when the 2nd asset write fails", async () => {
+    const rig = rigOf();
+    rig.fake.fail("link", systemError("EIO"), (path) => path.includes("b.bin"));
+    const before = pathsOf(rig.fake);
+    expect(
+      await codeOfAsync(() =>
+        run(rig, { assets: [assetOf("a.bin"), assetOf("b.bin"), assetOf("c.bin")] }),
+      ),
+    ).toBe("io_failure");
+    expect(rig.fake.state.dirs.has(`${WS}/docs/my-page`)).toBe(false);
+    expect(
+      [...rig.fake.state.files.keys()].filter((path) => path.startsWith(`${WS}/docs`)),
+    ).toEqual([]);
+    expect(metaDocsOf(rig.fake)).toBeUndefined();
+    for (const path of before) {
+      expect(rig.fake.state.files.has(path) || rig.fake.state.dirs.has(path)).toBe(true);
+    }
+  });
+
+  it("should roll back assets and dirs when the index.html create fails", async () => {
+    const rig = rigOf();
+    rig.fake.fail("link", systemError("EIO"), (path) => path.includes("index.html"));
+    expect(await codeOfAsync(() => run(rig, { assets: [assetOf("a.bin")] }))).toBe("io_failure");
+    expect(rig.fake.state.dirs.has(`${WS}/docs/my-page`)).toBe(false);
+  });
+
+  it("should roll back a partially created dir chain when a mid-chain mkdir fails", async () => {
+    const rig = rigOf();
+    rig.fake.fail("mkdir", systemError("EIO"), (path) => path === `${WS}/new/deep`);
+    expect(await codeOfAsync(() => run(rig, { dir: "new/deep/dir" }))).toBe("io_failure");
+    expect(rig.fake.state.dirs.has(`${WS}/new`)).toBe(false);
+  });
+
+  it("should roll back the whole capture when the meta write fails", async () => {
+    const rig = rigOf();
+    rig.fake.fail("writeFileAtomic", systemError("EIO"), (path) => path.endsWith("meta.json"));
+    expect(await codeOfAsync(() => run(rig, { sourceUrl: "https://example.com/x" }))).toBe(
+      "io_failure",
+    );
+    expect(rig.fake.state.dirs.has(`${WS}/docs/my-page`)).toBe(false);
+  });
+
+  it("should leave pre-existing files untouched on rollback", async () => {
+    const rig = rigOf({ [`${WS}/docs/keep.txt`]: "keep" });
+    rig.fake.state.dirs.add(`${WS}/docs`);
+    rig.fake.fail("link", systemError("EIO"), (path) => path.includes("index.html"));
+    expect(await codeOfAsync(() => run(rig, {}))).toBe("io_failure");
+    expect(rig.fake.textAt(`${WS}/docs/keep.txt`)).toBe("keep");
+  });
+});
+
+describe("writeCapture · workspace + slug edges", () => {
+  it("should refuse a relative or NUL-carrying workspaceRoot", async () => {
+    const rig = rigOf();
+    expect(await codeOfAsync(() => run(rig, { workspaceRoot: "rel/ws" }))).toBe("invalid_input");
+    expect(await codeOfAsync(() => run(rig, { workspaceRoot: "/w\0s" }))).toBe("invalid_request");
+  });
+
+  it("should map a missing workspace to not_a_file and a realpath fault to io_failure", async () => {
+    const rig = rigOf();
+    expect(await codeOfAsync(() => run(rig, { workspaceRoot: "/nope" }))).toBe("not_a_file");
+    rig.fake.fail("realpath", systemError("EIO"));
+    expect(await codeOfAsync(() => run(rig, {}))).toBe("io_failure");
+  });
+
+  it("should treat a file on the dir chain as io_failure (real fs raises ENOTDIR on mkdir)", async () => {
+    const rig = rigOf();
+    rig.fake.fail("mkdir", systemError("ENOTDIR"), (path) => path === `${WS}/docs`);
+    expect(await codeOfAsync(() => run(rig, { dir: "docs" }))).toBe("io_failure");
+  });
+
+  it("should exhaust slug attempts into file_exists when every candidate is occupied", async () => {
+    const rig = rigOf();
+    rig.fake.state.dirs.add(`${WS}/docs`);
+    for (let i = 1; i <= CAPTURE_LIMITS.slugAttempts; i += 1) {
+      rig.fake.state.dirs.add(`${WS}/docs/page${i === 1 ? "" : `-${String(i)}`}`);
+    }
+    expect(await codeOfAsync(() => run(rig, { title: "" }))).toBe("file_exists");
+  });
+
+  it("should propagate a non-missing lstat fault while checking a slug candidate", async () => {
+    const rig = rigOf();
+    rig.fake.state.dirs.add(`${WS}/docs`);
+    rig.fake.fail("lstat", systemError("EIO"), (path) => path === `${WS}/docs/my-page`);
+    expect(await codeOfAsync(() => run(rig, {}))).toBe("io_failure");
+  });
+
+  it("should propagate a non-ENOENT lstat fault while walking the missing-dir chain", async () => {
+    const rig = rigOf();
+    rig.fake.fail("lstat", systemError("EIO"), (path) => path === `${WS}/new`);
+    expect(await codeOfAsync(() => run(rig, { dir: "new" }))).toBe("io_failure");
+  });
+
+  it("should treat an ENOTDIR lstat as a missing segment and keep walking", async () => {
+    const rig = rigOf();
+    rig.fake.fail("lstat", systemError("ENOTDIR"), (path) => path === `${WS}/new`);
+    const result = await run(rig, { dir: "new" });
+    expect(result.path).toBe("new/my-page/index.html");
+  });
+
+  it("should refuse when the missing-dir walk climbs past the workspace root to /", async () => {
+    const rig = rigOf();
+    // The matched ENOENT hides WS from the walk; "/" itself misses on the fake too,
+    // so the chain ends only when dirname stops changing — and creating "/" is refused.
+    // Armed inside the walk (the root check's own lstat must pass first).
+    rig.fake.once(
+      "lstat",
+      (path) => path === `${WS}/new`,
+      () => {
+        rig.fake.fail("lstat", systemError("ENOENT"), (path) => path === WS);
+      },
+    );
+    expect(await codeOfAsync(() => run(rig, { dir: "new" }))).toBe("path_outside_workspace");
+  });
+});
+
+describe("writeCapture · workspace root integrity", () => {
+  it("should refuse a symlinked workspace root without following it", async () => {
+    const rig = rigOf();
+    rig.fake.state.dirs.delete(WS);
+    rig.fake.state.dirs.add("/outside");
+    rig.fake.state.links.set(WS, "/outside");
+    const before = pathsOf(rig.fake);
+    expect(await codeOfAsync(() => run(rig))).toBe("not_a_file");
+    expect(leftoversOf(rig.fake, before)).toEqual([]);
+  });
+
+  it("should refuse a workspace root that is a plain file", async () => {
+    const rig = rigOf();
+    rig.fake.state.dirs.delete(WS);
+    rig.fake.state.files.set(WS, bytesOf("x"));
+    expect(await codeOfAsync(() => run(rig))).toBe("not_a_file");
+  });
+
+  it("should refuse a workspace root swapped to a symlink under the lock", async () => {
+    const rig = rigOf();
+    rig.fake.state.dirs.add("/outside");
+    // The swap lands between resolveDir's pre-lock check and the re-check under
+    // the lock — the hook fires while the lock acquire reads its .lock payload.
+    rig.fake.once(
+      "readFile",
+      (path) => path.endsWith(".lock"),
+      () => {
+        rig.fake.state.dirs.delete(WS);
+        rig.fake.state.links.set(WS, "/outside");
+      },
+    );
+    expect(await codeOfAsync(() => run(rig))).toBe("not_a_file");
+    expect(rig.fake.state.dirs.has("/outside/docs")).toBe(false);
+  });
+
+  it("should refuse a workspace root whose realpath changes under the lock", async () => {
+    const rig = rigOf();
+    const root = "/top/ws";
+    rig.fake.state.dirs.add("/top");
+    rig.fake.state.dirs.add(root);
+    rig.fake.state.dirs.add("/b");
+    rig.fake.state.dirs.add("/b/ws");
+    // Ancestor swap: /top becomes a link to /b, so /top/ws now resolves to /b/ws.
+    rig.fake.once(
+      "readFile",
+      (path) => path.endsWith(".lock"),
+      () => {
+        rig.fake.state.dirs.delete("/top");
+        rig.fake.state.links.set("/top", "/b");
+      },
+    );
+    expect(await codeOfAsync(() => run(rig, { workspaceRoot: root }))).toBe("not_a_file");
+    expect(rig.fake.state.dirs.has("/b/ws/docs")).toBe(false);
+  });
+
+  it("should refuse a workspace root deleted under the lock", async () => {
+    const rig = rigOf();
+    rig.fake.once(
+      "readFile",
+      (path) => path.endsWith(".lock"),
+      () => {
+        rig.fake.state.dirs.delete(WS);
+      },
+    );
+    expect(await codeOfAsync(() => run(rig))).toBe("not_a_file");
+  });
+
+  it("should map a realpath fault under the lock to io_failure", async () => {
+    const rig = rigOf();
+    rig.fake.once(
+      "readFile",
+      (path) => path.endsWith(".lock"),
+      () => {
+        rig.fake.fail("realpath", systemError("EIO"), (path) => path === WS);
+      },
+    );
+    expect(await codeOfAsync(() => run(rig))).toBe("io_failure");
+  });
+});
+
+describe("writeCapture · echoed inputs are bounded", () => {
+  /* eslint-disable-next-line no-control-regex -- the assertion pattern deliberately matches controls. */
+  const CONTROL_CHARS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u;
+
+  it("should bound a refused dir echo to 80 code points and strip control chars", async () => {
+    const rig = rigOf();
+    const dir = `${"x".repeat(200)}\u001b[2J\u0007`;
+    let message = "";
+    try {
+      await run(rig, { dir });
+    } catch (error: unknown) {
+      message = (error as Error).message;
+    }
+    expect(message).toContain("…");
+    expect(message).not.toContain("\u001b");
+    expect(message).not.toContain("\u0007");
+    expect(message).toContain("x".repeat(80));
+    expect(message).not.toContain("x".repeat(81));
+    expect(CONTROL_CHARS.test(message)).toBe(false);
+  });
+
+  it("should strip control chars in a refused asset-path echo", async () => {
+    const rig = rigOf();
+    let message = "";
+    try {
+      await run(rig, { assets: [assetOf(`../evil\u202e\u001b.png`)] });
+    } catch (error: unknown) {
+      message = (error as Error).message;
+    }
+    expect(message).toContain("../evil");
+    expect(CONTROL_CHARS.test(message)).toBe(false);
+  });
+
+  it("should strip control chars in a duplicated asset-path echo", async () => {
+    const rig = rigOf();
+    let message = "";
+    try {
+      await run(rig, { assets: [assetOf(`a\u202e.png`), assetOf(`a\u202e.png`)] });
+    } catch (error: unknown) {
+      message = (error as Error).message;
+    }
+    expect(message).toContain("资源路径重复");
+    expect(CONTROL_CHARS.test(message)).toBe(false);
+  });
+});

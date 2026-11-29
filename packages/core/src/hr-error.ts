@@ -58,7 +58,9 @@ export type HrErrorCode =
   // in place — no search, a same-fingerprint twin elsewhere is a different block), or the
   // path landed on no block and no unique same-fingerprint match exists (moved, deleted or
   // duplicated). Re-listing mints a fresh address, so it stays in the business-refusal tier
-  | "target_moved";
+  | "target_moved"
+  // Capture surface: the byte/asset cap a `writeCapture` input may not exceed
+  | "too_large";
 
 /**
  * `invalid_selector` 有两种成因（文法不合法 / 选择器命中多个可寻址元素），

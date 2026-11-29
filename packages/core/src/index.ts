@@ -260,6 +260,10 @@ export type { NormalizeInput, NormalizeResult } from "./ops/normalize-file";
 export { importForeign } from "./ops/import";
 export type { ImportDiscard, ImportOptions, ImportReport, ImportResult } from "./ops/import";
 
+// ---- Capture surface: browser-extension pages landing as <dir>/<slug>/index.html ----
+export { CAPTURE_LIMITS, sanitizeCaptureHtml, slugOf, writeCapture } from "./capture";
+export type { CaptureAsset, WriteCaptureInput, WriteCaptureResult } from "./capture";
+
 // ---- text (pure layer): the surrogate-safe cut shared across packages ----
 export { cutAtCodePoint } from "./text";
 

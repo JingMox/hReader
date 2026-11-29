@@ -20,6 +20,8 @@ export type ServerCode = Exclude<
   | "render_empty"
   | "unknown_template"
   | "invalid_template"
+  // Capture writer's cap refusal: raised by `writeCapture` callers — the HTTP layer has no capture route.
+  | "too_large"
 >;
 
 /** 客户端专用的码：HTTP 层永不抛它们，也不会为它们分配状态码。 */
@@ -34,6 +36,8 @@ const CLIENT_ONLY_CODES: ReadonlySet<HrErrorCode> = new Set<HrErrorCode>([
   "render_empty",
   "unknown_template",
   "invalid_template",
+  // Capture writer's cap refusal: only `writeCapture` callers raise it — the HTTP daemon never does.
+  "too_large",
 ]);
 
 /** 类型守卫：`Set.has` 不缩窄联合类型，而 `statusOf` / 响应体都要缩窄后的码。 */

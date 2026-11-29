@@ -106,6 +106,11 @@ export const XSS_PAYLOADS: readonly XssCase[] = [
     payload: '<a xlink:href="javascript:alert(1)">x</a>',
     why: "namespaced href — the scheme check must look past the xlink: prefix",
   },
+  {
+    id: "isindex-action",
+    payload: '<isindex action="javascript:alert(1)">',
+    why: "obsolete element survives this parser as a real tag — its action URL is a script surface",
+  },
 
   // --- Scheme payloads for href/src slots ------------------------------------
   // These are bare strings, not markup: parsed as a fragment they produce a text
