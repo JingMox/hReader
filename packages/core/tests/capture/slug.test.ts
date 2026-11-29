@@ -99,4 +99,37 @@ describe("slugOf", () => {
     expect(slugOf("v2_beta-rc.1")).toBe("v2-beta-rc-1");
     expect(slugOf("123")).toBe("123");
   });
+
+  it("should suffix a slug that spells a Windows reserved name with -page", () => {
+    expect(slugOf("Con")).toBe("con-page");
+    expect(slugOf("NUL")).toBe("nul-page");
+    expect(slugOf("com1")).toBe("com1-page");
+    expect(slugOf("PRN")).toBe("prn-page");
+    expect(slugOf("aux")).toBe("aux-page");
+    expect(slugOf("COM¹")).toBe("com¹-page");
+    expect(slugOf("lpt³")).toBe("lpt³-page");
+    // Punctuation and edge separators around the word still reduce to the name.
+    expect(slugOf("--con--")).toBe("con-page");
+    expect(slugOf("  NUL  ")).toBe("nul-page");
+    for (const slug of ["con-page", "nul-page", "com1-page", "prn-page"]) {
+      expect(isCaptureDirSegment(slug), slug).toBe(true);
+    }
+  });
+
+  it("should leave near-miss slugs un-suffixed", () => {
+    expect(slugOf("COM10")).toBe("com10");
+    expect(slugOf("console")).toBe("console");
+    expect(slugOf("con 1")).toBe("con-1");
+    expect(slugOf("nul-x")).toBe("nul-x");
+    expect(slugOf("lpt")).toBe("lpt");
+    expect(slugOf("com")).toBe("com");
+    expect(slugOf("auxiliary")).toBe("auxiliary");
+  });
+
+  it("should fit a 60-astral-char title inside 48 code points and 200 bytes", () => {
+    const slug = slugOf("𠀋".repeat(60));
+    expect(Array.from(slug).length).toBeLessThanOrEqual(CAPTURE_LIMITS.slugCodePoints);
+    expect(new TextEncoder().encode(slug).length).toBeLessThanOrEqual(200);
+    expect(isCaptureDirSegment(slug)).toBe(true);
+  });
 });

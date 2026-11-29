@@ -166,6 +166,46 @@ export const HOSTILE_PATHS: readonly PathCase[] = [
     path: "论文 ",
     why: "a CJK name with a trailing space",
   },
+  {
+    id: "win-reserved-con",
+    path: "CON",
+    why: "Windows console device — a workspace synced to Windows cannot mkdir it",
+  },
+  {
+    id: "win-reserved-nul",
+    path: "Nul",
+    why: "Windows null device, matched case-insensitively",
+  },
+  {
+    id: "win-reserved-com1",
+    path: "com1",
+    why: "Windows serial-port alias",
+  },
+  {
+    id: "win-reserved-lpt9",
+    path: "LPT9",
+    why: "Windows printer-port alias",
+  },
+  {
+    id: "win-reserved-com-super",
+    path: "COM¹",
+    why: "superscript-digit COM alias — Windows folds ¹ into the device number",
+  },
+  {
+    id: "win-reserved-lpt-super",
+    path: "lpt³",
+    why: "superscript-digit LPT alias",
+  },
+  {
+    id: "win-reserved-nested",
+    path: "docs/NUL",
+    why: "a reserved name one level down still refuses the capture",
+  },
+  {
+    id: "astral-64-256b",
+    path: "𠀋".repeat(64),
+    why: "64 code points but 256 UTF-8 bytes — ext4 NAME_MAX is 255",
+  },
 ];
 
 /** File-name-shaped attacks: names that become markup, URLs or control output when echoed. */

@@ -115,6 +115,34 @@ describe("listTargets · selectable", () => {
     expect(byName.get("Cafe\u0301")?.selectable).toBe(true);
   });
 
+  it("should flag Windows reserved names and over-byte segments not selectable", async () => {
+    const fake = fakeFs({});
+    fake.state.dirs.add("/w");
+    for (const dir of [
+      "/w/con",
+      "/w/aux",
+      "/w/com1",
+      "/w/NUL",
+      "/w/lpt³",
+      "/w/con/ok",
+      `/w/${"𠀋".repeat(64)}`,
+      "/w/console",
+      "/w/COM10",
+    ]) {
+      fake.state.dirs.add(dir);
+    }
+    const reply = await listTargets(configOf([{ id: "w", path: "/w" }]), fake.port);
+    const byName = new Map((reply.workspaces[0]?.dirs ?? []).map((dir) => [dir.name, dir]));
+    for (const name of ["con", "aux", "com1", "NUL", "lpt³", "𠀋".repeat(64)]) {
+      expect(byName.get(name)?.selectable, name).toBe(false);
+    }
+    // A valid child under a reserved parent still judges its own full path.
+    expect(byName.get("con")?.children.find((dir) => dir.name === "ok")?.selectable).toBe(false);
+    // Lookalikes are plain dirs and stay selectable.
+    expect(byName.get("console")?.selectable).toBe(true);
+    expect(byName.get("COM10")?.selectable).toBe(true);
+  });
+
   it("should agree with capture on every listed dir (selectable parity)", async () => {
     const pool = [
       "a",
@@ -135,6 +163,11 @@ describe("listTargets · selectable", () => {
       "\0",
       "__proto__",
       "constructor",
+      "con",
+      "aux",
+      "com1",
+      "lpt³",
+      "𠀋",
     ];
     const nameArb = fc
       .array(fc.constantFrom(...pool), { minLength: 1, maxLength: 5 })
