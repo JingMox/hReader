@@ -220,8 +220,8 @@ describe("capture dir segment · properties", () => {
   });
 
   it("should accept a charset-clean segment iff it fits the 255-byte cap", () => {
-    // 𠀋 is 4 bytes, 中 3, é 2, a 1: mixes straddle the byte boundary inside
-    // the 64-code-point cap, so both sides of the limit get exercised.
+    // The pool chars are 4, 3, 2 and 1 UTF-8 bytes wide: mixes straddle the
+    // byte boundary inside the 64-code-point cap, so both sides get exercised.
     const segmentArb = fc
       .array(fc.constantFrom(astral, "中", "é", "a"), { minLength: 1, maxLength: 64 })
       .map((chars) => chars.join(""));

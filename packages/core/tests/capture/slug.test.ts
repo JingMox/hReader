@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { CAPTURE_LIMITS } from "../../src/capture/contracts";
 import { isCaptureDirSegment } from "../../src/capture/dir-segment";
-import { slugOf } from "../../src/capture/slug";
+import { cutSlug, slugOf } from "../../src/capture/slug";
 
 describe("slugOf", () => {
   it("should lowercase ASCII words and collapse punctuation runs into single dashes", () => {
@@ -131,5 +131,30 @@ describe("slugOf", () => {
     expect(Array.from(slug).length).toBeLessThanOrEqual(CAPTURE_LIMITS.slugCodePoints);
     expect(new TextEncoder().encode(slug).length).toBeLessThanOrEqual(200);
     expect(isCaptureDirSegment(slug)).toBe(true);
+  });
+});
+
+describe("cutSlug", () => {
+  it("should stop at the code-point bound when it trips first", () => {
+    expect(cutSlug("aaaa", 3, 200)).toBe("aaa");
+    expect(cutSlug("a".repeat(60), CAPTURE_LIMITS.slugCodePoints, 1000)).toBe(
+      "a".repeat(CAPTURE_LIMITS.slugCodePoints),
+    );
+  });
+
+  it("should stop at the byte bound without splitting a code point", () => {
+    // 4-byte astral letters, a 9-byte budget: two fit (8), the third cannot.
+    expect(cutSlug("𠀋𠀋𠀋", 48, 9)).toBe("𠀋𠀋");
+    expect(cutSlug("中中中中", 48, 10)).toBe("中中中");
+  });
+
+  it("should keep a char that lands exactly on the byte bound", () => {
+    expect(cutSlug("𠀋𠀋𠀋", 48, 8)).toBe("𠀋𠀋");
+    expect(cutSlug("aaaa", 48, 4)).toBe("aaaa");
+  });
+
+  it("should return an empty string when the first char exceeds the byte budget", () => {
+    expect(cutSlug("𠀋abc", 48, 3)).toBe("");
+    expect(cutSlug("", 48, 200)).toBe("");
   });
 });
