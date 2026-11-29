@@ -315,66 +315,49 @@ const isDroppedCaptureNode = (node: HtmlElementNode): boolean => {
   return false;
 };
 
-const dataMediaTypeOf = (normalized: string): string =>
-  // Stryker disable next-line all: `split(",")[0]` is always defined, so the
-  // `?.`/`??` arms can never diverge.
-  /* v8 ignore next — split() always yields a first element */
-  normalized.slice("data:".length).split(",")[0]?.split(";")[0] ?? "";
-
 /**
  * The capture URL rule: `javascript:`/`vbscript:` always go; `data:` goes on a
- * navigable slot (document payload) and outside `image/*` anywhere else.
+ * navigable slot (document payload) and outside `image/*` anywhere else. The
+ * media check is a prefix, so `,`/`;` boundaries inside it never matter.
  */
 const dangerousCaptureUrl = (value: string, navigable: boolean): boolean => {
   const normalized = normalizedUrl(value);
   if (normalized.startsWith("javascript:") || normalized.startsWith("vbscript:")) return true;
   if (!normalized.startsWith("data:")) return false;
-  return navigable || !dataMediaTypeOf(normalized).startsWith("image/");
+  return navigable || !normalized.startsWith("data:image/");
 };
 
 const isNavigableAttr = (node: HtmlElementNode, key: string): boolean =>
-  key === "action" ||
-  // Stryker disable next-line ConditionalExpression,StringLiteral: the tree's
-  // attributes carry only the local name — `xlink:href` arrives as `href`, so
-  // this operand never fires and any mutation of it is identical.
-  ((key === "href" || key === "xlink:href") && CAPTURE_NAVIGABLE_TAGS.has(node.tag.toLowerCase()));
+  // `xlink:href` needs no operand: parse5 reports attributes by local name, so
+  // SVG xlink links arrive here as plain `href`.
+  key === "action" || (key === "href" && CAPTURE_NAVIGABLE_TAGS.has(node.tag.toLowerCase()));
+
+/**
+ * One srcset candidate's leading whitespace plus its URL run (everything up to
+ * the first whitespace). Candidates split on `,` per spec — without the split a
+ * comma inside the URL run hides the next candidate behind it.
+ */
+const SRCSET_CANDIDATE = /^(\s*)(\S+)/u;
 
 /**
  * Neutralize dangerous `srcset`/`imagesrcset` candidates in place: the URL part
- * of each candidate (the run up to the first whitespace) becomes `#`, every
- * other byte — descriptors, commas, spacing — stays verbatim.
+ * of each candidate becomes `#`, every other byte — descriptors, commas,
+ * spacing — stays verbatim.
  */
-const scrubbedSrcset = (value: string): string => {
-  const out: string[] = [];
-  let cursor = 0;
-  let index = 0;
-  // Stryker disable next-line all: `<=` yields an out-of-bounds char that fails
-  // every predicate the same way the loop bound does.
-  while (index < value.length) {
-    // Stryker disable next-line all: `<=` yields an out-of-bounds char —
-    // `/[\s,]/.test("")` is false, so both exits agree.
-    while (index < value.length && /[\s,]/u.test(value.charAt(index))) index += 1;
-    const start = index;
-    // Stryker disable next-line all: `<=` yields an out-of-bounds char —
-    // `/\s/.test("")` is false, so the run ends the same way.
-    while (index < value.length && !/\s/u.test(value.charAt(index))) index += 1;
-    let end = index;
-    // Stryker disable next-line all: a trailing-comma slice is never a
-    // dangerous URL either way, so `end` dipping to `start` changes nothing.
-    while (end > start && value[end - 1] === ",") end -= 1;
-    // Stryker disable next-line all: `slice(start, start)` is "" — never a
-    // dangerous URL — so the empty-run guard only restates the predicate.
-    if (end > start && dangerousCaptureUrl(value.slice(start, end), false)) {
-      out.push(value.slice(cursor, start), "#");
-      cursor = end;
-    }
-    // Stryker disable next-line all: `<=` adds one out-of-bounds `undefined`
-    // that `!== ","` also rejects — the descriptor scan ends identically.
-    while (index < value.length && value[index] !== ",") index += 1;
-  }
-  out.push(value.slice(cursor));
-  return out.join("");
-};
+const scrubbedSrcset = (value: string): string =>
+  value
+    .split(",")
+    .map((piece) => {
+      const match = SRCSET_CANDIDATE.exec(piece);
+      if (match === null) return piece;
+      const [, leading, url] = match;
+      /* v8 ignore next — the regex guarantees both groups whenever it matches */
+      if (leading === undefined || url === undefined) return piece;
+      return dangerousCaptureUrl(url, false)
+        ? `${leading}#${piece.slice(leading.length + url.length)}`
+        : piece;
+    })
+    .join(",");
 
 /** Neutralize dangerous URLs inside a `ping` list, preserving its spacing. */
 const scrubbedPing = (value: string): string => {
@@ -426,11 +409,10 @@ export const isCountedImage = (node: HtmlElementNode): boolean =>
 export const attributeOf = (node: HtmlElementNode, name: string): string | undefined =>
   node.attrs.find(([key]) => key === name)?.[1];
 
-const classTokensOf = (node: HtmlElementNode): readonly string[] =>
-  // Stryker disable next-line all: every mutation here — junk `??` arm, `/\s/`
-  // for `/\s+/`, a laxer filter — yields tokens that either match a dropped
-  // class the same way or add a `""` no membership test accepts.
-  (attributeOf(node, "class") ?? "").split(/\s+/u).filter((token) => token !== "");
+const classTokensOf = (node: HtmlElementNode): readonly string[] => {
+  const value = attributeOf(node, "class");
+  return value === undefined ? [] : Array.from(value.matchAll(/\S+/gu), (match) => match[0]);
+};
 
 export const isDroppedNode = (node: HtmlElementNode, preset: SanitizePreset): boolean => {
   if (preset === "capture") {
@@ -447,10 +429,9 @@ export const isDroppedNode = (node: HtmlElementNode, preset: SanitizePreset): bo
 
 /** 命中即删**整个元素**（不是只删属性）：留着无 `src` 的 `<img>` 在纸面上是个坏图标。 */
 export const hasExternalResource = (node: HtmlElementNode, preset: SanitizePreset): boolean =>
-  // capture keeps external resources — it neutralizes dangerous URLs instead of dropping elements.
-  // Stryker disable next-line all: fail-safe only — every caller passes a
-  // non-capture preset, so `preset !== "capture"` is always true here and
-  // `RULES[preset]` is never indexed with "capture".
+  // capture keeps external resources — it neutralizes dangerous URLs instead of
+  // dropping elements. `RULES` has no "capture" entry, so the preset check is a
+  // fail-safe: it also keeps `RULES[preset]` from indexing past its record.
   preset !== "capture" &&
   RULES[preset].resourceAttributes.some((name) => {
     const value = attributeOf(node, name);
@@ -485,9 +466,6 @@ const isDroppedAttribute = ([name, value]: HtmlAttribute, rules: SanitizeRules):
     const decoded = decodeCssEscapes(value);
     return STYLE_EXTERNAL_URL.test(decoded) || STYLE_EXTERNAL_STRING.test(decoded);
   }
-  // Stryker disable next-line ConditionalExpression: entering the block for a
-  // non-URL attribute still evaluates to false — the inner `has` checks gate
-  // every outcome, so `||`→`&&`/`true` flips cannot change the result.
   if (SCRIPT_URL_ATTRIBUTES.has(key) || LINK_URL_ATTRIBUTES.has(key)) {
     const normalized = rules.normalizeUrl(value);
     return (
@@ -540,12 +518,9 @@ const EXECUTABLE_URL_ATTRIBUTES: ReadonlySet<string> = new Set([
 const hasExecutableAttribute = (node: HtmlElementNode): boolean => {
   // `srcdoc` 把整份 HTML 载荷收进属性值：元素级探测摸不到里面，只能按属性本身算。
   if (attributeOf(node, "srcdoc") !== undefined) return true;
+  const equiv = attributeOf(node, "http-equiv");
   const refreshMeta =
-    node.tag.toLowerCase() === "meta" &&
-    // Stryker disable next-line all: a junk `??` arm is not "refresh" — every
-    // substitution that only fires when the attribute is absent keeps
-    // refreshMeta false the same way.
-    normalizedUrl(attributeOf(node, "http-equiv") ?? "") === "refresh";
+    node.tag.toLowerCase() === "meta" && equiv !== undefined && normalizedUrl(equiv) === "refresh";
   return node.attrs.some(([name, value]) => {
     const key = name.toLowerCase();
     if (isEventAttribute(key)) return true;

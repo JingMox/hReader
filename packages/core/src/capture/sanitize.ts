@@ -57,9 +57,7 @@ const elementNamespace = (
   if (tag === "svg") return "svg";
   if (tag === "math") return "math";
   if (parentNs === "math" && MATH_KEEPERS.has(tag)) return "math";
-  // Stryker disable next-line all: the arms return childrenNs on every
-  // branch — the ternary is an identity for readability.
-  return childrenNs === "html" ? "html" : childrenNs;
+  return childrenNs;
 };
 
 const childrenNamespaceOf = (node: HtmlElementNode, ns: Namespace): Namespace => {
@@ -67,9 +65,8 @@ const childrenNamespaceOf = (node: HtmlElementNode, ns: Namespace): Namespace =>
   const tag = node.tag.toLowerCase();
   if (ns === "svg") return SVG_HTML_EXIT.has(tag) ? "html" : "svg";
   if (MATH_TEXT_EXIT.has(tag)) return "html";
-  // Stryker disable next-line LogicalOperator,StringLiteral: a junk `??` arm
-  // fails the encoding test exactly like `""` does when the attribute is absent.
-  if (tag === "annotation-xml" && HTML_ENCODING.test((attrValue(node, "encoding") ?? "").trim())) {
+  const encoding = attrValue(node, "encoding");
+  if (tag === "annotation-xml" && encoding !== undefined && HTML_ENCODING.test(encoding.trim())) {
     return "html";
   }
   return "math";
@@ -129,9 +126,7 @@ const scrubbedTree = (root: HtmlNode): HtmlNode => {
       const node = frame.node;
       if (node.kind === "element") {
         if (isDroppedNode(node, "capture")) {
-          // Stryker disable next-line all: an absent entry reads back as
-          // `undefined` — the flatMap drops the child identically.
-          results.set(node, undefined);
+          // An absent entry reads back as `undefined` — the flatMap drops it.
           continue;
         }
         const ns = elementNamespace(node, frame.childrenNs, frame.parentNs);
@@ -167,12 +162,7 @@ const scrubbedTree = (root: HtmlNode): HtmlNode => {
       // their text (foreign <style> can hold elements; the scrub only sees
       // text), then the CSS scrub decides whether the element survives.
       const css = scrubCss(textOf(children));
-      if (css === undefined) {
-        // Stryker disable next-line all: an absent entry reads back as
-        // `undefined` — the flatMap drops the child identically.
-        results.set(node, undefined);
-        continue;
-      }
+      if (css === undefined) continue;
       results.set(node, {
         kind: "element",
         tag: node.tag,
@@ -212,7 +202,7 @@ const scrubbedTree = (root: HtmlNode): HtmlNode => {
       children,
     });
   }
-  /* v8 ignore next -- the root frame always resolves: every branch above writes results */
+  /* v8 ignore next — the root frame always resolves: every branch above writes results */
   return results.get(root) ?? root;
 };
 
@@ -232,17 +222,20 @@ const scrubOnce = (html: string): string =>
  * oscillate instead of converging — every pass is already scrubbed, so an
  * unconverged result is still safe output.
  */
-export const sanitizeCaptureHtml = (html: string): string => {
+const FIXPOINT_PASSES: readonly undefined[] = [undefined, undefined, undefined, undefined];
+
+export const sanitizeCaptureHtml = (
+  html: string,
+  scrub: (input: string) => string = scrubOnce,
+): string => {
   let current = html;
-  // Stryker disable next-line EqualityOperator: `<` vs `<=` differs by one
-  // extra idempotent pass — converged output is unchanged.
-  for (let pass = 0; pass < 4; pass += 1) {
-    const next = scrubOnce(current);
-    // Stryker disable next-line ConditionalExpression: skipping the early
-    // return only runs more idempotent passes — output is unchanged.
-    if (next === current) return current;
+  // `.some` stops on the first converged pass — a short-circuit, not a counter
+  // bound — and falls through after four passes of a non-converging input.
+  FIXPOINT_PASSES.some(() => {
+    const next = scrub(current);
+    const converged = next === current;
     current = next;
-    /* v8 ignore next 3 — every observed payload converges within the pass bound */
-  }
+    return converged;
+  });
   return current;
 };
