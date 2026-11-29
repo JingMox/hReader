@@ -73,6 +73,8 @@ const config = {
     "packages/cli/src/native-host/**/*.ts",
     "packages/cli/src/commands/native-host.ts",
     "packages/cli/src/commands/install-browser-host.ts",
+    // browser extension: hostile-page serializer, css rewriter, asset pipeline, size gate
+    "packages/browser-extension/src/**/*.ts",
     // cli: term(), argument parsing, and the export-side permission gate
     "packages/cli/src/output.ts",
     "packages/cli/src/args/**/*.ts",

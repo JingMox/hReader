@@ -94,6 +94,24 @@ module.exports = {
       to: { path: "^packages/app/src/dom\\.ts$", dependencyTypesNot: ["type-only"] },
     },
     {
+      name: "browser-extension-src-has-no-node-builtins",
+      severity: "error",
+      comment:
+        "packages/browser-extension/src is bundled into the extension's page/worker scripts: Node builtins cannot exist at runtime.",
+      from: { path: "^packages/browser-extension/src" },
+      to: { dependencyTypes: ["core"] },
+    },
+    {
+      name: "browser-extension-src-is-self-contained",
+      severity: "error",
+      comment:
+        "the extension bundle must not pull other workspace packages in: they drag node: builtins into the bundle (tests may reach cli/core for fakes).",
+      from: { path: "^packages/browser-extension/src" },
+      to: {
+        path: "^packages/(app|cli|core|desktop|dsh-bundle|mcp-server|pi-extension|renderer-html)/",
+      },
+    },
+    {
       name: "no-dev-dependency-from-src",
       severity: "error",
       comment:

@@ -1,0 +1,31 @@
+{
+  "name": "@hreader/browser-extension",
+  "version": "1.0.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "parse5": "8.1.1"
+  },
+  "devDependencies": {
+    "@hreader/core": "workspace:*",
+    "@types/node": "catalog:",
+    "esbuild": "catalog:",
+    "fast-check": "catalog:",
+    "happy-dom": "catalog:",
+    "vitest": "catalog:"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/JingMox/hReader.git",
+    "directory": "packages/browser-extension"
+  }
+}
