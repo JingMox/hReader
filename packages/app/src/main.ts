@@ -12,7 +12,7 @@ import {
 import type { AppIo } from "./io.ts";
 export type { AppIo, RevisionResponse } from "./io.ts";
 import { createDomHost, type DocumentLike, type Host } from "./dom.ts";
-import { isAnnotationList, isDiffResponse, isSearchReply } from "./guard.ts";
+import { isAnnotationList, isDiffResponse, isDocMetaReply, isSearchReply } from "./guard.ts";
 import { rawSelectionOf, type BlockElementLike } from "./widgets/selection.ts";
 import { textOfBlocks } from "./widgets/blocks-text.ts";
 import { createSse, type SseHandlers, type SourceLike } from "./sse.ts";
@@ -369,6 +369,29 @@ const navigateToDoc = (path: string, annotationId?: string): void => {
   window.location.assign?.(`/?doc=${doc}`);
 };
 
+/**
+ * Desktop-shell external opener: inside the shell a `target=_blank` click has no
+ * new-window path, so it goes through the `hr-desktop.local/open-external` bridge —
+ * the shell hands the URL to the system browser. In a plain browser the dep is
+ * absent and the link's `_blank` default carries the click.
+ */
+const openExternalOf = (): ((url: string) => void) | undefined => {
+  // "Inside the desktop shell" is decided by the ctx's existence, never the
+  // token's value: init_script injects `bridgeToken:""` at document start and
+  // the real token lands only later via the PageLoadEvent::Finished eval —
+  // a boot-time read would see "" forever and leave the link dead. The click
+  // reads the token lazily; an empty token then simply does nothing (the
+  // widget already preventDefaulted — the webview must never navigate itself).
+  if (window.__HR_DESKTOP_CTX__ === undefined) return undefined;
+  return (url) => {
+    const token = window.__HR_DESKTOP_CTX__?.bridgeToken;
+    if (typeof token !== "string" || token === "") return;
+    window.location.assign?.(
+      `http://hr-desktop.local/open-external?url=${encodeURIComponent(url)}&t=${encodeURIComponent(token)}`,
+    );
+  };
+};
+
 /** 两条 boot 路径共用的依赖装配（store 由调用方给：managed 与 iframe 的初始主题不同）。 */
 const depsCoreOf = (core: {
   readonly docId: string;
@@ -380,12 +403,21 @@ const depsCoreOf = (core: {
   const { docId, io, host, present, store } = core;
   const encoded = encodeURIComponent(docId);
   const bind = bindOf(io);
+  const openExternal = openExternalOf();
   return {
     /** D61 search panel: `q` is passed through verbatim (the server bounds by code points); limit is fixed at the default 20. */
     search: {
       fetch: async (query: string) =>
         await io.json(`/api/search?q=${encodeURIComponent(query)}&limit=20`, isSearchReply),
       navigate: navigateToDoc,
+    },
+    // The meta panel rides the same GET/POST channel as every other write: cookie
+    // auth + `x-hr-csrf: 1`, docId only ever via `encodeURIComponent` in the path.
+    meta: {
+      fetch: bind(`/api/doc/${encoded}/meta`, isDocMetaReply),
+      post: async (body: Readonly<Record<string, unknown>>) =>
+        await postJson(io, `/api/doc/${encoded}/meta`, body, isDocMetaReply),
+      ...(openExternal === undefined ? {} : { openExternal }),
     },
     focusAnnotation: takeSearchFocus(docId),
     host,

@@ -153,6 +153,123 @@ body {
   color: inherit;
 }
 
+/* Doc-metadata panel: same centered-overlay geometry as the search panel. Tag text and
+   the source URL only ever land via textContent/attribute writes — a `meta-tag` chip is
+   a static shell around two text nodes, and `meta-source-link` shows the URL as text
+   whether or not it carries an href. `display` stays unset so `[hidden]` keeps working. */
+#hr-meta-panel {
+  position: fixed;
+  top: 12vh;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(480px, 90vw);
+  max-height: 60vh;
+  overflow-y: auto;
+  margin: 0;
+  padding: var(--hr-gap);
+  background: var(--hr-paper, #fff);
+  border: 1px solid var(--hr-rule);
+  border-radius: 6px;
+  box-shadow: 0 8px 30px rgb(0 0 0 / 18%);
+  z-index: 40;
+}
+
+#hr-meta-panel > h3 {
+  margin: 0 0 4px;
+}
+
+.meta-group > h4 {
+  margin: 10px 0 2px;
+  font-size: 12px;
+  color: var(--hr-dim, #777);
+}
+
+.meta-tags {
+  list-style: none;
+  padding: 0;
+  margin: 4px 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.meta-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 4px 1px 8px;
+  border: 1px solid var(--hr-rule);
+  border-radius: 12px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.meta-tag-remove {
+  cursor: pointer;
+  border: 0;
+  background: transparent;
+  color: var(--hr-dim, #777);
+  padding: 0 2px;
+  font: inherit;
+}
+
+.meta-hint,
+.meta-error {
+  margin: 6px 0 0;
+  min-height: 1em;
+  font-size: 12px;
+}
+
+.meta-hint,
+.meta-empty {
+  color: var(--hr-dim, #777);
+}
+
+.meta-error {
+  color: #8a1f11;
+}
+
+.meta-hint:empty,
+.meta-error:empty,
+.meta-empty:empty {
+  display: none;
+}
+
+.meta-empty {
+  margin: 6px 0;
+  font-size: 12px;
+}
+
+#hr-meta-tag-input,
+#hr-meta-source-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  border: 1px solid var(--hr-rule);
+  border-radius: 4px;
+  font: inherit;
+  margin-top: 4px;
+}
+
+.meta-source-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-top: 4px;
+}
+
+.meta-source-row #hr-meta-source-input {
+  flex: 1;
+  margin-top: 0;
+}
+
+.meta-source-link {
+  display: block;
+  margin: 4px 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
 #hr-statusbar {
   grid-row: 2;
   grid-column: 1 / -1;

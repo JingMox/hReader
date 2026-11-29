@@ -21,6 +21,11 @@ export const mountStatusbar = (
 ): Widget => {
   host.text(`${parent} #hr-version`, APP_VERSION);
   host.text(`${parent} #hr-shortcuts`, COPY.shortcuts);
+  host.text(`${parent} #hr-meta-btn`, COPY.metaButton);
+  host.attr(`${parent} #hr-meta-btn`, "title", COPY.metaButtonHint);
+  host.on(`${parent} #hr-meta-btn`, "click", () => {
+    onIntent?.({ kind: "metaOpened" });
+  });
   host.text(`${parent} #hr-immersive-btn`, COPY.immersive);
   host.attr(`${parent} #hr-immersive-btn`, "title", COPY.immersiveHint);
   host.on(`${parent} #hr-immersive-btn`, "click", () => {
