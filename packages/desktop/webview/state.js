@@ -186,6 +186,10 @@ async function apiPost(url, payload) {
 }
 
 function bridgeNavigate(path) {
+  // Leaving the current document for any bridge action: persist its scroll
+  // position first. bootstrap.js registers the saver at startup; before that
+  // (or on non-reader pages) the optional call is a no-op.
+  hrd.saveReadingPosition?.();
   if (path === "/pick-folder") {
     removeStorage(window.sessionStorage, "hrd_sidebar_tab");
     removeStorage(window.sessionStorage, "hrd_auto_outline");

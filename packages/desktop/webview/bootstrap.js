@@ -100,6 +100,7 @@ function wireDocInteractions(docEl) {
   docEl.addEventListener("input", handleDocInput);
   docEl.addEventListener("keydown", handleDocKeydown);
   const obs = new MutationObserver(() => {
+    hrd.restoreReadingPosition();
     hrd.syncAllEditables();
     hrd.ensureDefaultThemeLoaded();
     hrd.renderStats();
@@ -164,6 +165,151 @@ function wireGlobalListeners() {
     },
     { passive: true },
   );
+  wireReadingPosition();
+}
+
+// The canvas is the only scroll surface this page owns. Framed documents
+// (foreign + normalizable, `#hr-root[data-hr-doc="framed"]`) scroll inside an
+// opaque iframe instead — positions there are neither readable nor ours to
+// track, so the gate below skips them entirely.
+const POS_PREFIX = "hrd_pos_";
+const POS_LIMIT = 500;
+
+function posNow() {
+  const fn = window.__hrdPosNow;
+  return typeof fn === "function" ? fn() : Date.now();
+}
+
+// Injectable one-shot scheduler: tests pass `window.__hrdPosSchedule` a
+// (run, ms) => cancel fake so debounce assertions never sleep.
+function posSchedule(run, ms) {
+  const fn = window.__hrdPosSchedule;
+  if (typeof fn === "function") return fn(run, ms);
+  const id = window.setTimeout(run, ms);
+  return () => window.clearTimeout(id);
+}
+
+function positionDocId() {
+  const docId = hrd.currentDocId();
+  if (!docId) return "";
+  const root = document.getElementById("hr-root");
+  if (root && root.getAttribute("data-hr-doc") === "framed") return "";
+  return docId;
+}
+
+function positionKey(docId) {
+  return POS_PREFIX + String(hrd.state.ctx.workspace || "default") + "_" + docId;
+}
+
+function readPositionEntry(docId) {
+  const raw = hrd.readStorage(window.localStorage, positionKey(docId));
+  if (!raw) return null;
+  let entry;
+  try {
+    entry = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!entry || typeof entry !== "object") return null;
+  if (typeof entry.y !== "number" || !Number.isFinite(entry.y) || entry.y < 0) return null;
+  if (typeof entry.h !== "number" || !Number.isFinite(entry.h) || entry.h <= 0) return null;
+  return entry;
+}
+
+// The cap index is rebuilt structurally from the key prefix on every save —
+// no side table that could drift from real storage. Entries whose `at` cannot
+// be read sort as 0, i.e. oldest, so corrupt payloads age out first.
+function positionEntries() {
+  const storage = window.localStorage;
+  const out = [];
+  try {
+    for (let i = 0; i < storage.length; i += 1) {
+      const key = storage.key(i);
+      if (typeof key !== "string" || !key.startsWith(POS_PREFIX)) continue;
+      let at = 0;
+      try {
+        const parsed = JSON.parse(storage.getItem(key) || "");
+        if (parsed && typeof parsed === "object" && Number.isFinite(parsed.at)) {
+          at = parsed.at;
+        }
+      } catch {
+        at = 0;
+      }
+      out.push({ key, at });
+    }
+  } catch {
+    return [];
+  }
+  return out;
+}
+
+function capPositionEntries() {
+  const entries = positionEntries();
+  const overflow = entries.length - POS_LIMIT;
+  if (overflow <= 0) return;
+  entries.sort((a, b) => a.at - b.at);
+  for (let i = 0; i < overflow; i += 1) {
+    hrd.removeStorage(window.localStorage, entries[i].key);
+  }
+}
+
+function saveReadingPosition() {
+  if (hrd.state.posSaveCancel) {
+    hrd.state.posSaveCancel();
+    hrd.state.posSaveCancel = null;
+  }
+  const docId = positionDocId();
+  const canvas = document.getElementById("hr-canvas");
+  if (!docId || !canvas) return;
+  hrd.writeStorage(
+    window.localStorage,
+    positionKey(docId),
+    JSON.stringify({ y: canvas.scrollTop, h: canvas.scrollHeight, at: posNow() }),
+  );
+  capPositionEntries();
+}
+
+function schedulePositionSave() {
+  if (hrd.state.posSaveCancel) {
+    hrd.state.posSaveCancel();
+    hrd.state.posSaveCancel = null;
+  }
+  const cancel = posSchedule(() => {
+    hrd.state.posSaveCancel = null;
+    saveReadingPosition();
+  }, 300);
+  hrd.state.posSaveCancel = typeof cancel === "function" ? cancel : null;
+}
+
+// One restore attempt per document per page load: the call runs when the
+// document host first holds rendered blocks — earlier invocations (empty
+// #hr-doc) return without consuming the attempt.
+function restoreReadingPosition() {
+  const docId = positionDocId();
+  if (!docId || hrd.state.posRestoredDoc === docId) return;
+  const docEl = document.getElementById("hr-doc");
+  const canvas = document.getElementById("hr-canvas");
+  if (!docEl || !canvas || !docEl.hasChildNodes()) return;
+  hrd.state.posRestoredDoc = docId;
+  const saved = readPositionEntry(docId);
+  if (!saved) return;
+  const scrollHeight = canvas.scrollHeight;
+  const maxTop = Math.max(0, scrollHeight - canvas.clientHeight);
+  const scaled =
+    scrollHeight === saved.h ? saved.y : Math.round((saved.y * scrollHeight) / saved.h);
+  canvas.scrollTop = Math.min(Math.max(scaled, 0), maxTop);
+}
+
+function wireReadingPosition() {
+  const canvas = document.getElementById("hr-canvas");
+  if (canvas && !canvas.dataset.hrdPosWired) {
+    canvas.dataset.hrdPosWired = "1";
+    canvas.addEventListener("scroll", schedulePositionSave, { passive: true });
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") saveReadingPosition();
+  });
+  window.addEventListener("pagehide", saveReadingPosition);
 }
 
 function setupWorkbench() {
@@ -198,6 +344,7 @@ function setupWorkbench() {
   if (docEl) wireDocInteractions(docEl);
   wireNotesAndTheme();
   wireGlobalListeners();
+  hrd.restoreReadingPosition();
 }
 
 function redirectIfDocMismatched(nextCtx) {
@@ -253,6 +400,16 @@ window.__hrDefaultTemplate = (id) => {
   window.__HR_DESKTOP_CTX__ = next;
   if (hrd.renderTemplateUi) hrd.renderTemplateUi();
 };
+
+hrd.state.posSaveCancel = null;
+hrd.state.posRestoredDoc = "";
+
+Object.assign(hrd, {
+  saveReadingPosition,
+  schedulePositionSave,
+  restoreReadingPosition,
+  wireReadingPosition,
+});
 
 if (document.readyState === "loading") {
   document.addEventListener("DOMContentLoaded", setupWorkbench);

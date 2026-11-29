@@ -63,6 +63,12 @@ export interface Page {
   readonly mouseClick: (x: number, y: number) => Promise<void>;
   /** Focus a selector and insert text through the real input pipeline (fires input events). */
   readonly type: (selector: string, text: string) => Promise<void>;
+  /**
+   * Arm request interception: every request headed to `http://hr-desktop.local/` is
+   * recorded and aborted so the bridge navigation never commits; all other traffic
+   * continues. Returns a collector — call it to snapshot the URLs seen so far.
+   */
+  readonly interceptBridge: () => Promise<() => readonly string[]>;
 }
 
 // The same flags as the old hand-rolled driver (headless itself goes through
@@ -232,6 +238,20 @@ const wrapPage = (inner: PuppeteerPage, session: CDPSession): Omit<Page, "consol
     type: async (selector, text) => {
       await inner.focus(selector);
       await session.send("Input.insertText", { text });
+    },
+    interceptBridge: async () => {
+      const hits: string[] = [];
+      await inner.setRequestInterception(true);
+      inner.on("request", (request) => {
+        const url = request.url();
+        if (url.startsWith("http://hr-desktop.local/")) {
+          hits.push(url);
+          void request.abort().catch(() => undefined);
+          return;
+        }
+        void request.continue().catch(() => undefined);
+      });
+      return () => [...hits];
     },
   };
 };

@@ -138,6 +138,7 @@ export interface Hrd {
   applyDocChanged: (payload: unknown) => void;
   connectThumbEvents: () => void;
   disconnectThumbEvents: () => void;
+  refreshThumbCardTags: (docId: string) => void;
   isSimpleEditableBlock: (el: unknown) => boolean;
   contentBlocks: () => Element[];
   closestTopBlock: (node: unknown) => Element | null;
@@ -201,6 +202,10 @@ export interface Hrd {
   ensureSelectionPopover: () => void;
   positionGutter: (el: Element) => void;
   hideGutter: () => void;
+  saveReadingPosition: () => void;
+  schedulePositionSave: () => void;
+  restoreReadingPosition: () => void;
+  wireReadingPosition: () => void;
   [key: string]: unknown;
 }
 
@@ -212,6 +217,16 @@ export type HrdWindow = Window & {
   __hrDesktopToast?: (msg: string, isErr: boolean) => void;
   __hrTemplateResult?: (payload: unknown) => void;
   __hrDefaultTemplate?: (id: string | null) => void;
+  /** Test injectable: position clock (bootstrap.js falls back to Date.now). */
+  __hrdPosNow?: () => number;
+  /** Test injectable: position save scheduler — (run, ms) => cancel. */
+  __hrdPosSchedule?: (run: () => void, ms: number) => () => void;
+  /** Test injectable: IntersectionObserver stand-in for card-tag fetching. */
+  __hrdTagObserver?: new (cb: (entries: unknown[]) => void) => {
+    observe: (el: Element) => void;
+    unobserve: (el: Element) => void;
+    disconnect: () => void;
+  };
 };
 
 export interface Sandbox {
