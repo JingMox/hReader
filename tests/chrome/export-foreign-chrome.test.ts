@@ -44,16 +44,16 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { deflateSync } from "node:zlib";
 
-import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFRef, PDFString } from "pdf-lib";
 import { describe, expect, it } from "vitest";
 
-import { foreignPlanOf } from "../src/commands/export-foreign";
-import { pdfCommand } from "../src/commands/pdf";
-import { chromeProcessOf, type ChromeDeps } from "../src/chrome/process";
-import { chromeDepsOf, renderPdfOf, renderPngOf } from "../src/chrome/session";
-import { skipLineOf, skipReasonOf } from "../src/commands/print-skip";
-import type { ExportRequestRecord } from "../src/chrome/types";
-import { registerChild } from "../../../tests/leak-guard/registry.ts";
+import { foreignPlanOf } from "../../packages/cli/src/commands/export-foreign.ts";
+import { pdfCommand } from "../../packages/cli/src/commands/pdf.ts";
+import { chromeProcessOf, type ChromeDeps } from "../../packages/cli/src/chrome/process.ts";
+import { chromeDepsOf, renderPdfOf, renderPngOf } from "../../packages/cli/src/chrome/session.ts";
+import { skipLineOf, skipReasonOf } from "../../packages/cli/src/commands/print-skip.ts";
+import type { ExportRequestRecord } from "../../packages/cli/src/chrome/types.ts";
+import { linkAnnotsOf } from "../../packages/cli/tests/helpers/pdf-annots.ts";
+import { registerChild } from "../leak-guard/registry.ts";
 
 const SYSTEM_CHROME = [
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -689,39 +689,6 @@ const commandPdfOf = async (
       }),
   });
   return readFileSync(out);
-};
-
-interface LinkAnnots {
-  /** Text of every `/URI` action across all `/Link` annotations. */
-  readonly uris: string[];
-  /** Name of every `/Dest` reference (internal links). */
-  readonly dests: string[];
-}
-
-/** pdf-lib walk: every page's /Annots -> /Subtype /Link -> /A /URI and /Dest. */
-const linkAnnotsOf = async (pdf: Uint8Array): Promise<LinkAnnots> => {
-  const document = await PDFDocument.load(pdf);
-  const uris: string[] = [];
-  const dests: string[] = [];
-  for (const page of document.getPages()) {
-    const annots = page.node.lookupMaybe(PDFName.of("Annots"), PDFArray);
-    if (annots === undefined) continue;
-    for (const entry of annots.asArray()) {
-      const annot = entry instanceof PDFRef ? document.context.lookup(entry) : entry;
-      if (!(annot instanceof PDFDict)) continue;
-      if (annot.get(PDFName.of("Subtype"))?.toString() !== "/Link") continue;
-      const dest = annot.get(PDFName.of("Dest"));
-      if (dest !== undefined) dests.push(dest.toString());
-      const action = annot.get(PDFName.of("A"));
-      const act = action instanceof PDFRef ? document.context.lookup(action) : action;
-      if (!(act instanceof PDFDict)) continue;
-      const uri = act.get(PDFName.of("URI"));
-      if (uri instanceof PDFString || uri instanceof PDFHexString) {
-        uris.push(uri.decodeText());
-      }
-    }
-  }
-  return { uris, dests };
 };
 
 /**

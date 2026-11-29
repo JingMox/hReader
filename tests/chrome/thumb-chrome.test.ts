@@ -31,12 +31,12 @@ import { join } from "node:path";
 
 import { afterAll, describe, expect, it } from "vitest";
 
-import { pngSizeOf } from "../src/chrome/png";
-import { chromeProcessOf, type ChromeDeps } from "../src/chrome/process";
-import { chromeDepsOf } from "../src/chrome/session";
-import { skipLineOf, skipReasonOf } from "../src/commands/print-skip";
-import { createThumbRender } from "../src/thumbs/service";
-import { registerChild } from "../../../tests/leak-guard/registry.ts";
+import { pngSizeOf } from "../../packages/cli/src/chrome/png.ts";
+import { chromeProcessOf, type ChromeDeps } from "../../packages/cli/src/chrome/process.ts";
+import { chromeDepsOf } from "../../packages/cli/src/chrome/session.ts";
+import { skipLineOf, skipReasonOf } from "../../packages/cli/src/commands/print-skip.ts";
+import { createThumbRender } from "../../packages/cli/src/thumbs/service.ts";
+import { registerChild } from "../leak-guard/registry.ts";
 
 const SYSTEM_CHROME = [
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",

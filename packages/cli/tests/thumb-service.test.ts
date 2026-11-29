@@ -18,6 +18,8 @@ import type { ThumbCache } from "../src/thumbs/cache";
 import { createRenderQueue } from "../src/thumbs/queue";
 import { createThumbRender, type ThumbSession } from "../src/thumbs/service";
 import { pngOf } from "./chrome-png";
+import { depsWithOf, fakeBrowserOf, fakeChromeOf, fakePageOf } from "./chrome-helpers";
+import { DEVTOOLS_LINE } from "./chrome-session-setup";
 
 const dir = mkdtempSync(join(tmpdir(), "hr-thumb-svc-"));
 afterAll(() => {
@@ -245,6 +247,56 @@ describe("thumbs/service · failure propagation", () => {
     });
     fail = false;
     await expect(thumb({ path: doc, hash: HASH })).resolves.toEqual(pngOf(600, 400));
+  });
+});
+
+describe("thumbs/service · default session render", () => {
+  // No `render` override: the default seam runs the real Chrome session layer
+  // over injected deps — spawn -> DevTools line -> renderThumbOnBrowserOf ->
+  // reap — with a fake page answering the 600x400 shot (the same wiring the
+  // real-Chrome suite drives, just without a browser).
+  it("should run a managed doc through renderThumbOf over injected Chrome deps", async () => {
+    const fake = fakeChromeOf();
+    const dirs: string[] = [];
+    const deps = depsWithOf({
+      chrome: fake.chrome,
+      dirs,
+      connect: () => Promise.resolve(fakeBrowserOf(fakePageOf())),
+      // The DevTools line is emitted once the spawn lands — the session's
+      // stderr listener attaches synchronously right after, so a queued
+      // microtask is the earliest safe emit (the render's own deadline would
+      // otherwise park on a line nobody heard).
+      onSpawn: () => {
+        queueMicrotask(() => {
+          fake.stderr(DEVTOOLS_LINE);
+        });
+      },
+    });
+    const thumb = createThumbRender({
+      workspace: dir,
+      home: join(dir, "home"),
+      env: {},
+      stop: NEVER,
+      timeoutMs: 1000,
+      warn: () => undefined,
+      chromeDeps: deps,
+    });
+    const doc = seed("session-render.html", MANAGED);
+    await expect(thumb({ path: doc, hash: "cd".repeat(32) })).resolves.toEqual(pngOf(600, 400));
+  });
+
+  it("should fall back to chromeDepsOf(env) when no chromeDeps are injected", async () => {
+    const thumb = createThumbRender({
+      workspace: dir,
+      home: join(dir, "home"),
+      env: { HREADER_CHROME: join(dir, "no-chrome") },
+      stop: NEVER,
+      timeoutMs: 1000,
+      warn: () => undefined,
+    });
+    await expect(
+      thumb({ path: seed("session-env.html", MANAGED), hash: "ef".repeat(32) }),
+    ).rejects.toMatchObject({ code: "chrome_missing" });
   });
 });
 
