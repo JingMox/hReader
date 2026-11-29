@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>保存到 hReader</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main>
+      <h1>保存到 hReader</h1>
+      <p id="status">连接中…</p>
+      <p id="install-hint" hidden></p>
+      <form id="form" hidden>
+        <label>
+          工作区
+          <select id="workspace"></select>
+        </label>
+        <label>
+          保存到
+          <select id="dir"></select>
+        </label>
+        <label>
+          标题
+          <input id="title" type="text" autocomplete="off" />
+        </label>
+        <button id="save" type="submit">保存</button>
+      </form>
+      <p id="result" hidden></p>
+    </main>
+    <script src="popup.js" type="module"></script>
+  </body>
+</html>
