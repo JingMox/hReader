@@ -560,6 +560,31 @@ body[data-hrd-os="macos"] .hrd-traffic-spacer {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.hrd-thumb-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+  margin-top: 2px;
+}
+.hrd-thumb-tags:empty {
+  display: none;
+}
+.hrd-thumb-tag {
+  font-size: 9.5px;
+  line-height: 1.5;
+  padding: 0 5px;
+  border-radius: 6px;
+  background: var(--hrd-hover);
+  color: var(--hr-muted);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hrd-thumb-tag-more {
+  color: var(--hr-ink);
+  background: transparent;
+}
 .hrd-thumb-more {
   width: 100%;
   margin: 4px 0 8px;

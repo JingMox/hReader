@@ -431,8 +431,13 @@ function buildThumbCard(doc, active) {
   const path = document.createElement("span");
   path.className = "hrd-thumb-path";
   path.textContent = doc.docId;
+  // Tag chips land here — textContent only, filled lazily once the card is
+  // visible (see fetchCardTags); stays empty while unfetched or on failure.
+  const tags = document.createElement("span");
+  tags.className = "hrd-thumb-tags";
   text.appendChild(title);
   text.appendChild(path);
+  text.appendChild(tags);
 
   card.appendChild(media);
   card.appendChild(text);
@@ -444,6 +449,7 @@ function renderThumbGrid(scroll, groups, active) {
   let rendered = 0;
   let remaining = 0;
   const frag = document.createDocumentFragment();
+  const cards = [];
   let groupIndex = 0;
   for (const group of groups) {
     if (rendered >= limit) {
@@ -457,7 +463,9 @@ function renderThumbGrid(scroll, groups, active) {
         remaining += 1;
         continue;
       }
-      grid.appendChild(buildThumbCard(doc, active));
+      const card = buildThumbCard(doc, active);
+      cards.push(card);
+      grid.appendChild(card);
       rendered += 1;
     }
     const sec = document.createElement("section");
@@ -487,6 +495,89 @@ function renderThumbGrid(scroll, groups, active) {
     frag.appendChild(more);
   }
   scroll.appendChild(frag);
+  observeCardTags(cards);
+}
+
+// Meta fetches are visibility-gated: `window.__hrdTagObserver` is an injectable
+// constructor stand-in (happy-dom's IntersectionObserver never fires); in the
+// webview the real IntersectionObserver drives the same entry list.
+function observeCardTags(cards) {
+  if (hrd.state.thumbTagObs && typeof hrd.state.thumbTagObs.disconnect === "function") {
+    hrd.state.thumbTagObs.disconnect();
+  }
+  hrd.state.thumbTagObs = null;
+  const Ctor =
+    typeof window.__hrdTagObserver === "function"
+      ? window.__hrdTagObserver
+      : window.IntersectionObserver;
+  if (typeof Ctor !== "function" || cards.length === 0) return;
+  const observer = new Ctor((entries) => {
+    for (const entry of entries) onCardTagVisible(entry);
+  });
+  hrd.state.thumbTagObs = observer;
+  for (const card of cards) observer.observe(card);
+}
+
+function onCardTagVisible(entry) {
+  const card = entry && entry.target;
+  if (!card || entry.isIntersecting !== true) return;
+  const observer = hrd.state.thumbTagObs;
+  if (observer && typeof observer.unobserve === "function") observer.unobserve(card);
+  if (card.dataset.hrdTagsFetched === "1") return;
+  card.dataset.hrdTagsFetched = "1";
+  void fetchCardTags(card);
+}
+
+// GET /api/doc/<docId>/meta → {tags, sourceUrl, ...}; the docId only ever
+// travels inside encodeURIComponent. Any failure resolves to zero chips — the
+// card simply shows no tags and no error copy.
+async function fetchCardTags(card) {
+  const docId = card.getAttribute("data-hrd-file");
+  if (!docId) return;
+  let tags = [];
+  try {
+    const res = await fetch("/api/doc/" + encodeURIComponent(docId) + "/meta", {
+      credentials: "same-origin",
+      headers: { accept: "application/json" },
+    });
+    if (res && res.ok) {
+      const body = JSON.parse(await res.text());
+      if (body && Array.isArray(body.tags)) tags = body.tags;
+    }
+  } catch {
+    tags = [];
+  }
+  renderCardTags(card, tags);
+}
+
+function renderCardTags(card, tags) {
+  const host = card.querySelector(".hrd-thumb-tags");
+  if (!host) return;
+  host.textContent = "";
+  const list = (Array.isArray(tags) ? tags : []).filter((t) => typeof t === "string" && t !== "");
+  for (const tag of list.slice(0, 3)) {
+    const chip = document.createElement("span");
+    chip.className = "hrd-thumb-tag";
+    chip.textContent = tag;
+    host.appendChild(chip);
+  }
+  const extra = list.length - 3;
+  if (extra > 0) {
+    const more = document.createElement("span");
+    more.className = "hrd-thumb-tag hrd-thumb-tag-more";
+    more.textContent = "+" + String(extra);
+    host.appendChild(more);
+  }
+}
+
+// A doc.meta frame carries {docId} only: refetch that card's chips when a card
+// for it is actually rendered — other cards keep their rows untouched.
+function refreshThumbCardTags(docId) {
+  const panel = document.getElementById("hr-files-panel");
+  if (!panel) return;
+  for (const card of panel.querySelectorAll(".hrd-thumb-card")) {
+    if (card.getAttribute("data-hrd-file") === docId) void fetchCardTags(card);
+  }
 }
 
 function loadMoreThumbs(filterText) {
@@ -525,7 +616,12 @@ function applyDocChanged(payload) {
 // edits to any other file arrive as library.changed with `path` (same
 // workspace-relative, "/" separator convention). Unknown types and malformed
 // frames never touch the cards.
-const THUMB_EVENT_KEYS = { "doc.changed": "docId", "library.changed": "path" };
+// A Map — not a plain object — so a `type` of "__proto__"/"constructor"/
+// "toString" can never read an inherited member (G52).
+const THUMB_EVENT_KEYS = new Map([
+  ["doc.changed", "docId"],
+  ["library.changed", "path"],
+]);
 
 function handleThumbFrame(event) {
   let payload = null;
@@ -535,10 +631,16 @@ function handleThumbFrame(event) {
     return;
   }
   if (!payload || typeof payload !== "object") return;
-  const key = THUMB_EVENT_KEYS[String(payload.type)];
-  if (!key) return;
-  const docId = payload[key];
-  if (typeof docId === "string" && docId) refreshThumbCard(docId);
+  const key = THUMB_EVENT_KEYS.get(String(payload.type));
+  if (key !== undefined) {
+    const docId = payload[key];
+    if (typeof docId === "string" && docId) refreshThumbCard(docId);
+    return;
+  }
+  if (payload.type === "doc.meta") {
+    const docId = payload.docId;
+    if (typeof docId === "string" && docId) refreshThumbCardTags(docId);
+  }
 }
 
 // The channel only lives while the grid is on screen — the list view has no
@@ -553,10 +655,15 @@ function connectThumbEvents() {
 
 function disconnectThumbEvents() {
   const es = hrd.state.thumbSse;
-  if (!es) return;
-  es.removeEventListener("message", handleThumbFrame);
-  es.close();
-  hrd.state.thumbSse = null;
+  if (es) {
+    es.removeEventListener("message", handleThumbFrame);
+    es.close();
+    hrd.state.thumbSse = null;
+  }
+  if (hrd.state.thumbTagObs && typeof hrd.state.thumbTagObs.disconnect === "function") {
+    hrd.state.thumbTagObs.disconnect();
+    hrd.state.thumbTagObs = null;
+  }
 }
 
 function renderFilesPanel(filterText) {
@@ -612,6 +719,7 @@ hrd.state.expandedDirs = loadExpandedDirs();
 hrd.state.thumbLimit = THUMB_PAGE_SIZE;
 hrd.state.thumbSeq = 0;
 hrd.state.thumbSse = null;
+hrd.state.thumbTagObs = null;
 
 Object.assign(hrd, {
   saveExpandedDirs,
@@ -623,4 +731,5 @@ Object.assign(hrd, {
   applyDocChanged,
   connectThumbEvents,
   disconnectThumbEvents,
+  refreshThumbCardTags,
 });
