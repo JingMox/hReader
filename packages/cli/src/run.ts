@@ -3,6 +3,7 @@
 
 import { homedir } from "node:os";
 import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { HrError, nodeStyleDeps } from "@hreader/core";
 
@@ -13,6 +14,7 @@ import { annotationsListCommand, annotationsMigrateCommand } from "./commands/an
 import { checkCommand } from "./commands/check";
 import { exportPrintCommand } from "./commands/export-print";
 import { importDocCommand } from "./commands/import";
+import { installBrowserHostCommand } from "./commands/install-browser-host";
 import { metaCommand } from "./commands/meta";
 import { nativeHostCommand } from "./commands/native-host";
 import { newDocCommand } from "./commands/new";
@@ -65,6 +67,12 @@ export interface CliIo {
   readonly home?: string;
   /** `hr native-host`'s frame source: stdin as a byte stream (`process.stdin` at the boundary). Distinct from `readStdin`, which buffers the whole stream for `--html-stdin`. */
   readonly stdinStream?: AsyncIterable<Uint8Array>;
+  /** `process.execPath` at the boundary: baked into the native-host launcher the installer writes. */
+  readonly execPath?: string;
+  /** The launched entry file (`import.meta.url` of `main.ts`) — the launcher's `hr native-host` target. */
+  readonly cliEntry?: string;
+  /** `process.platform` at the boundary: decides manifest dirs, launcher flavor, and HKCU keys. */
+  readonly platform?: string;
 }
 
 /** stdin decoded fine but is empty: a usage error (not core's `invalid_fragment`). */
@@ -231,7 +239,20 @@ const configHomeOf = (io: CliIo): string => {
 
 /** `env`/`stop`/`home`/the stdout extras are optional on `CliIo`; normalizing into `ResolvedIo` spares downstream commands the null checks (`stop` never resolving is deliberate). */
 type ResolvedIo = CliIo &
-  Required<Pick<CliIo, "env" | "stop" | "home" | "stdoutBytes" | "isStdoutTty" | "stdinStream">>;
+  Required<
+    Pick<
+      CliIo,
+      | "env"
+      | "stop"
+      | "home"
+      | "stdoutBytes"
+      | "isStdoutTty"
+      | "stdinStream"
+      | "execPath"
+      | "cliEntry"
+      | "platform"
+    >
+  >;
 
 /** `native-host` without a wired stdin = a peer that already closed: EOF on the first read, clean exit. */
 const EMPTY_STDIN: AsyncIterable<Uint8Array> = {
@@ -249,6 +270,9 @@ const resolvedIoOf = (io: CliIo): ResolvedIo => ({
   stdoutBytes: io.stdoutBytes ?? (() => undefined),
   isStdoutTty: io.isStdoutTty ?? false,
   stdinStream: io.stdinStream ?? EMPTY_STDIN,
+  execPath: io.execPath ?? process.execPath,
+  cliEntry: io.cliEntry ?? fileURLToPath(import.meta.url),
+  platform: io.platform ?? process.platform,
 });
 
 /** Only serve uses `--home`; the default location is already normalized by `resolvedIoOf`. */
@@ -423,9 +447,10 @@ type RemainingKind =
   | "normalize"
   | "style"
   | "import"
-  | "nativeHost";
+  | "nativeHost"
+  | "installBrowserHost";
 
-/** `hr native-host` lives entirely off injected io: frames on the byte channels, config under `io.home`. */
+/** The browser-facing commands: both live entirely off injected io — `native-host` speaks frames on the byte channels, `install-browser-host` anchors everything under `io.home`. */
 const runNativeHost = (
   io: ResolvedIo,
   intent: Extract<Runnable, { kind: "nativeHost" }>,
@@ -437,6 +462,24 @@ const runNativeHost = (
     home: io.home,
     cwd: io.cwd,
     diagnose: io.stderr,
+  });
+
+const runInstallBrowserHost = (
+  intent: Extract<Runnable, { kind: "installBrowserHost" }>,
+  io: ResolvedIo,
+): Promise<string> =>
+  installBrowserHostCommand({
+    browser: intent.browser,
+    uninstall: intent.uninstall,
+    addWorkspace:
+      intent.addWorkspace === undefined ? undefined : realpathThroughAncestors(intent.addWorkspace),
+    removeWorkspace: intent.removeWorkspace,
+    home: intent.home === undefined ? io.home : homeRealpathOf(intent.home),
+    platform: io.platform,
+    execPath: io.execPath,
+    cliEntry: io.cliEntry,
+    json: intent.json,
+    warn: io.stderr,
   });
 
 /** The other half all need io (or take the write path): two segments each holding half — cyclomatic complexity stays flat as commands are added. */
@@ -463,6 +506,7 @@ const runRemaining = async (
   if (intent.kind === "import") return runImport(intent, io);
   if (intent.kind === "styleExtract") return runExtract(intent, io);
   if (intent.kind === "nativeHost") return runNativeHost(io, intent);
+  if (intent.kind === "installBrowserHost") return runInstallBrowserHost(intent, io);
   return runPatch(intent, io);
 };
 
@@ -541,6 +585,7 @@ const topicOf = (kind: Runnable["kind"]): CommandName => {
   if (kind === "styleExtract") return "style";
   if (kind.startsWith("template")) return "template";
   if (kind === "nativeHost") return "native-host";
+  if (kind === "installBrowserHost") return "install-browser-host";
   return kind.startsWith("annotations") ? "annotations" : (kind as CommandName);
 };
 

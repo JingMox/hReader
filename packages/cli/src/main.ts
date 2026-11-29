@@ -2,6 +2,7 @@
 // Reads nothing beyond `HR_DEBUG`: cwd / argv / stdin are taken from `process` only here and passed down as parameters.
 
 import { registerHooks } from "node:module";
+import { fileURLToPath } from "node:url";
 
 import { epipeGuard } from "./epipe.ts";
 import { resolveFallback } from "./resolve-hook.ts";
@@ -53,6 +54,9 @@ const code = await run(process.argv.slice(2), {
   readStdin,
   // `hr native-host`'s frame channel: the raw stream, not `readStdin`'s buffer-everything variant.
   stdinStream: process.stdin,
+  execPath: process.execPath,
+  cliEntry: fileURLToPath(import.meta.url),
+  platform: process.platform,
   debug: process.env["HR_DEBUG"] === "1",
   env: process.env,
   stop,
