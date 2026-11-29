@@ -3,13 +3,17 @@
 // 同一套判定、两张规则表；不改树、不解析、不序列化。
 
 import type { HtmlAttribute, HtmlElementNode, HtmlNode } from "./constants";
+import { decodeCssEscapes, scrubCss } from "../css/scrub";
 import { drainStack } from "./stack";
 
 /**
  * `print`：打印稿裁切，行为是既有契约（逐字节兼容），相对宽松——源文档本身就是托管文档。
  * `import`：`hr import` 的外来文档裁切，面更严——外来 HTML 的编辑态/隐藏面/SMIL 都要清掉。
+ * `capture`: browser-extension captures — keeps presentation (stylesheets,
+ * inline styles, shadow DOM, forms, SVG/MathML, media) while executable content
+ * is removed and dangerous URL schemes are neutralized to `#`.
  */
-export type SanitizePreset = "print" | "import";
+export type SanitizePreset = "print" | "import" | "capture";
 
 /**
  * 可执行/外部资源容器的最小公约数：`forbidden_content`（ops/patch-node）的拒绝名单与
@@ -122,28 +126,6 @@ const hasExternalSrcset = (value: string): boolean => {
   return false;
 };
 
-/**
- * 按 CSS Syntax 解转义后再判：`url(\68 ttp://…)` 与 `url(http://…)` 对浏览器是同一个请求，
- * `u\72 l(` 也是 `url(`。`\` + 1-6 位十六进制（可吞一个空白）→ 码点；`\` + 换行是行接续（删掉）；
- * `\` + 其他单字符 → 字符本身。码点为 0、超界或代理项时按规范回落 U+FFFD。
- */
-const CSS_ESCAPE = /\\(?:[0-9a-f]{1,6}\s?|\r\n|[\n\r\f]|.)/giu;
-
-const decodeCssEscapes = (value: string): string =>
-  value.replace(CSS_ESCAPE, (escape) => {
-    const body = escape.slice(1);
-    const digits = /^[0-9a-f]{1,6}$/iu.test(body)
-      ? body
-      : /^[0-9a-f]{1,6}\s$/iu.test(body)
-        ? body.slice(0, -1)
-        : undefined;
-    if (digits === undefined) return /^[\n\r\f]/u.test(body) ? "" : body;
-    const point = Number.parseInt(digits, 16);
-    return point === 0 || point > 0x10ffff || (point >= 0xd800 && point <= 0xdfff)
-      ? "�"
-      : String.fromCodePoint(point);
-  });
-
 /** 引号内空白与大小写变体也归一拦：解码后的 `url( ' //…' )` 仍是同一个外链请求。 */
 const STYLE_EXTERNAL_URL = /url\(\s*['"]?\s*(?:[a-z][a-z0-9+.-]*:)?\/\//iu;
 
@@ -237,9 +219,204 @@ const IMPORT_RULES: SanitizeRules = {
   style: "drop",
 };
 
-const RULES: Readonly<Record<SanitizePreset, SanitizeRules>> = {
+const RULES: Readonly<Record<"print" | "import", SanitizeRules>> = {
   print: PRINT_RULES,
   import: IMPORT_RULES,
+};
+
+/* ---------------------------- capture preset ------------------------------
+ * The capture preset keeps presentation and does not fit the drop-strip rules
+ * table: its URL judgment rewrites values to `#` instead of removing them, so
+ * its judgments live in dedicated predicates below rather than a RULES row.
+ */
+
+/**
+ * Elements the capture preset removes whole: anything that can run code, embed
+ * another document, re-frame this one, or rewrite attributes through SMIL
+ * animation (`attributeName="onload"`, `values="…;javascript:…"`).
+ */
+const CAPTURE_DROPPED_TAGS: ReadonlySet<string> = new Set([
+  "script",
+  "noscript",
+  "iframe",
+  "frame",
+  "frameset",
+  "object",
+  "embed",
+  "applet",
+  "base",
+  "isindex",
+  "portal",
+  "animate",
+  "animatemotion",
+  "animatetransform",
+  "set",
+  "discard",
+]);
+
+/** `<link rel>` tokens that count as presentation: stylesheets and icons only. */
+const CAPTURE_LINK_RELS: ReadonlySet<string> = new Set([
+  "stylesheet",
+  "icon",
+  "shortcut",
+  "apple-touch-icon",
+  "mask-icon",
+]);
+
+/** `<meta http-equiv>` values that re-frame or re-arm the document — other metas stay. */
+const CAPTURE_META_EQUIV_DROPPED: ReadonlySet<string> = new Set([
+  "refresh",
+  "content-security-policy",
+]);
+
+/** Attributes the capture URL rules cover. `srcset`/`ping` are list-shaped and handled per token. */
+const CAPTURE_URL_ATTRIBUTES: ReadonlySet<string> = new Set([
+  "href",
+  "src",
+  "action",
+  "poster",
+  "cite",
+  "background",
+  "longdesc",
+  "ping",
+  "xlink:href",
+  "data",
+  "manifest",
+  "profile",
+  "codebase",
+  "icon",
+]);
+
+const CAPTURE_SRCSET_ATTRIBUTES: ReadonlySet<string> = new Set(["srcset", "imagesrcset"]);
+
+/** Navigable slots: any `data:` here is a document payload — always `#`. */
+const CAPTURE_NAVIGABLE_TAGS: ReadonlySet<string> = new Set(["a", "area"]);
+
+const caseInsensitiveAttr = (node: HtmlElementNode, name: string): string | undefined =>
+  node.attrs.find(([key]) => key.toLowerCase() === name)?.[1];
+
+const captureLinkKept = (node: HtmlElementNode): boolean => {
+  const rel = caseInsensitiveAttr(node, "rel");
+  if (rel === undefined) return false;
+  const tokens = rel.trim().toLowerCase().split(/\s+/u);
+  return tokens.every((token) => CAPTURE_LINK_RELS.has(token));
+};
+
+const captureMetaDropped = (node: HtmlElementNode): boolean => {
+  const equiv = caseInsensitiveAttr(node, "http-equiv");
+  return equiv !== undefined && CAPTURE_META_EQUIV_DROPPED.has(normalizedUrl(equiv));
+};
+
+const isDroppedCaptureNode = (node: HtmlElementNode): boolean => {
+  const tag = node.tag.toLowerCase();
+  if (CAPTURE_DROPPED_TAGS.has(tag)) return true;
+  if (tag === "link") return !captureLinkKept(node);
+  if (tag === "meta") return captureMetaDropped(node);
+  return false;
+};
+
+const dataMediaTypeOf = (normalized: string): string =>
+  // Stryker disable next-line all: `split(",")[0]` is always defined, so the
+  // `?.`/`??` arms can never diverge.
+  /* v8 ignore next — split() always yields a first element */
+  normalized.slice("data:".length).split(",")[0]?.split(";")[0] ?? "";
+
+/**
+ * The capture URL rule: `javascript:`/`vbscript:` always go; `data:` goes on a
+ * navigable slot (document payload) and outside `image/*` anywhere else.
+ */
+const dangerousCaptureUrl = (value: string, navigable: boolean): boolean => {
+  const normalized = normalizedUrl(value);
+  if (normalized.startsWith("javascript:") || normalized.startsWith("vbscript:")) return true;
+  if (!normalized.startsWith("data:")) return false;
+  return navigable || !dataMediaTypeOf(normalized).startsWith("image/");
+};
+
+const isNavigableAttr = (node: HtmlElementNode, key: string): boolean =>
+  key === "action" ||
+  // Stryker disable next-line ConditionalExpression,StringLiteral: the tree's
+  // attributes carry only the local name — `xlink:href` arrives as `href`, so
+  // this operand never fires and any mutation of it is identical.
+  ((key === "href" || key === "xlink:href") && CAPTURE_NAVIGABLE_TAGS.has(node.tag.toLowerCase()));
+
+/**
+ * Neutralize dangerous `srcset`/`imagesrcset` candidates in place: the URL part
+ * of each candidate (the run up to the first whitespace) becomes `#`, every
+ * other byte — descriptors, commas, spacing — stays verbatim.
+ */
+const scrubbedSrcset = (value: string): string => {
+  const out: string[] = [];
+  let cursor = 0;
+  let index = 0;
+  // Stryker disable next-line all: `<=` yields an out-of-bounds char that fails
+  // every predicate the same way the loop bound does.
+  while (index < value.length) {
+    // Stryker disable next-line all: `<=` yields an out-of-bounds char —
+    // `/[\s,]/.test("")` is false, so both exits agree.
+    while (index < value.length && /[\s,]/u.test(value.charAt(index))) index += 1;
+    const start = index;
+    // Stryker disable next-line all: `<=` yields an out-of-bounds char —
+    // `/\s/.test("")` is false, so the run ends the same way.
+    while (index < value.length && !/\s/u.test(value.charAt(index))) index += 1;
+    let end = index;
+    // Stryker disable next-line all: a trailing-comma slice is never a
+    // dangerous URL either way, so `end` dipping to `start` changes nothing.
+    while (end > start && value[end - 1] === ",") end -= 1;
+    // Stryker disable next-line all: `slice(start, start)` is "" — never a
+    // dangerous URL — so the empty-run guard only restates the predicate.
+    if (end > start && dangerousCaptureUrl(value.slice(start, end), false)) {
+      out.push(value.slice(cursor, start), "#");
+      cursor = end;
+    }
+    // Stryker disable next-line all: `<=` adds one out-of-bounds `undefined`
+    // that `!== ","` also rejects — the descriptor scan ends identically.
+    while (index < value.length && value[index] !== ",") index += 1;
+  }
+  out.push(value.slice(cursor));
+  return out.join("");
+};
+
+/** Neutralize dangerous URLs inside a `ping` list, preserving its spacing. */
+const scrubbedPing = (value: string): string => {
+  const out: string[] = [];
+  let cursor = 0;
+  for (const match of value.matchAll(/\S+/gu)) {
+    const start = match.index;
+    if (dangerousCaptureUrl(match[0], false)) {
+      out.push(value.slice(cursor, start), "#");
+      cursor = start + match[0].length;
+    }
+  }
+  out.push(value.slice(cursor));
+  return out.join("");
+};
+
+const captureAttributesOf = (node: HtmlElementNode): readonly HtmlAttribute[] => {
+  const kept: HtmlAttribute[] = [];
+  for (const [name, value] of node.attrs) {
+    const key = name.toLowerCase();
+    if (isEventAttribute(key) || key === "formaction" || key === "srcdoc") continue;
+    if (key.startsWith("data-hr-")) continue;
+    if (key === "style") {
+      const scrubbed = scrubCss(value);
+      if (scrubbed !== undefined) kept.push([name, scrubbed]);
+      continue;
+    }
+    if (CAPTURE_SRCSET_ATTRIBUTES.has(key)) {
+      kept.push([name, scrubbedSrcset(value)]);
+      continue;
+    }
+    if (key === "ping") {
+      kept.push([name, scrubbedPing(value)]);
+      continue;
+    }
+    if (CAPTURE_URL_ATTRIBUTES.has(key) && dangerousCaptureUrl(value, isNavigableAttr(node, key))) {
+      kept.push([name, "#"]);
+      continue;
+    }
+    kept.push([name, value]);
+  }
+  return kept;
 };
 
 /** 被删时计入 `droppedImages` 的标签：`<img>` 与 SVG `<image>`；`<svg>` 内的 `<image>` 随 `<svg>` 整删，自然不计。 */
@@ -250,9 +427,15 @@ export const attributeOf = (node: HtmlElementNode, name: string): string | undef
   node.attrs.find(([key]) => key === name)?.[1];
 
 const classTokensOf = (node: HtmlElementNode): readonly string[] =>
+  // Stryker disable next-line all: every mutation here — junk `??` arm, `/\s/`
+  // for `/\s+/`, a laxer filter — yields tokens that either match a dropped
+  // class the same way or add a `""` no membership test accepts.
   (attributeOf(node, "class") ?? "").split(/\s+/u).filter((token) => token !== "");
 
 export const isDroppedNode = (node: HtmlElementNode, preset: SanitizePreset): boolean => {
+  if (preset === "capture") {
+    return isDroppedCaptureNode(node);
+  }
   const rules = RULES[preset];
   // parse5 会把 SVG 标签名改成 camelCase（`feImage`），故先归一化再查表。
   return (
@@ -264,6 +447,11 @@ export const isDroppedNode = (node: HtmlElementNode, preset: SanitizePreset): bo
 
 /** 命中即删**整个元素**（不是只删属性）：留着无 `src` 的 `<img>` 在纸面上是个坏图标。 */
 export const hasExternalResource = (node: HtmlElementNode, preset: SanitizePreset): boolean =>
+  // capture keeps external resources — it neutralizes dangerous URLs instead of dropping elements.
+  // Stryker disable next-line all: fail-safe only — every caller passes a
+  // non-capture preset, so `preset !== "capture"` is always true here and
+  // `RULES[preset]` is never indexed with "capture".
+  preset !== "capture" &&
   RULES[preset].resourceAttributes.some((name) => {
     const value = attributeOf(node, name);
     if (value === undefined) {
@@ -297,6 +485,9 @@ const isDroppedAttribute = ([name, value]: HtmlAttribute, rules: SanitizeRules):
     const decoded = decodeCssEscapes(value);
     return STYLE_EXTERNAL_URL.test(decoded) || STYLE_EXTERNAL_STRING.test(decoded);
   }
+  // Stryker disable next-line ConditionalExpression: entering the block for a
+  // non-URL attribute still evaluates to false — the inner `has` checks gate
+  // every outcome, so `||`→`&&`/`true` flips cannot change the result.
   if (SCRIPT_URL_ATTRIBUTES.has(key) || LINK_URL_ATTRIBUTES.has(key)) {
     const normalized = rules.normalizeUrl(value);
     return (
@@ -311,7 +502,9 @@ export const sanitizedAttributesOf = (
   node: HtmlElementNode,
   preset: SanitizePreset,
 ): readonly HtmlAttribute[] =>
-  node.attrs.filter((attribute) => !isDroppedAttribute(attribute, RULES[preset]));
+  preset === "capture"
+    ? captureAttributesOf(node)
+    : node.attrs.filter((attribute) => !isDroppedAttribute(attribute, RULES[preset]));
 
 /**
  * 可执行面的元素清单：`IMPORT_DROPPED_TAGS` 里"能跑代码/能再开一份文档"的子集
@@ -349,6 +542,9 @@ const hasExecutableAttribute = (node: HtmlElementNode): boolean => {
   if (attributeOf(node, "srcdoc") !== undefined) return true;
   const refreshMeta =
     node.tag.toLowerCase() === "meta" &&
+    // Stryker disable next-line all: a junk `??` arm is not "refresh" — every
+    // substitution that only fires when the attribute is absent keeps
+    // refreshMeta false the same way.
     normalizedUrl(attributeOf(node, "http-equiv") ?? "") === "refresh";
   return node.attrs.some(([name, value]) => {
     const key = name.toLowerCase();

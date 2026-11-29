@@ -10,7 +10,7 @@ import {
 } from "./constants";
 import { drainStack } from "./stack";
 
-const escapeText = (value: string): string =>
+export const escapeText = (value: string): string =>
   value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
 /** 属性值只处理 `&` 和 `"`：其余字符在双引号值里是字面量，多转义会破坏往返。 */
