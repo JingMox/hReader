@@ -18,7 +18,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { HrError } from "../../src/hr-error";
 import { nodePatchDeps } from "../../src/io/node-fs";
-import type { PatchDeps } from "../../src/io/ports";
+import type { FileStat, PatchDeps } from "../../src/io/ports";
 import { appendAnnotation, type AnnotationInput } from "../../src/server/annotation";
 import { busy } from "../../src/server/handlers";
 import { defaultHostsOf, hostAllowed } from "../../src/server/auth";
@@ -345,9 +345,18 @@ describe("watcher · 相邻改动不丢", () => {
     // 旧的自写回声窗会把窗口内的别进程写（MCP/CLI）整段吞掉；
     // 现在连续两次改动各自在去抖后都送达，"算不算改"由下游字节 sha 判定。
     const changes: string[] = [];
+    let seen!: () => void;
+    const delivered = new Promise<void>((resolve) => {
+      seen = resolve;
+    });
     let fire: ((event: string, name: string) => void) | undefined;
     const watcher = createWatcher(
-      { onFileChange: (path) => changes.push(path) },
+      {
+        onFileChange: (path) => {
+          changes.push(path);
+          seen();
+        },
+      },
       (_dir, onEvent) => {
         fire = onEvent;
         return watcherLike();
@@ -356,13 +365,9 @@ describe("watcher · 相邻改动不丢", () => {
     watcher.add("/ws", "doc.html");
     fire?.("change", "doc.html");
     fire?.("change", "doc.html");
-    // 去抖是定时器，等"条件成立"而不是固定睡：2s 上限、10ms 间隔。
-    const deadline = Date.now() + 2000;
-    while (Date.now() < deadline && changes.length === 0) {
-      await new Promise((resolve) => {
-        setTimeout(resolve, 10);
-      });
-    }
+    // The debounce is a timer — wait on the observable first delivery, not a
+    // wall-clock deadline; vitest's testTimeout is the only bound.
+    await delivered;
     try {
       expect(changes).toEqual(["/ws/doc.html"]);
     } finally {
@@ -373,28 +378,48 @@ describe("watcher · 相邻改动不丢", () => {
 
 /**
  * Runtime over the injected event source, with the hub's ring exposed for counting.
- * The file-level emit is driven by hand, so the "echo read the new bytes before
- * noteWrite ran" interleaving is replayed exactly instead of relying on load.
+ * Every mount's emit is collected and `fire` broadcasts to all of them — the same
+ * fan-out a real fs gives (each mount filters by its own scope), so whichever order
+ * the mounts land in, a named file still reaches its watcher. `next` resolves on the
+ * ring's next event of a type: waits are observable, never wall-clock.
  */
 const echoHarnessOf = (
   workspace: string,
   home: string,
+  patch: PatchDeps = nodePatchDeps,
 ): {
   readonly runtime: Runtime;
   readonly hub: Hub;
   readonly ring: EventRing;
   readonly fire: (event: string, name: string | undefined) => void;
+  readonly next: (type: string) => Promise<SseEvent>;
 } => {
-  let emitFile: ((event: string, name: string | undefined) => void) | undefined;
-  const watch: WatchFn = (_dir, emit, options) => {
-    if (!options.recursive) emitFile = emit;
+  const emits: ((event: string, name: string | undefined) => void)[] = [];
+  const watch: WatchFn = (_dir, emit) => {
+    emits.push(emit);
     return { close: () => undefined };
   };
-  const ring = createEventRing(8);
+  const inner = createEventRing(8);
+  const waiters: { readonly type: string; readonly resolve: (event: SseEvent) => void }[] = [];
+  const ring: EventRing = {
+    push: (type, payload) => {
+      const event = inner.push(type, payload);
+      for (let i = waiters.length - 1; i >= 0; i -= 1) {
+        const waiter = waiters[i];
+        if (waiter?.type === type) {
+          waiters.splice(i, 1);
+          waiter.resolve(event);
+        }
+      }
+      return event;
+    },
+    since: (lastId) => inner.since(lastId),
+    newest: () => inner.newest(),
+  };
   const hub = createHub({ ring, heartbeatMs: 60_000 });
   const runtime = createRuntime(
     { workspace, docId: "doc.html", bodyMs: 1_000, home },
-    { patch: nodePatchDeps, style: nodeStyleDeps(workspace), watch },
+    { patch, style: nodeStyleDeps(workspace), watch },
     hub,
   );
   return {
@@ -402,8 +427,12 @@ const echoHarnessOf = (
     hub,
     ring,
     fire: (event, name) => {
-      emitFile?.(event, name);
+      for (const emit of emits) emit(event, name);
     },
+    next: (type) =>
+      new Promise<SseEvent>((resolve) => {
+        waiters.push({ type, resolve });
+      }),
   };
 };
 
@@ -413,7 +442,7 @@ describe("runtime · self-write echo winning the noteWrite race", () => {
     const home = root("hr-echo-home-");
     const file = join(workspace, "doc.html");
     writeFileSync(file, DOC, "utf8");
-    const { runtime, hub, ring, fire } = echoHarnessOf(workspace, home);
+    const { runtime, hub, ring, fire, next } = echoHarnessOf(workspace, home);
     try {
       const target = await runtime.remember("doc.html");
       // Between patchFile's disk write and noteWrite sits a real async window
@@ -422,17 +451,11 @@ describe("runtime · self-write echo winning the noteWrite race", () => {
       // announces the revision before the write path can — replayed here by hand.
       writeFileSync(file, DOC.replace("正文一", "回声一"), "utf8");
       const revision = revisionOf(readFileSync(file));
+      const echo = next("doc.changed");
       fire("change", "doc.html");
-      const deadline = Date.now() + 3_000;
-      while (
-        !ring.since(0).events.some((event) => event.type === "doc.changed") &&
-        Date.now() < deadline
-      ) {
-        await new Promise((resolve) => {
-          setTimeout(resolve, 10);
-        });
-      }
-      // The echo must have published by now; only then is the race replayed.
+      // The echo must publish before the race is replayed; the observable frame
+      // itself is the wait, and vitest's testTimeout is the only bound.
+      await echo;
       expect(ring.since(0).events.some((event) => event.type === "doc.changed")).toBe(true);
       // The write path completes — nothing was announced when this write began,
       // so the second argument stays omitted; the window-bounded dedupe still sees
@@ -520,6 +543,47 @@ describe("runtime · self-write echo winning the noteWrite race", () => {
       const events = ring.since(0).events;
       expect(events.filter((event) => event.type === "doc.annotations")).toHaveLength(1);
       expect(events.filter((event) => event.type === "doc.changed")).toHaveLength(0);
+    } finally {
+      runtime.close();
+      hub.close();
+    }
+  });
+
+  it("should still publish library and doc events when the meta table read never resolves", async () => {
+    // A wedged store read (blocked device, stuck fs) must not hold the library
+    // watch hostage: mounts and doc.changed / library.changed route around the
+    // store chain entirely. The meta file-mount waits on the seed, so only the
+    // store events go dark — asserted implicitly by no doc.meta arriving.
+    const workspace = root("hr-echo-ws-");
+    const home = root("hr-echo-home-");
+    const file = join(workspace, "doc.html");
+    writeFileSync(file, DOC, "utf8");
+    writeFileSync(join(workspace, "other.html"), DOC, "utf8");
+    const metaTable = join(".hreader", "meta.json");
+    const hung: PatchDeps = {
+      ...nodePatchDeps,
+      fs: {
+        ...nodePatchDeps.fs,
+        lstat: (path) =>
+          path.endsWith(metaTable)
+            ? new Promise<FileStat>(() => {})
+            : nodePatchDeps.fs.lstat(path),
+      },
+    };
+    const { runtime, hub, ring, fire, next } = echoHarnessOf(workspace, home, hung);
+    try {
+      await runtime.remember("doc.html");
+      writeFileSync(file, DOC.replace("正文一", "回声一"), "utf8");
+      const docChanged = next("doc.changed");
+      const libraryChanged = next("library.changed");
+      fire("change", "doc.html");
+      fire("change", "other.html");
+      await Promise.all([docChanged, libraryChanged]);
+
+      const events = ring.since(0).events;
+      expect(events.filter((event) => event.type === "doc.changed")).toHaveLength(1);
+      expect(events.filter((event) => event.type === "library.changed")).toHaveLength(1);
+      expect(events.filter((event) => event.type === "doc.meta")).toHaveLength(0);
     } finally {
       runtime.close();
       hub.close();
