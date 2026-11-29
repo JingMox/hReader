@@ -225,7 +225,22 @@ export type Intent =
       readonly query: string;
       /** Absent `--limit` stays `undefined` — core's default applies; this layer invents none. */
       readonly limit: number | undefined;
-    } & Common);
+    } & Common)
+  | {
+      readonly kind: "nativeHost";
+      /**
+       * stdout is a native-messaging frame channel, so this intent never carries the
+       * `--json` envelope path — the literal `false` keeps `run.ts`'s shared
+       * destructure compiling while pinning error output to stderr.
+       */
+      readonly json: false;
+      /**
+       * The caller origin Chrome appends as argv (e.g. `chrome-extension://<id>/`),
+       * verbatim; `undefined` when invoked without one — the protocol layer refuses
+       * either way, this layer only captures it.
+       */
+      readonly origin: string | undefined;
+    };
 
 export type ParsedArgs =
   | { readonly ok: true; readonly intent: Intent }

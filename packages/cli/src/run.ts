@@ -14,6 +14,7 @@ import { checkCommand } from "./commands/check";
 import { exportPrintCommand } from "./commands/export-print";
 import { importDocCommand } from "./commands/import";
 import { metaCommand } from "./commands/meta";
+import { nativeHostCommand } from "./commands/native-host";
 import { newDocCommand } from "./commands/new";
 import { normalizeCommand } from "./commands/normalize";
 import { outlineCommand } from "./commands/outline";
@@ -62,6 +63,8 @@ export interface CliIo {
   /** The parent pid at startup: **required**, only `main.ts` can capture it before the first `await` (a `?? process.ppid` fallback would write the "read late" bug back in). */
   readonly launchParentPid: number;
   readonly home?: string;
+  /** `hr native-host`'s frame source: stdin as a byte stream (`process.stdin` at the boundary). Distinct from `readStdin`, which buffers the whole stream for `--html-stdin`. */
+  readonly stdinStream?: AsyncIterable<Uint8Array>;
 }
 
 /** stdin decoded fine but is empty: a usage error (not core's `invalid_fragment`). */
@@ -228,7 +231,16 @@ const configHomeOf = (io: CliIo): string => {
 
 /** `env`/`stop`/`home`/the stdout extras are optional on `CliIo`; normalizing into `ResolvedIo` spares downstream commands the null checks (`stop` never resolving is deliberate). */
 type ResolvedIo = CliIo &
-  Required<Pick<CliIo, "env" | "stop" | "home" | "stdoutBytes" | "isStdoutTty">>;
+  Required<Pick<CliIo, "env" | "stop" | "home" | "stdoutBytes" | "isStdoutTty" | "stdinStream">>;
+
+/** `native-host` without a wired stdin = a peer that already closed: EOF on the first read, clean exit. */
+const EMPTY_STDIN: AsyncIterable<Uint8Array> = {
+  [Symbol.asyncIterator]: () => ({
+    next: (): Promise<IteratorResult<Uint8Array>> =>
+      Promise.resolve({ done: true, value: undefined }),
+  }),
+};
+
 const resolvedIoOf = (io: CliIo): ResolvedIo => ({
   ...io,
   env: io.env ?? {},
@@ -236,6 +248,7 @@ const resolvedIoOf = (io: CliIo): ResolvedIo => ({
   home: configHomeOf(io),
   stdoutBytes: io.stdoutBytes ?? (() => undefined),
   isStdoutTty: io.isStdoutTty ?? false,
+  stdinStream: io.stdinStream ?? EMPTY_STDIN,
 });
 
 /** Only serve uses `--home`; the default location is already normalized by `resolvedIoOf`. */
@@ -409,7 +422,22 @@ type RemainingKind =
   | "styleExtract"
   | "normalize"
   | "style"
-  | "import";
+  | "import"
+  | "nativeHost";
+
+/** `hr native-host` lives entirely off injected io: frames on the byte channels, config under `io.home`. */
+const runNativeHost = (
+  io: ResolvedIo,
+  intent: Extract<Runnable, { kind: "nativeHost" }>,
+): Promise<string> =>
+  nativeHostCommand({
+    origin: intent.origin,
+    stdin: io.stdinStream,
+    stdoutBytes: io.stdoutBytes,
+    home: io.home,
+    cwd: io.cwd,
+    diagnose: io.stderr,
+  });
 
 /** The other half all need io (or take the write path): two segments each holding half — cyclomatic complexity stays flat as commands are added. */
 const runRemaining = async (
@@ -434,6 +462,7 @@ const runRemaining = async (
   if (intent.kind === "undo") return runUndo(intent, io.cwd);
   if (intent.kind === "import") return runImport(intent, io);
   if (intent.kind === "styleExtract") return runExtract(intent, io);
+  if (intent.kind === "nativeHost") return runNativeHost(io, intent);
   return runPatch(intent, io);
 };
 
@@ -511,6 +540,7 @@ const usageFailure = (message: string, topic: CommandName | undefined, io: CliIo
 const topicOf = (kind: Runnable["kind"]): CommandName => {
   if (kind === "styleExtract") return "style";
   if (kind.startsWith("template")) return "template";
+  if (kind === "nativeHost") return "native-host";
   return kind.startsWith("annotations") ? "annotations" : (kind as CommandName);
 };
 

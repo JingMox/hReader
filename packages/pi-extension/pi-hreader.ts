@@ -447,7 +447,10 @@ export const ERROR_TEXTS: Readonly<Record<string, string>> = {
   unknown_template: "没有这个模板",
   invalid_template: "模板损坏或不合法",
   target_moved: "块地址已失效（目标块被移动/编辑/删除），重新 list 取新地址",
+  not_configured: "浏览器宿主未登记（先跑 hr install-browser-host --workspace 登记）",
   too_large: "抓取的页面超过大小或资源数量上限",
+  unknown_origin: "调用方扩展不在允许列表里",
+  unknown_type: "不认识的宿主消息类型",
 };
 
 export const errorTextOf = (code: string, detail?: string): string => {

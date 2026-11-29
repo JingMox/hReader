@@ -19,6 +19,7 @@ export const COMMAND_NAMES = [
   "annotations",
   "meta",
   "search",
+  "native-host",
 ] as const;
 
 export type CommandName = (typeof COMMAND_NAMES)[number];
@@ -61,6 +62,7 @@ const SYNOPSIS = [
   "hr annotations migrate <file> [--json]",
   "hr meta <file> [--tag <t>]... [--untag <t>]... [--source-url <u> | --clear-source-url] [--json]",
   "hr search <query> [--limit <n>] [--json]",
+  "hr native-host (由 Chrome/Edge 原生消息拉起，勿手跑)",
   "hr --help | hr <cmd> --help",
 ];
 
@@ -317,6 +319,15 @@ const SECTIONS: Readonly<Record<CommandName, readonly string[]>> = {
     "  人读输出每条一行：<path> [文档|批注 <id>] 摘录；",
     "  JSON 时为 { results: [{path, title, kind, annotationId, score, snippet, highlights}],",
     "  total, combine, truncated, diagnostics }（annotationId 只在批注命中时给出）。",
+  ],
+  "native-host": [
+    "用法：hr native-host（由浏览器按 allowed_origins 拉起，stdin/stdout 走原生消息帧）",
+    "",
+    "  浏览器扩展的本地宿主：stdin/stdout 只走「4 字节小端长度 + UTF-8 JSON」帧，",
+    "  诊断全部走 stderr（有界、不带本机路径）。消息：hello / listTargets / capture。",
+    "  调用方来源必须是 ~/.hreader/browser-host.json 允许列表里的扩展来源，",
+    "  否则直接拒绝（unknown_origin）。EOF 退出 0；帧损坏/超大给一条错误帧后退出。",
+    "  别手跑：没有 allowed_origins 里的来源 argv，它会立刻拒绝。",
   ],
 };
 

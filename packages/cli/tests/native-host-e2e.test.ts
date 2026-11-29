@@ -1,0 +1,411 @@
+// This layer drives the REAL spawned CLI over REAL stdio: `hr native-host`
+// gets framed bytes on stdin and must answer with nothing-but-frames on
+// stdout. The host config is written directly under a per-test HREADER_HOME
+// so no real home or browser dir is ever touched.
+
+import { spawn } from "node:child_process";
+import {
+  chmodSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+
+import { describe, expect, it } from "vitest";
+
+import { assertNoHostPaths } from "../../../tests/adversarial/no-host-paths.ts";
+import { EXTENSION_ORIGIN } from "../src/native-host/extension-id";
+import { fieldOf, listOf, MAIN, TIMEOUT_MS, withTempDir } from "./harness";
+
+const bytes = (text: string): Uint8Array => new TextEncoder().encode(text);
+
+const frameOf = (message: unknown, raw?: string): Uint8Array => {
+  const body = raw === undefined ? bytes(JSON.stringify(message)) : bytes(raw);
+  const frame = new Uint8Array(4 + body.byteLength);
+  new DataView(frame.buffer).setUint32(0, body.byteLength, true);
+  frame.set(body, 4);
+  return frame;
+};
+
+const concatBytes = (chunks: readonly Uint8Array[]): Uint8Array => {
+  const out = new Uint8Array(chunks.reduce((sum, c) => sum + c.byteLength, 0));
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+};
+
+interface CliBytesResult {
+  readonly code: number | null;
+  /** stdout verbatim — frame headers contain arbitrary bytes; utf8-decoding them (runCli) corrupts offsets. */
+  readonly stdoutBytes: Buffer;
+  readonly stderr: string;
+}
+
+/** `runCli` collects stdout as utf8 text — fine for line output, lossy for binary frames. This variant keeps the raw bytes. */
+const runCliBytes = async (
+  args: readonly string[],
+  options: {
+    readonly cwd?: string;
+    readonly env?: Readonly<Record<string, string>>;
+    readonly stdin?: Uint8Array;
+  },
+): Promise<CliBytesResult> =>
+  new Promise<CliBytesResult>((resolve, reject) => {
+    const child = spawn(process.execPath, ["--experimental-strip-types", MAIN, ...args], {
+      cwd: options.cwd,
+      env: { ...process.env, ...options.env },
+      stdio: [options.stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"],
+    });
+    const out: Buffer[] = [];
+    let stderr = "";
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      reject(new Error(`CLI subprocess did not exit: ${args.join(" ")}`));
+    }, TIMEOUT_MS);
+    child.stdout?.on("data", (chunk: Buffer) => out.push(chunk));
+    child.stderr?.setEncoding("utf8");
+    child.stderr?.on("data", (chunk: string) => {
+      stderr += chunk;
+    });
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolve({ code, stdoutBytes: Buffer.concat(out), stderr });
+    });
+    if (options.stdin !== undefined && child.stdin !== null) child.stdin.end(options.stdin);
+  });
+
+/** Walk every frame on stdout; a stray non-frame byte throws here, failing the case loudly. */
+const framesIn = (raw: Buffer): unknown[] => {
+  const out: unknown[] = [];
+  let offset = 0;
+  while (offset < raw.byteLength) {
+    const length = raw.readUInt32LE(offset);
+    out.push(JSON.parse(raw.subarray(offset + 4, offset + 4 + length).toString("utf8")));
+    offset += 4 + length;
+  }
+  return out;
+};
+
+const hostHomeOf = (home: string): { readonly config: string; readonly launcher: string } => ({
+  config: join(home, ".hreader", "browser-host.json"),
+  launcher: join(
+    home,
+    ".hreader",
+    "native-host",
+    process.platform === "win32" ? "hr-native-host.cmd" : "hr-native-host.sh",
+  ),
+});
+
+const serve = async (
+  workspaceDir: string,
+  home: string,
+  messages: readonly Uint8Array[],
+  origin: string = EXTENSION_ORIGIN,
+): Promise<{
+  readonly code: number | null;
+  readonly frames: unknown[];
+  readonly stderr: string;
+}> => {
+  const result = await runCliBytes(["native-host", origin], {
+    cwd: workspaceDir,
+    env: { HREADER_HOME: home },
+    stdin: concatBytes(messages),
+  });
+  return { code: result.code, frames: framesIn(result.stdoutBytes), stderr: result.stderr };
+};
+
+describe("hr native-host over real stdio", () => {
+  const withHost = async (
+    run: (ctx: { workspace: string; home: string }) => Promise<void>,
+  ): Promise<void> => {
+    await withTempDir(async (workspace) => {
+      await withTempDir(async (home) => {
+        // The workspace registry `hr install-browser-host` would write — seeded
+        // directly so this layer needs no install path.
+        mkdirSync(join(home, ".hreader"), { recursive: true });
+        writeFileSync(
+          hostHomeOf(home).config,
+          JSON.stringify({
+            version: 1,
+            workspaces: [
+              {
+                id: "ws",
+                path: realpathSync(workspace),
+                realPath: realpathSync(workspace),
+                label: "ws",
+              },
+            ],
+            defaultWorkspaceId: "ws",
+          }),
+          // Owner-only, matching what the installer writes — the load path refuses wider modes.
+          { mode: 0o600 },
+        );
+        await run({ workspace, home });
+      });
+    });
+  };
+
+  it("should answer hello then exit 0 on EOF", async () => {
+    await withHost(async ({ workspace, home }) => {
+      const result = await serve(workspace, home, [frameOf({ type: "hello" })]);
+      expect(result.code).toBe(0);
+      expect(result.frames).toEqual([
+        { ok: true, protocol: 1, capabilities: { capture: true, listTargets: true } },
+      ]);
+      expect(result.stderr).toBe("");
+    });
+  });
+
+  it("should exit 0 silently on immediate EOF", async () => {
+    await withHost(async ({ workspace, home }) => {
+      const result = await serve(workspace, home, []);
+      expect(result.code).toBe(0);
+      expect(result.frames).toEqual([]);
+    });
+  });
+
+  it("should round-trip a capture onto the real disk", async () => {
+    await withHost(async ({ workspace, home }) => {
+      mkdirSync(join(workspace, "clips"));
+      const result = await serve(workspace, home, [
+        frameOf({
+          type: "capture",
+          dir: "clips",
+          title: "Spawned Page",
+          html: '<p onclick="x()">hi<script>bad()</script></p>',
+          sourceUrl: "https://example.com/a",
+          assets: [{ path: "img/p.png", bytes: Buffer.from("PNG!").toString("base64") }],
+        }),
+      ]);
+      expect(result.code).toBe(0);
+      expect(result.frames).toEqual([{ ok: true, path: "clips/spawned-page/index.html" }]);
+      const stored = readFileSync(join(workspace, "clips", "spawned-page", "index.html"), "utf8");
+      expect(stored).not.toContain("<script");
+      expect(stored).not.toContain("onclick");
+      expect(
+        readFileSync(join(workspace, "clips", "spawned-page", "assets", "img", "p.png"), "utf8"),
+      ).toBe("PNG!");
+      assertNoHostPaths(result.stderr, [workspace, home]);
+    });
+  });
+
+  it("should answer listTargets with the workspace tree, dirs only", async () => {
+    await withHost(async ({ workspace, home }) => {
+      mkdirSync(join(workspace, "alpha", "nested"), { recursive: true });
+      writeFileSync(join(workspace, "top.txt"), "x");
+      const result = await serve(workspace, home, [frameOf({ type: "listTargets" })]);
+      expect(result.code).toBe(0);
+      const workspaces = listOf(fieldOf(result.frames[0], "workspaces"));
+      expect(workspaces.length).toBe(1);
+      const dirs = listOf(fieldOf(workspaces[0], "dirs"));
+      const names = dirs.map((dir) => fieldOf(dir, "name"));
+      expect(names).toEqual(["alpha"]);
+      expect(names).not.toContain("top.txt");
+      expect(names).not.toContain(".hreader");
+      assertNoHostPaths(JSON.stringify(result.frames), [workspace, home]);
+    });
+  });
+
+  it("should serve sequential requests in order", async () => {
+    await withHost(async ({ workspace, home }) => {
+      const result = await serve(workspace, home, [
+        frameOf({ type: "hello" }),
+        frameOf({ type: "listTargets" }),
+        frameOf({ type: "hello" }),
+      ]);
+      expect(result.code).toBe(0);
+      expect(result.frames.length).toBe(3);
+      expect(fieldOf(result.frames[0], "protocol")).toBe(1);
+      expect(fieldOf(result.frames[2], "protocol")).toBe(1);
+    });
+  });
+
+  it("should refuse an unlisted origin with one frame then exit 1", async () => {
+    await withHost(async ({ workspace, home }) => {
+      const result = await serve(
+        workspace,
+        home,
+        [frameOf({ type: "hello" })],
+        "chrome-extension://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/",
+      );
+      expect(result.code).toBe(1);
+      expect(result.frames).toEqual([
+        { ok: false, code: "unknown_origin", message: expect.any(String) as string },
+      ]);
+      expect(result.stderr.length).toBeLessThan(4096);
+      assertNoHostPaths(result.stderr, [workspace, home]);
+    });
+  });
+
+  it("should answer a capture for an unregistered workspace with not_configured", async () => {
+    await withHost(async ({ workspace, home }) => {
+      const result = await serve(workspace, home, [
+        frameOf({ type: "capture", workspace: "ghost", html: "<p>x</p>" }),
+      ]);
+      expect(result.code).toBe(0);
+      expect(result.frames).toEqual([
+        { ok: false, code: "not_configured", message: expect.any(String) as string },
+      ]);
+    });
+  });
+
+  it("should answer invalid JSON with one error frame and exit cleanly", async () => {
+    await withHost(async ({ workspace, home }) => {
+      const result = await serve(workspace, home, [frameOf(null, "{not json")]);
+      expect(result.code).toBe(0);
+      expect(result.frames).toEqual([
+        { ok: false, code: "invalid_payload", message: expect.any(String) as string },
+      ]);
+      expect(result.stderr.length).toBeLessThan(4096);
+    });
+  });
+
+  it("should answer an overlong frame header with too_large and exit cleanly", async () => {
+    await withHost(async ({ workspace, home }) => {
+      const header = new Uint8Array(4);
+      new DataView(header.buffer).setUint32(0, 64 * 1024 * 1024 + 1, true);
+      const result = await serve(workspace, home, [header]);
+      expect(result.code).toBe(0);
+      expect(result.frames).toEqual([
+        { ok: false, code: "too_large", message: expect.any(String) as string },
+      ]);
+      expect(result.stderr.length).toBeLessThan(4096);
+    });
+  });
+
+  it("should answer a mid-frame EOF with one error frame and exit cleanly", async () => {
+    await withHost(async ({ workspace, home }) => {
+      const header = new Uint8Array(4);
+      new DataView(header.buffer).setUint32(0, 50, true);
+      const result = await serve(workspace, home, [concatBytes([header, bytes("{}")])]);
+      expect(result.code).toBe(0);
+      expect(result.frames).toEqual([
+        { ok: false, code: "invalid_payload", message: expect.any(String) as string },
+      ]);
+    });
+  });
+
+  it("should answer an unknown message type and keep serving", async () => {
+    await withHost(async ({ workspace, home }) => {
+      const result = await serve(workspace, home, [
+        frameOf({ type: "nope" }),
+        frameOf({ type: "hello" }),
+      ]);
+      expect(result.code).toBe(0);
+      expect(fieldOf(result.frames[0], "code")).toBe("unknown_type");
+      expect(fieldOf(result.frames[1], "ok")).toBe(true);
+    });
+  });
+
+  it("should answer not_configured with one frame and exit 1 when no registry exists", async () => {
+    await withTempDir(async (workspace) => {
+      await withTempDir(async (home) => {
+        const result = await serve(workspace, home, [frameOf({ type: "hello" })]);
+        expect(result.code).toBe(1);
+        expect(result.frames).toEqual([
+          { ok: false, code: "not_configured", message: expect.any(String) as string },
+        ]);
+      });
+    });
+  });
+
+  it("should refuse a hostile capture dir without leaking the workspace path", async () => {
+    await withHost(async ({ workspace, home }) => {
+      const result = await serve(workspace, home, [
+        frameOf({ type: "capture", dir: "../escape", html: "<p>x</p>" }),
+      ]);
+      expect(result.code).toBe(0);
+      expect(fieldOf(result.frames[0], "ok")).toBe(false);
+      const message = String(fieldOf(result.frames[0], "message"));
+      expect(message).not.toContain(workspace);
+      assertNoHostPaths(message, [workspace, home]);
+      assertNoHostPaths(result.stderr, [workspace, home]);
+    });
+  });
+
+  it("should refuse a capture when the registered root was swapped to a symlink", async () => {
+    await withTempDir(async (outside) => {
+      writeFileSync(join(outside, "keep.txt"), "untouched");
+      await withHost(async ({ workspace, home }) => {
+        // Post-registration swap: real dir out, same-named symlink to outside in.
+        rmSync(workspace, { recursive: true, force: true });
+        symlinkSync(outside, workspace);
+        const result = await serve(workspace, home, [
+          frameOf({ type: "capture", dir: "docs", title: "X", html: "<p>x</p>" }),
+        ]);
+        expect(result.code).toBe(0);
+        expect(result.frames).toEqual([
+          { ok: false, code: "not_configured", message: expect.any(String) as string },
+        ]);
+      });
+      // The outside directory must be byte-identical: nothing landed there.
+      expect(readdirSync(outside).sort()).toEqual(["keep.txt"]);
+      expect(readFileSync(join(outside, "keep.txt"), "utf8")).toBe("untouched");
+    });
+  });
+
+  it("should refuse a capture when the registered root was renamed and repointed", async () => {
+    await withTempDir(async (root) => {
+      await withTempDir(async (home) => {
+        const a = join(root, "a");
+        const b = join(root, "b");
+        const ws = join(a, "ws");
+        mkdirSync(join(b, "ws"), { recursive: true });
+        mkdirSync(ws, { recursive: true });
+        mkdirSync(join(home, ".hreader"), { recursive: true });
+        writeFileSync(
+          hostHomeOf(home).config,
+          JSON.stringify({
+            version: 1,
+            workspaces: [
+              { id: "ws", path: realpathSync(ws), realPath: realpathSync(ws), label: "ws" },
+            ],
+            defaultWorkspaceId: "ws",
+          }),
+          { mode: 0o600 },
+        );
+        // Rename the registered root away, then make its old name a link to a
+        // different real dir: same path text, different resolution.
+        renameSync(a, join(root, "a-renamed"));
+        symlinkSync(b, a);
+        const result = await serve(ws, home, [
+          frameOf({ type: "capture", dir: "docs", title: "X", html: "<p>x</p>" }),
+        ]);
+        expect(result.code).toBe(0);
+        expect(result.frames).toEqual([
+          { ok: false, code: "not_configured", message: expect.any(String) as string },
+        ]);
+        // Neither the repointed target nor the renamed-away root saw a write.
+        expect(readdirSync(join(b, "ws"))).toEqual([]);
+        expect(readdirSync(join(root, "a-renamed", "ws"))).toEqual([]);
+      });
+    });
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "should refuse a world-writable registry with one frame and exit 1",
+    async () => {
+      await withHost(async ({ workspace, home }) => {
+        chmodSync(hostHomeOf(home).config, 0o666);
+        const result = await serve(workspace, home, [frameOf({ type: "hello" })]);
+        expect(result.code).toBe(1);
+        expect(result.frames).toEqual([
+          { ok: false, code: "not_configured", message: expect.any(String) as string },
+        ]);
+      });
+    },
+  );
+});

@@ -8,6 +8,8 @@ export interface FileStat {
   readonly size: number;
   /** 完整 `st_mode`（含文件类型位）；缺省 = 该 fs 不提供，调用方不得因此改权。 */
   readonly mode?: number;
+  /** Owner uid (POSIX stat); absent = the fs doesn't report ownership — callers must not invent it. */
+  readonly uid?: number;
 }
 
 export interface OpenFile {
@@ -40,6 +42,12 @@ export interface FileSystem {
    * 真实实现委托 write-file-atomic；workspace 安全复核在调用方（atomic.ts）。
    */
   readonly writeFileAtomic: (path: string, data: Uint8Array) => Promise<void>;
+  /**
+   * `chmod(2)` permission bits. Optional: an fs without it leaves files at their
+   * creation mode — callers that need a mode must treat a missing chmod as
+   * "not applied", never as proof of the target mode.
+   */
+  readonly chmod?: (path: string, mode: number) => Promise<void>;
 }
 
 export interface Clock {

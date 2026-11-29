@@ -20,8 +20,12 @@ export type ServerCode = Exclude<
   | "render_empty"
   | "unknown_template"
   | "invalid_template"
-  // Capture writer's cap refusal: raised by `writeCapture` callers — the HTTP layer has no capture route.
+  // Native-host capture codes: `hr native-host`/`install-browser-host` and the capture writer
+  // only — the HTTP layer has no native-messaging route.
   | "too_large"
+  | "not_configured"
+  | "unknown_origin"
+  | "unknown_type"
 >;
 
 /** 客户端专用的码：HTTP 层永不抛它们，也不会为它们分配状态码。 */
@@ -36,8 +40,12 @@ const CLIENT_ONLY_CODES: ReadonlySet<HrErrorCode> = new Set<HrErrorCode>([
   "render_empty",
   "unknown_template",
   "invalid_template",
-  // Capture writer's cap refusal: only `writeCapture` callers raise it — the HTTP daemon never does.
+  // Native-host capture codes: raised only by `hr native-host`/`install-browser-host` and the
+  // capture writer — the HTTP daemon never throws them, so they get no status.
   "too_large",
+  "not_configured",
+  "unknown_origin",
+  "unknown_type",
 ]);
 
 /** 类型守卫：`Set.has` 不缩窄联合类型，而 `statusOf` / 响应体都要缩窄后的码。 */

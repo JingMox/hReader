@@ -59,8 +59,13 @@ export type HrErrorCode =
   // path landed on no block and no unique same-fingerprint match exists (moved, deleted or
   // duplicated). Re-listing mints a fresh address, so it stays in the business-refusal tier
   | "target_moved"
-  // Capture surface: the byte/asset cap a `writeCapture` input may not exceed
-  | "too_large";
+  // Capture surface: `too_large` is the byte/asset/frame cap; the last three are the native
+  // host's protocol refusals — a missing/corrupt host config, a caller origin outside the
+  // allowed list, and a message `type` the protocol doesn't define
+  | "too_large"
+  | "not_configured"
+  | "unknown_origin"
+  | "unknown_type";
 
 /**
  * `invalid_selector` 有两种成因（文法不合法 / 选择器命中多个可寻址元素），

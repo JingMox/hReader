@@ -51,6 +51,8 @@ const code = await run(process.argv.slice(2), {
     process.stderr.write(text);
   },
   readStdin,
+  // `hr native-host`'s frame channel: the raw stream, not `readStdin`'s buffer-everything variant.
+  stdinStream: process.stdin,
   debug: process.env["HR_DEBUG"] === "1",
   env: process.env,
   stop,
