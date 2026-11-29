@@ -15,7 +15,16 @@ import { parseHtml } from "../../src/html/parse";
 import type { HtmlElementNode, HtmlNode } from "../../src/html/constants";
 import { HOSTILE_FILENAMES, HOSTILE_PATHS } from "../../../../tests/adversarial/paths.ts";
 import { codeOfAsync, systemError } from "../io/harness";
-import { assetOf, leftoversOf, metaDocsOf, pathsOf, rigOf, WS, type CaptureRig } from "./harness";
+import {
+  assetOf,
+  bytesOf,
+  leftoversOf,
+  metaDocsOf,
+  pathsOf,
+  rigOf,
+  WS,
+  type CaptureRig,
+} from "./harness";
 
 const run = (rig: CaptureRig, over: Partial<WriteCaptureInput> = {}) =>
   writeCapture(
@@ -351,7 +360,140 @@ describe("writeCapture · workspace + slug edges", () => {
     const rig = rigOf();
     // The matched ENOENT hides WS from the walk; "/" itself misses on the fake too,
     // so the chain ends only when dirname stops changing — and creating "/" is refused.
-    rig.fake.fail("lstat", systemError("ENOENT"), (path) => path === WS);
+    // Armed inside the walk (the root check's own lstat must pass first).
+    rig.fake.once(
+      "lstat",
+      (path) => path === `${WS}/new`,
+      () => {
+        rig.fake.fail("lstat", systemError("ENOENT"), (path) => path === WS);
+      },
+    );
     expect(await codeOfAsync(() => run(rig, { dir: "new" }))).toBe("path_outside_workspace");
+  });
+});
+
+describe("writeCapture · workspace root integrity", () => {
+  it("should refuse a symlinked workspace root without following it", async () => {
+    const rig = rigOf();
+    rig.fake.state.dirs.delete(WS);
+    rig.fake.state.dirs.add("/outside");
+    rig.fake.state.links.set(WS, "/outside");
+    const before = pathsOf(rig.fake);
+    expect(await codeOfAsync(() => run(rig))).toBe("not_a_file");
+    expect(leftoversOf(rig.fake, before)).toEqual([]);
+  });
+
+  it("should refuse a workspace root that is a plain file", async () => {
+    const rig = rigOf();
+    rig.fake.state.dirs.delete(WS);
+    rig.fake.state.files.set(WS, bytesOf("x"));
+    expect(await codeOfAsync(() => run(rig))).toBe("not_a_file");
+  });
+
+  it("should refuse a workspace root swapped to a symlink under the lock", async () => {
+    const rig = rigOf();
+    rig.fake.state.dirs.add("/outside");
+    // The swap lands between resolveDir's pre-lock check and the re-check under
+    // the lock — the hook fires while the lock acquire reads its .lock payload.
+    rig.fake.once(
+      "readFile",
+      (path) => path.endsWith(".lock"),
+      () => {
+        rig.fake.state.dirs.delete(WS);
+        rig.fake.state.links.set(WS, "/outside");
+      },
+    );
+    expect(await codeOfAsync(() => run(rig))).toBe("not_a_file");
+    expect(rig.fake.state.dirs.has("/outside/docs")).toBe(false);
+  });
+
+  it("should refuse a workspace root whose realpath changes under the lock", async () => {
+    const rig = rigOf();
+    const root = "/top/ws";
+    rig.fake.state.dirs.add("/top");
+    rig.fake.state.dirs.add(root);
+    rig.fake.state.dirs.add("/b");
+    rig.fake.state.dirs.add("/b/ws");
+    // Ancestor swap: /top becomes a link to /b, so /top/ws now resolves to /b/ws.
+    rig.fake.once(
+      "readFile",
+      (path) => path.endsWith(".lock"),
+      () => {
+        rig.fake.state.dirs.delete("/top");
+        rig.fake.state.links.set("/top", "/b");
+      },
+    );
+    expect(await codeOfAsync(() => run(rig, { workspaceRoot: root }))).toBe("not_a_file");
+    expect(rig.fake.state.dirs.has("/b/ws/docs")).toBe(false);
+  });
+
+  it("should refuse a workspace root deleted under the lock", async () => {
+    const rig = rigOf();
+    rig.fake.once(
+      "readFile",
+      (path) => path.endsWith(".lock"),
+      () => {
+        rig.fake.state.dirs.delete(WS);
+      },
+    );
+    expect(await codeOfAsync(() => run(rig))).toBe("not_a_file");
+  });
+
+  it("should map a realpath fault under the lock to io_failure", async () => {
+    const rig = rigOf();
+    rig.fake.once(
+      "readFile",
+      (path) => path.endsWith(".lock"),
+      () => {
+        rig.fake.fail("realpath", systemError("EIO"), (path) => path === WS);
+      },
+    );
+    expect(await codeOfAsync(() => run(rig))).toBe("io_failure");
+  });
+});
+
+describe("writeCapture · echoed inputs are bounded", () => {
+  /* eslint-disable-next-line no-control-regex -- the assertion pattern deliberately matches controls. */
+  const CONTROL_CHARS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u;
+
+  it("should bound a refused dir echo to 80 code points and strip control chars", async () => {
+    const rig = rigOf();
+    const dir = `${"x".repeat(200)}\u001b[2J\u0007`;
+    let message = "";
+    try {
+      await run(rig, { dir });
+    } catch (error: unknown) {
+      message = (error as Error).message;
+    }
+    expect(message).toContain("…");
+    expect(message).not.toContain("\u001b");
+    expect(message).not.toContain("\u0007");
+    expect(message).toContain("x".repeat(80));
+    expect(message).not.toContain("x".repeat(81));
+    expect(CONTROL_CHARS.test(message)).toBe(false);
+  });
+
+  it("should strip control chars in a refused asset-path echo", async () => {
+    const rig = rigOf();
+    let message = "";
+    try {
+      await run(rig, { assets: [assetOf(`../evil\u202e\u001b.png`)] });
+    } catch (error: unknown) {
+      message = (error as Error).message;
+    }
+    expect(message).toContain("../evil");
+    expect(CONTROL_CHARS.test(message)).toBe(false);
+  });
+
+  it("should strip control chars in a duplicated asset-path echo", async () => {
+    const rig = rigOf();
+    let message = "";
+    try {
+      await run(rig, { assets: [assetOf(`a\u202e.png`), assetOf(`a\u202e.png`)] });
+    } catch (error: unknown) {
+      message = (error as Error).message;
+    }
+    expect(message).toContain("资源路径重复");
+    expect(CONTROL_CHARS.test(message)).toBe(false);
   });
 });

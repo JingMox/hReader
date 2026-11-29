@@ -40,6 +40,7 @@ const EXECUTABLE_TAGS = new Set([
   "animate",
   "set",
   "foreignobject",
+  "isindex",
 ]);
 
 const DANGEROUS_URL = /^\s*(?:javascript|vbscript|data):/iu;
@@ -104,6 +105,13 @@ describe("sanitizeCaptureHtml", () => {
     );
     const p = parseElements(out).find((el) => el.tag === "p");
     expect(p?.attrs.map(([name]) => name)).toEqual(["id"]);
+  });
+
+  it("should drop <isindex> whole — its action URL is a script surface", () => {
+    const out = sanitizeCaptureHtml(`<p>x</p><isindex action="javascript:alert(1)">`);
+    expect(parseElements(out).map((el) => el.tag)).not.toContain("isindex");
+    expect(out).not.toContain("javascript:");
+    expect(out).toContain("<p");
   });
 
   it("should tolerate malformed markup and still strip executable content", () => {

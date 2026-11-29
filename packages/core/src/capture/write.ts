@@ -17,14 +17,26 @@ import { sha1Hex } from "../io/digest";
 import { codeOf, failureOf, isMissing, rmdirQuiet, unlinkQuiet } from "../io/errors";
 import { runLocked } from "../io/lock";
 import { isInsideOrSelf, realpathOfAncestor } from "../io/paths";
-import type { PatchDeps } from "../io/ports";
+import type { FileStat, PatchDeps } from "../io/ports";
 import { setDocMeta } from "../ops/doc-meta-ops";
+import { cutAtCodePoint } from "../text/truncate";
 import { CAPTURE_LIMITS, type WriteCaptureInput, type WriteCaptureResult } from "./contracts";
 import { sanitizeCaptureHtml } from "./sanitize";
 import { slugOf } from "./slug";
 
 /** hreader's own store root: a `dir` that resolves into it is refused (matches `resolveTarget`'s gate). */
 const STORE_DIR = ".hreader";
+
+/** A caller string inside an error message is scrubbed and capped: hostile input must not repaint a terminal or write a novel into stderr/frames. */
+const ECHO_MAX_CODEPOINTS = 80;
+/* eslint-disable-next-line no-control-regex -- the scrub deliberately matches control characters. */
+const ECHO_CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/gu;
+
+const echoOf = (value: string): string => {
+  const scrubbed = value.replace(ECHO_CONTROL, "");
+  const cut = cutAtCodePoint(scrubbed, ECHO_MAX_CODEPOINTS);
+  return JSON.stringify(cut === scrubbed ? cut : `${cut}…`);
+};
 
 /**
  * `dir` segments are deliberately far stricter than POSIX needs: every corpus
@@ -39,7 +51,7 @@ const DIR_SEGMENT = /^[A-Za-z0-9_-]+(?: [A-Za-z0-9_-]+)*$/u;
 const invalidDir = (dir: string): HrError =>
   new HrError(
     "invalid_input",
-    `dir 不合法：${JSON.stringify(dir)}（只允许字母/数字/_/-/内部空格的分段，最多 ${String(CAPTURE_LIMITS.dirSegments)} 段）`,
+    `dir 不合法：${echoOf(dir)}（只允许字母/数字/_/-/内部空格的分段，最多 ${String(CAPTURE_LIMITS.dirSegments)} 段）`,
   );
 
 /** `""`/`"."` mean the workspace root; anything else must be clean segments, bounded in count and length. */
@@ -62,7 +74,7 @@ const dirSegmentsOf = (dir: string): readonly string[] | undefined => {
 const invalidAssetPath = (path: string): HrError =>
   new HrError(
     "invalid_input",
-    `资源路径不合法：${JSON.stringify(path)}（必须是相对 POSIX 路径，无 .. / 绝对路径 / 反斜杠 / NUL，≤${String(CAPTURE_LIMITS.assetPathBytes)} 字节）`,
+    `资源路径不合法：${echoOf(path)}（必须是相对 POSIX 路径，无 .. / 绝对路径 / 反斜杠 / NUL，≤${String(CAPTURE_LIMITS.assetPathBytes)} 字节）`,
   );
 
 /**
@@ -87,9 +99,51 @@ interface ResolvedDir {
   readonly dirAbs: string;
   /** POSIX `dir` relative to the real workspace root; `""` for the root itself. */
   readonly dirRel: string;
+  /** The workspace's lexical absolute path (for the under-lock re-check). */
+  readonly workspaceAbs: string;
   /** The workspace's real path. */
   readonly workspace: string;
 }
+
+/**
+ * The workspace root must stay a real directory — lstat it so a symlinked or
+ * file-shaped root fails closed (realpath alone would silently follow a swap).
+ * When `expectedReal` is given, the root's realpath must still match the one
+ * the containment proofs were built on: an ancestor swapped under the lock
+ * changes that value even though the path text is unchanged.
+ */
+const assertRealWorkspaceDir = async (
+  workspaceAbs: string,
+  deps: PatchDeps,
+  expectedReal?: string,
+): Promise<void> => {
+  let stat: FileStat;
+  try {
+    stat = await deps.fs.lstat(workspaceAbs);
+  } catch (error: unknown) {
+    throw failureOf("检查 workspace 根", workspaceAbs, error);
+  }
+  if (stat.isSymbolicLink() || stat.isFile()) {
+    throw new HrError(
+      "not_a_file",
+      `workspace 根必须是真实目录（不接受符号链接或文件）：${workspaceAbs}`,
+    );
+  }
+  if (expectedReal !== undefined) {
+    let realNow: string;
+    try {
+      realNow = await deps.fs.realpath(workspaceAbs);
+    } catch (error: unknown) {
+      throw failureOf("realpath", workspaceAbs, error);
+    }
+    if (realNow !== expectedReal) {
+      throw new HrError(
+        "not_a_file",
+        `workspace 根的真实路径已变化（疑似被替换）：${workspaceAbs}`,
+      );
+    }
+  }
+};
 
 /**
  * The lexical gates ran before this, so the only way out is a symlink on the
@@ -104,12 +158,16 @@ const resolveDir = async (
   deps: PatchDeps,
 ): Promise<ResolvedDir> => {
   if (!isAbsolute(input.workspaceRoot)) {
-    throw new HrError("invalid_input", `workspaceRoot 必须是绝对路径：${input.workspaceRoot}`);
+    throw new HrError(
+      "invalid_input",
+      `workspaceRoot 必须是绝对路径：${echoOf(input.workspaceRoot)}`,
+    );
   }
   if (input.workspaceRoot.includes("\0")) {
     throw new HrError("invalid_request", "workspaceRoot 不能含 NUL 字节");
   }
   const workspaceAbs = resolve(input.workspaceRoot);
+  await assertRealWorkspaceDir(workspaceAbs, deps);
   let workspaceReal: string;
   try {
     workspaceReal = await deps.fs.realpath(workspaceAbs);
@@ -119,14 +177,17 @@ const resolveDir = async (
   const lexical = join(workspaceAbs, ...segments);
   const ancestor = await realpathOfAncestor(deps.fs, lexical);
   if (!isInsideOrSelf(workspaceReal, ancestor.real)) {
-    throw new HrError("path_outside_workspace", `dir 真实路径落在 workspace 外：${input.dir}`);
+    throw new HrError(
+      "path_outside_workspace",
+      `dir 真实路径落在 workspace 外：${echoOf(input.dir)}`,
+    );
   }
   const dirAbs = join(ancestor.real, ...ancestor.tail);
   const dirRel = relative(workspaceReal, dirAbs).split(sep).join("/");
   if (dirRel === STORE_DIR || dirRel.startsWith(`${STORE_DIR}/`)) {
-    throw new HrError("path_outside_workspace", `dir 落在 .hreader 内部：${input.dir}`);
+    throw new HrError("path_outside_workspace", `dir 落在 .hreader 内部：${echoOf(input.dir)}`);
   }
-  return { dirAbs, dirRel, workspace: workspaceReal };
+  return { dirAbs, dirRel, workspaceAbs, workspace: workspaceReal };
 };
 
 /** Which dirs on `dir`'s chain are absent — deepest-first, stopping at the first existing ancestor (same walk as `createFromTemplate`). */
@@ -269,7 +330,7 @@ export const writeCapture = async (
   const seenPaths = new Set<string>();
   const planned = input.assets.map((asset) => {
     if (seenPaths.has(asset.path)) {
-      throw new HrError("invalid_input", `资源路径重复：${JSON.stringify(asset.path)}`);
+      throw new HrError("invalid_input", `资源路径重复：${echoOf(asset.path)}`);
     }
     seenPaths.add(asset.path);
     const segments = assetSegmentsOf(asset.path);
@@ -298,6 +359,9 @@ export const writeCapture = async (
   const createdFiles: string[] = [];
   try {
     const landing = await runLocked({ lockPath }, deps, options, async () => {
+      // Re-check under the lock: a root swapped between resolveDir and the lock
+      // acquire must not redirect any mkdir/create below.
+      await assertRealWorkspaceDir(resolved.workspaceAbs, deps, resolved.workspace);
       const claimed = await claimSlugDir(
         resolved,
         slug,

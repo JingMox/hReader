@@ -4,7 +4,15 @@
 // kernel-enforced exclusive create), and the realpath gates a fake fs cannot
 // model — a symlinked dir escaping the workspace, and a file where a dir must be.
 
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -51,6 +59,7 @@ const EXECUTABLE_TAGS = new Set([
   "discard",
   "mpath",
   "foreignobject",
+  "isindex",
 ]);
 
 const DANGEROUS_URL = /^\s*(?:javascript|vbscript|data):/iu;
@@ -191,6 +200,35 @@ describe("writeCapture · real filesystem", () => {
       ).toBe("invalid_input");
       mkdirSync(join(workspace, ".hreader"), { recursive: true });
       expect(existsSync(join(workspace, ".hreader", "x"))).toBe(false);
+    });
+  });
+
+  it("should refuse a workspace root swapped to a symlink pointing outside and write nothing", async () => {
+    await withWorkspace(async (outsideRaw) => {
+      const outside = await realDirOf(outsideRaw);
+      writeFileSync(join(outside, "keep.txt"), "untouched");
+      await withWorkspace(async (workspace) => {
+        // Post-registration swap: the real dir goes away, a same-named symlink
+        // to the outside dir takes its place.
+        rmSync(workspace, { recursive: true, force: true });
+        symlinkSync(outside, workspace);
+        const code = await codeOfAsync(() =>
+          writeCapture(
+            {
+              workspaceRoot: workspace,
+              dir: "docs",
+              title: "X",
+              html: "<p>x</p>",
+              assets: [],
+            },
+            nodePatchDeps,
+          ),
+        );
+        expect(code).toBe("not_a_file");
+      });
+      // The outside directory must be byte-identical: seeded file intact, no capture dirs.
+      expect(readdirSync(outside).sort()).toEqual(["keep.txt"]);
+      expect(readFileSync(join(outside, "keep.txt"), "utf8")).toBe("untouched");
     });
   });
 });

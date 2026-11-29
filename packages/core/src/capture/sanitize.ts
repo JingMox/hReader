@@ -22,6 +22,13 @@ const scrubbedLeaf = (node: HtmlNode): HtmlNode | undefined =>
   node.kind === "text" || node.kind === "doctype" ? node : undefined;
 
 /**
+ * Capture-only drops on top of the import preset: `<isindex>` reaches this
+ * parser as a real element and its `action` URL is a script surface no
+ * attribute filter can cover — the whole element goes.
+ */
+const CAPTURE_DROPPED_TAGS: ReadonlySet<string> = new Set(["isindex"]);
+
+/**
  * Rebuild the parsed tree bottom-up without recursion — a hostile page nests
  * thousands deep and a recursive walk would die on the call stack, so each
  * node is pushed twice (open + close) and the close frame assembles from the
@@ -39,7 +46,10 @@ const scrubbedTree = (root: HtmlNode): HtmlNode => {
     if (!frame.closing) {
       const node = frame.node;
       if (node.kind === "element" || node.kind === "document") {
-        if (node.kind === "element" && isDroppedNode(node, "import")) {
+        if (
+          node.kind === "element" &&
+          (isDroppedNode(node, "import") || CAPTURE_DROPPED_TAGS.has(node.tag.toLowerCase()))
+        ) {
           results.set(node, undefined);
           continue;
         }
