@@ -13,6 +13,7 @@ import { serializeDocMetaFile, type DocMetaRecord } from "../../src/docmeta";
 import { encodeUtf8 } from "../../src/io/bytes";
 import { sha1Hex, sha256Hex } from "../../src/io/digest";
 import type { ResolvedTarget } from "../../src/io/paths";
+import type { FileSystem } from "../../src/io/ports";
 import type { Reply } from "../../src/server/contracts";
 import { createEventRing, type EventRing } from "../../src/server/event-ring";
 import type { Written } from "../../src/server/handlers";
@@ -291,6 +292,36 @@ describe("createStoreWatch · sidecar reconcile", () => {
     expect(ring.since(0).events).toEqual([]);
   });
 
+  it("publishes nothing for a file whose declared path does not hash to its name", async () => {
+    // The filename is the docId binding: <sha1 of the relative path>.json. A file
+    // named for a.html that declares path:"b.html" belongs to another document —
+    // parseSidecarFile reads the same mismatch as corruption.
+    const { fs, ring, stores } = setup({});
+    const path = sidecarPathOf("a.html");
+    fs.state.files.set(path, encodeUtf8(sidecarTextOf("b.html", "n")));
+    await stores.onSidecarFile(path);
+    expect(ring.since(0).events).toEqual([]);
+    // Repaired to declare the path its name binds: the changed bytes publish a.html.
+    fs.state.files.set(path, encodeUtf8(sidecarTextOf("a.html", "n")));
+    await stores.onSidecarFile(path);
+    expect(docIds(ring, "doc.annotations")).toEqual(["a.html"]);
+  });
+
+  it("seeds sidecar fingerprints: a no-op rewrite of a pre-existing file stays silent", async () => {
+    const { ring, stores } = setup(seed("doc.html"));
+    await stores.seed();
+    await stores.onSidecarFile(sidecarPathOf("doc.html"));
+    expect(ring.since(0).events).toEqual([]);
+  });
+
+  it("seeds sidecar fingerprints: deleting a seeded file publishes its learned docId", async () => {
+    const { fs, ring, stores } = setup(seed("doc.html"));
+    await stores.seed();
+    fs.state.files.delete(sidecarPathOf("doc.html"));
+    await stores.onSidecarFile(sidecarPathOf("doc.html"));
+    expect(docIds(ring, "doc.annotations")).toEqual(["doc.html"]);
+  });
+
   it("stays silent when the file declares no usable path field", async () => {
     const { fs, ring, stores } = setup({});
     const path = sidecarPathOf("doc.html");
@@ -371,5 +402,106 @@ describe("createStoreWatch · sidecar reconcile", () => {
     fs.state.files.set(path, encodeUtf8(sidecarTextOf("doc.html", "changed")));
     await stores.onSidecarFile(path);
     expect(docIds(ring, "doc.annotations")).toEqual(["doc.html"]);
+  });
+});
+
+describe("createStoreWatch · reconcile vs noteWritten interleave", () => {
+  /**
+   * A readFile on `path` that, once `arm` has run, parks its next call after
+   * capturing bytes: it resolves when `open` fires; later calls pass through.
+   * `parked` resolves when the reconcile is actually sitting inside the read —
+   * the deterministic point where noteWritten can interleave.
+   */
+  const parkedReadOf = (
+    fs: FakeFs,
+    path: string,
+  ): {
+    readonly port: FileSystem;
+    readonly parked: Promise<void>;
+    readonly arm: () => void;
+    readonly open: () => void;
+  } => {
+    let gate: Promise<void> | undefined;
+    let open: (() => void) | undefined;
+    let parked: (() => void) | undefined;
+    const parkedPromise = new Promise<void>((resolve) => {
+      parked = resolve;
+    });
+    return {
+      parked: parkedPromise,
+      arm: () => {
+        gate = new Promise<void>((resolve) => {
+          open = () => {
+            gate = undefined;
+            resolve();
+          };
+        });
+      },
+      open: () => open?.(),
+      port: {
+        ...fs.port,
+        readFile: (entry) => {
+          if (entry === path && gate !== undefined) {
+            const held = gate;
+            const bytes = fs.port.readFile(entry); // pre-commit bytes, captured now
+            parked?.();
+            return held.then(() => bytes);
+          }
+          return fs.port.readFile(entry);
+        },
+      },
+    };
+  };
+
+  const rigWith = (port: FileSystem): { ring: EventRing; stores: StoreWatch } => {
+    const ring = createEventRing(64);
+    const hub = createHub({ ring, heartbeatMs: 60_000 });
+    return {
+      ring,
+      stores: createStoreWatch({
+        deps: depsOf(port, { now: () => new Date("2024-01-01T00:00:00Z") }, () => Promise.resolve()),
+        hub,
+        root: () => WS,
+      }),
+    };
+  };
+
+  it("discards a meta reconcile that raced noteWritten and re-reads once", async () => {
+    const fs = fakeFs({ [META_PATH]: tableOf({ "doc.html": ["old"] }) });
+    const { port, parked, arm, open } = parkedReadOf(fs, META_PATH);
+    const { ring, stores } = rigWith(port);
+    await stores.seed();
+    arm();
+
+    const pending = stores.onMetaFile();
+    await parked;
+    // The HTTP write commits and folds while the echo's read is still parked with
+    // pre-commit bytes: applying them would publish a spurious frame and roll the
+    // snapshot back over the fold.
+    fs.state.files.set(META_PATH, encodeUtf8(tableOf({ "doc.html": ["http"] })));
+    stores.noteWritten(written({ meta: { tags: ["http"] } satisfies DocMetaRecord }));
+    open();
+    await pending;
+
+    expect(ring.since(0).events).toEqual([]);
+  });
+
+  it("discards a sidecar reconcile that raced noteWritten and re-reads once", async () => {
+    const path = sidecarPathOf("doc.html");
+    const fs = fakeFs({ [path]: sidecarTextOf("doc.html", "one") });
+    const { port, parked, arm, open } = parkedReadOf(fs, path);
+    const { ring, stores } = rigWith(port);
+    await stores.seed();
+    arm();
+
+    const pending = stores.onSidecarFile(path);
+    await parked;
+    const bytes = encodeUtf8(sidecarTextOf("doc.html", "two"));
+    fs.state.files.set(path, bytes);
+    stores.noteWritten(written({ sidecarRevision: sha256Hex(bytes) }));
+    open();
+    await pending;
+
+    expect(ring.since(0).events).toEqual([]);
   });
 });
