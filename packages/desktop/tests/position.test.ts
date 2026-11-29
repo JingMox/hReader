@@ -101,6 +101,13 @@ const seedEntry = (win: HrdWindow, ws: string, docId: string, value: string): vo
   win.localStorage.setItem(posKey(ws, docId), value);
 };
 
+/** Render a managed block into #hr-doc and take the commit-time class snapshot. */
+const fillManagedDoc = (s: Sandbox): void => {
+  mustGet(s.document, "#hr-doc").innerHTML =
+    '<article data-hr-id="doc"><p data-hr-id="b1">text</p></article>';
+  s.hrd.snapshotDocClass();
+};
+
 describe("scroll saves", () => {
   it("should debounce N scroll events into one write scheduled at 300ms", () => {
     const s = createSandbox({ ctx: { docId: "doc.html" } });
@@ -316,7 +323,15 @@ describe("restore on render", () => {
 
 describe("framed documents", () => {
   it("should never save or restore for a foreign document and leave the iframe untouched", () => {
-    const s = createSandbox({ ctx: { docId: "foreign.html" }, html: FRAMED_HTML });
+    const s = createSandbox({
+      ctx: { docId: "foreign.html" },
+      html: FRAMED_HTML,
+      beforeLoad: (win) => {
+        // A stale key from before the fail-closed gate is deleted the moment the
+        // framed mount commits — boot already ran that cleanup here.
+        seedEntry(win, WS, "foreign.html", JSON.stringify({ y: 777, h: 5000, at: 1 }));
+      },
+    });
     fakeSchedule(s.window);
     const canvas = canvasOf(s);
     setMetrics(canvas, 5000, 800);
@@ -327,7 +342,6 @@ describe("framed documents", () => {
     const sandboxBefore = frame.getAttribute("sandbox");
     const srcBefore = frame.getAttribute("src");
 
-    seedEntry(s.window, WS, "foreign.html", JSON.stringify({ y: 777, h: 5000, at: 1 }));
     s.hrd.bridgeNavigate("/open?doc=other.html");
     Object.defineProperty(s.document, "visibilityState", {
       value: "hidden",
@@ -338,13 +352,69 @@ describe("framed documents", () => {
     s.hrd.saveReadingPosition();
     s.hrd.restoreReadingPosition();
 
-    // The seeded entry stays (nothing wrote over or past it) and no restore ran.
-    expect(posKeys(s.window)).toEqual([posKey(WS, "foreign.html")]);
-    expect(posEntry(s.window, WS, "foreign.html")).toEqual({ y: 777, h: 5000, at: 1 });
+    // The stale key was cleaned at mount and nothing new was ever written.
+    expect(posKeys(s.window)).toEqual([]);
     expect(canvas.scrollTop).toBe(900);
     expect(frame.getAttribute("sandbox")).toBe(sandboxBefore);
     expect(frame.getAttribute("src")).toBe(srcBefore);
     expect(frame.getAttribute("srcdoc")).toBeNull();
+    s.dispose();
+  });
+
+  it("should write nothing when visibility hides the page before the framed mount commits", () => {
+    // The race the verifier measured (~83ms after commit): mountForeign has not
+    // set data-hr-doc yet, so the DOM looks like an unmanaged shell — the old
+    // gate read that as "managed" and leaked hrd_pos_<ws>_foreign.pdf.
+    const s = createSandbox({ ctx: { docId: "foreign.pdf" }, html: EMPTY_DOC_HTML });
+    const canvas = canvasOf(s);
+    setMetrics(canvas, 600, 600);
+    Object.defineProperty(s.document, "visibilityState", {
+      value: "hidden",
+      configurable: true,
+    });
+    s.document.dispatchEvent(new s.window.Event("visibilitychange"));
+    s.window.dispatchEvent(new s.window.Event("pagehide"));
+    s.hrd.saveReadingPosition();
+    expect(posKeys(s.window)).toEqual([]);
+    s.dispose();
+  });
+
+  it("should write nothing on pagehide after framed teardown cleared the marker", () => {
+    // The second race: the app's destroy removes data-hr-doc (foreign.ts) before
+    // our pagehide listener runs — the marker-less document must still read framed.
+    const s = createSandbox({ ctx: { docId: "foreign.pdf" }, html: FRAMED_HTML });
+    const canvas = canvasOf(s);
+    setMetrics(canvas, 600, 600);
+    mustGet(s.document, "#hr-root").removeAttribute("data-hr-doc");
+    s.window.dispatchEvent(new s.window.Event("pagehide"));
+    s.hrd.saveReadingPosition();
+    expect(posKeys(s.window)).toEqual([]);
+    s.dispose();
+  });
+
+  it("should delete a leaked key the moment the framed mount commits", async () => {
+    const s = createSandbox({
+      ctx: { docId: "foreign.pdf" },
+      html: EMPTY_DOC_HTML,
+      beforeLoad: (win) => {
+        seedEntry(win, WS, "foreign.pdf", JSON.stringify({ y: 10, h: 600, at: 1 }));
+      },
+    });
+    mustGet(s.document, "#hr-root").setAttribute("data-hr-doc", "framed");
+    await vi.waitFor(() => {
+      expect(posKeys(s.window)).toEqual([]);
+    });
+    s.dispose();
+  });
+
+  it("should not mark a document managed from an error page's text content", () => {
+    // reportFailure writes plain text into #hr-doc — text children are not a
+    // managed render and must not flip the classification.
+    const s = createSandbox({ ctx: { docId: "foreign.pdf" }, html: EMPTY_DOC_HTML });
+    mustGet(s.document, "#hr-doc").textContent = "打开失败：404";
+    s.hrd.snapshotDocClass();
+    s.hrd.saveReadingPosition();
+    expect(posKeys(s.window)).toEqual([]);
     s.dispose();
   });
 });
@@ -354,10 +424,13 @@ describe("storage keys", () => {
     const s = createSandbox({ ctx: { docId: "doc.html" }, html: EMPTY_DOC_HTML });
     const canvas = canvasOf(s);
     setMetrics(canvas, 4000, 800);
+    fillManagedDoc(s);
 
     canvas.scrollTop = 111;
     s.hrd.saveReadingPosition();
+    // A real doc switch is a page load: the second doc gets its own snapshot.
     s.hrd.state.ctx.docId = "other.html";
+    s.hrd.state["posManagedDoc"] = "other.html";
     canvas.scrollTop = 222;
     s.hrd.saveReadingPosition();
     expect(posKeys(s.window).sort()).toEqual([posKey(WS, "doc.html"), posKey(WS, "other.html")]);
@@ -392,12 +465,12 @@ describe("storage keys", () => {
       const s = createSandbox({ ctx: { docId }, html: EMPTY_DOC_HTML });
       const canvas = canvasOf(s);
       setMetrics(canvas, 4000, 800);
+      fillManagedDoc(s);
       canvas.scrollTop = 321;
       s.hrd.saveReadingPosition();
       expect(s.window.localStorage.getItem(posKey(WS, docId))).not.toBeNull();
 
       canvas.scrollTop = 0;
-      mustGet(s.document, "#hr-doc").innerHTML = "<p>x</p>";
       s.hrd.restoreReadingPosition();
       expect(canvas.scrollTop).toBe(321);
       s.dispose();

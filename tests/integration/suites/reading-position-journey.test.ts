@@ -84,6 +84,19 @@ describe.skipIf(skip !== undefined)("reading-position-journey", () => {
       `<!doctype html><html><head><title>other</title></head><body><article data-hr-id="doc"><p data-hr-id="o1">other</p></article></body></html>`,
       "utf8",
     );
+    // Zero articles → foreign; one article without data-hr-id → normalizable.
+    // Both mount the framed shell — the classification the position gate must
+    // fail closed against.
+    writeFileSync(
+      join(home.ws, "foreign.html"),
+      `<!doctype html><html><head><title>foreign</title></head><body><h1>Foreign</h1><p>no article anywhere</p></body></html>`,
+      "utf8",
+    );
+    writeFileSync(
+      join(home.ws, "normalizable.html"),
+      `<!doctype html><html><head><title>normalizable</title></head><body><article><p>needs normalize</p></article></body></html>`,
+      "utf8",
+    );
     daemon = await startServe({ file: "long.html", workspace: home.ws, home: home.home });
     browser = await launchBrowser();
   }, 60_000);
@@ -162,5 +175,41 @@ describe.skipIf(skip !== undefined)("reading-position-journey", () => {
 
     const errors = page.consoleErrors().filter((e) => !e.includes("hr-desktop.local"));
     assertEq(errors.length, 0, `page errors during the journey: ${errors.join(" | ")}`);
+  });
+
+  // The framed-leak regression: both save-time windows where the marker is
+  // absent (pre-mount visibilitychange→hidden, post-teardown pagehide) must
+  // stay closed. Each round navigates away from a foreign doc and a
+  // normalizable doc; the framed-commit attribute is the only wait condition.
+  test("should never write an hrd_pos_* key for framed documents across three runs", async () => {
+    const page = await browser.open(daemon.url);
+    await page.onNewDocument(initScript(ctxOf()));
+    const framedCommitted = `document.getElementById("hr-root").getAttribute("data-hr-doc") === "framed"`;
+    const leakedCount = (docId: string): string =>
+      `(() => {
+        let n = 0;
+        for (let i = 0; i < localStorage.length; i += 1) {
+          const k = localStorage.key(i);
+          if (k && k.startsWith("hrd_pos_") && k.endsWith("_" + ${JSON.stringify(docId)})) n += 1;
+        }
+        return n;
+      })()`;
+    for (let round = 1; round <= 3; round += 1) {
+      for (const doc of ["foreign.html", "normalizable.html"]) {
+        await page.navigate(docUrl(daemon.port, doc));
+        const framed = await page.wait(framedCommitted, 15_000);
+        assert(
+          framed === true,
+          `round ${String(round)}: the framed shell never committed for ${doc}`,
+        );
+        // Leaving the doc exercises the real unload path — visibilitychange and
+        // pagehide around the app's own teardown.
+        await page.navigate(docUrl(daemon.port, "long.html"));
+        const back = await page.wait(DOC_RENDERED, 15_000);
+        assert(back === true, `round ${String(round)}: managed doc did not render after ${doc}`);
+        const leaked = await page.eval(leakedCount(doc));
+        assertEq(leaked, 0, `round ${String(round)}: a position key leaked for ${doc}`);
+      }
+    }
   });
 });

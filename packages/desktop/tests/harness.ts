@@ -206,6 +206,7 @@ export interface Hrd {
   schedulePositionSave: () => void;
   restoreReadingPosition: () => void;
   wireReadingPosition: () => void;
+  snapshotDocClass: () => void;
   [key: string]: unknown;
 }
 

@@ -189,11 +189,34 @@ function posSchedule(run, ms) {
   return () => window.clearTimeout(id);
 }
 
+// The framed marker is unreliable at save time: mountForeign sets
+// data-hr-doc late (async boot) and destroy clears it early, so both the
+// visibilitychange→hidden window (~80ms after commit) and the post-teardown
+// pagehide see a marker-less DOM. The classification is therefore snapshotted
+// only at commit moments — this function — and every gate reads the snapshot,
+// never the live DOM. Positive managed evidence is `#hr-doc` holding rendered
+// elements: the framed shell never paints there and an error page's
+// textContent is not a render.
+function snapshotDocClass() {
+  const root = document.getElementById("hr-root");
+  if (!root) return;
+  const docId = hrd.currentDocId();
+  if (root.getAttribute("data-hr-doc") === "framed") {
+    hrd.state.posManagedDoc = "";
+    // Defensive cleanup: a key written before this doc was known framed is
+    // stale — delete it at mount-commit.
+    if (docId) hrd.removeStorage(window.localStorage, positionKey(docId));
+    return;
+  }
+  const docEl = document.getElementById("hr-doc");
+  if (docEl && docEl.children.length > 0 && docId) {
+    hrd.state.posManagedDoc = docId;
+  }
+}
+
 function positionDocId() {
   const docId = hrd.currentDocId();
-  if (!docId) return "";
-  const root = document.getElementById("hr-root");
-  if (root && root.getAttribute("data-hr-doc") === "framed") return "";
+  if (!docId || hrd.state.posManagedDoc !== docId) return "";
   return docId;
 }
 
@@ -285,11 +308,12 @@ function schedulePositionSave() {
 // document host first holds rendered blocks — earlier invocations (empty
 // #hr-doc) return without consuming the attempt.
 function restoreReadingPosition() {
+  snapshotDocClass();
   const docId = positionDocId();
   if (!docId || hrd.state.posRestoredDoc === docId) return;
   const docEl = document.getElementById("hr-doc");
   const canvas = document.getElementById("hr-canvas");
-  if (!docEl || !canvas || !docEl.hasChildNodes()) return;
+  if (!docEl || !canvas || docEl.children.length === 0) return;
   hrd.state.posRestoredDoc = docId;
   const saved = readPositionEntry(docId);
   if (!saved) return;
@@ -306,10 +330,25 @@ function wireReadingPosition() {
     canvas.dataset.hrdPosWired = "1";
     canvas.addEventListener("scroll", schedulePositionSave, { passive: true });
   }
+  // The framed shell announces itself by writing data-hr-doc — catching that
+  // attribute flip is the framed-commit signal (set and clear both flow through
+  // here). The initial call covers mounts that completed before wiring.
+  const root = document.getElementById("hr-root");
+  if (root && !root.dataset.hrdPosObserved) {
+    root.dataset.hrdPosObserved = "1";
+    const classObs = new MutationObserver(snapshotDocClass);
+    classObs.observe(root, { attributes: true, attributeFilter: ["data-hr-doc"] });
+    snapshotDocClass();
+  }
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") saveReadingPosition();
   });
-  window.addEventListener("pagehide", saveReadingPosition);
+  window.addEventListener("pagehide", () => {
+    saveReadingPosition();
+    // The snapshot is scoped to this load: clear it so nothing outlives teardown.
+    hrd.state.posManagedDoc = "";
+    hrd.state.posRestoredDoc = "";
+  });
 }
 
 function setupWorkbench() {
@@ -403,12 +442,14 @@ window.__hrDefaultTemplate = (id) => {
 
 hrd.state.posSaveCancel = null;
 hrd.state.posRestoredDoc = "";
+hrd.state.posManagedDoc = "";
 
 Object.assign(hrd, {
   saveReadingPosition,
   schedulePositionSave,
   restoreReadingPosition,
   wireReadingPosition,
+  snapshotDocClass,
 });
 
 if (document.readyState === "loading") {
