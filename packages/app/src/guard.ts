@@ -105,6 +105,30 @@ export const isSearchReply = (value: unknown): value is SearchReply =>
   typeof value["truncated"] === "boolean" &&
   (value["diagnostics"] === undefined || isStringArray(value["diagnostics"]));
 
+/**
+ * `GET`/`POST /api/doc/<id>/meta` read shape (a structural mirror of the server's
+ * `metaBody`: optional fields are always `null`, never `undefined`). The POST reply
+ * adds `changed`/`revision` — the guard tolerates extra keys, so one shape serves both.
+ */
+export interface DocMetaReply {
+  readonly tags: readonly string[];
+  readonly sourceUrl: string | null;
+  readonly createdBy: string | null;
+  readonly savedAt: string | null;
+  readonly diagnostics?: readonly string[];
+}
+
+const isNullableString = (value: unknown): value is string | null =>
+  value === null || typeof value === "string";
+
+export const isDocMetaReply = (value: unknown): value is DocMetaReply =>
+  isRecord(value) &&
+  isStringArray(value["tags"]) &&
+  isNullableString(value["sourceUrl"]) &&
+  isNullableString(value["createdBy"]) &&
+  isNullableString(value["savedAt"]) &&
+  (value["diagnostics"] === undefined || isStringArray(value["diagnostics"]));
+
 /** `GET /api/doc/<id>/notes/<anId>/diff` → 服务端算好的 chunk。 */
 export const isDiffResponse = (
   value: unknown,

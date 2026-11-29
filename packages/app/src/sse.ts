@@ -32,6 +32,7 @@ const NAMED = [
   "library.changed",
   "permissions.changed",
   "doc.annotations",
+  "doc.meta",
 ] as const;
 
 interface SseDeps {

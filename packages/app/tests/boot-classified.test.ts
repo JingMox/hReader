@@ -333,6 +333,50 @@ describe("bootDocument · SSE 与状态", () => {
     expect(lists).toBe(1);
   });
 
+  it("should refetch meta on a doc.meta SSE event for the current foreign doc only", async () => {
+    let fetches = 0;
+    const reply = { tags: ["t"], sourceUrl: null, createdBy: null, savedAt: null };
+    const h = harnessOf(true);
+    const { deps, handlers } = classifiedOf(h, () => foreignInfo, {
+      meta: {
+        fetch: () => {
+          fetches += 1;
+          return Promise.resolve(reply);
+        },
+        post: () => Promise.resolve(reply),
+        // The defined arm of the foreign mount's openExternal spread.
+        openExternal: () => undefined,
+      },
+    });
+    await bootDocument(deps);
+
+    // The panel only fetches while open — a doc.meta for a closed panel costs nothing.
+    handlers.current?.onEvent({ id: 1, type: "doc.meta", payload: { docId: "doc.html" } });
+    await flush();
+    expect(fetches).toBe(0);
+
+    h.fake.fire(`${ROOT} #hr-meta-btn`, "click", {});
+    await flush();
+    expect(fetches).toBe(1);
+
+    handlers.current?.onEvent({ id: 2, type: "doc.meta", payload: { docId: "other.html" } });
+    await flush();
+    expect(fetches).toBe(1);
+    handlers.current?.onEvent({ id: 3, type: "doc.meta", payload: { docId: "doc.html" } });
+    await flush();
+    expect(fetches).toBe(2);
+  });
+
+  it("should write the unavailable hint on the meta button when the meta dep is absent", async () => {
+    const h = harnessOf(true);
+    const { deps } = classifiedOf(h, () => foreignInfo);
+    await bootDocument(deps);
+
+    h.fake.fire(`${ROOT} #hr-meta-btn`, "click", {});
+    await flush();
+    expect(lastText(h, `${ROOT} #hr-hint`)).toBe(COPY.metaUnavailable);
+  });
+
   it("should paint the SSE connection state through the statusbar", async () => {
     const h = harnessOf(true);
     const { deps, handlers } = classifiedOf(h, () => foreignInfo);

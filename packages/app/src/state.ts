@@ -51,6 +51,8 @@ export interface ReaderState extends NoteSlice, DiffSlice {
   readonly focus: boolean;
   readonly conn: ConnState;
   readonly searchOpen: boolean;
+  /** The doc-metadata panel (statusbar info button): same transient kind as `searchOpen`, and the two are mutually exclusive. */
+  readonly metaOpen: boolean;
   readonly themePending: boolean;
   /** 沉浸模式：隐藏全部外壳（横幅/底栏/侧栏），只留阅读面；与演示态相互独立。 */
   readonly immersive: boolean;
@@ -84,6 +86,7 @@ export type ReaderIntent =
   | { readonly kind: "openSidenote"; readonly id: string }
   | { readonly kind: "panelClosed" }
   | { readonly kind: "searchOpened" }
+  | { readonly kind: "metaOpened" }
   | { readonly kind: "conn"; readonly conn: ConnState }
   | { readonly kind: "themeSelected"; readonly theme: string }
   | { readonly kind: "themeSettled"; readonly theme: string; readonly ok: boolean }
@@ -113,6 +116,7 @@ export const initialState = (docId: string, theme: string): ReaderState => ({
   focus: false,
   conn: "connecting",
   searchOpen: false,
+  metaOpen: false,
   themePending: false,
   immersive: false,
   documentHtml: "",
@@ -143,7 +147,11 @@ type IntentOf<K extends ReaderIntent["kind"]> = Extract<ReaderIntent, { kind: K 
 
 type DocIntent = IntentOf<"blocksLoaded"> | IntentOf<"documentChanged"> | IntentOf<"outlineLoaded">;
 type NavIntent = IntentOf<"move"> | IntentOf<"scrollTo"> | IntentOf<"toggleFocus">;
-type PanelIntent = IntentOf<"openSidenote"> | IntentOf<"panelClosed"> | IntentOf<"searchOpened">;
+type PanelIntent =
+  | IntentOf<"openSidenote">
+  | IntentOf<"panelClosed">
+  | IntentOf<"searchOpened">
+  | IntentOf<"metaOpened">;
 
 /** 页表收缩时把演示态收回合法区间：没有页就退出演示（空屏演示比"按了没反应"更糟）。 */
 const presentOfPages = (present: PresentMode, pages: readonly string[]): PresentMode => {
@@ -205,12 +213,16 @@ const reduceNav = (state: ReaderState, intent: NavIntent): ReaderState => {
 };
 
 const reducePanel = (state: ReaderState, intent: PanelIntent): ReaderState => {
+  // Search and meta panels are mutually exclusive — opening one closes the other
+  // (two stacked fixed overlays are unusable).
   if (intent.kind === "searchOpened")
-    return state.searchOpen ? state : { ...state, searchOpen: true };
+    return state.searchOpen ? state : { ...state, searchOpen: true, metaOpen: false };
+  if (intent.kind === "metaOpened")
+    return state.metaOpen ? state : { ...state, metaOpen: true, searchOpen: false };
   if (intent.kind === "panelClosed")
-    return state.panel === "closed" && !state.searchOpen
+    return state.panel === "closed" && !state.searchOpen && !state.metaOpen
       ? state
-      : { ...state, panel: "closed", searchOpen: false };
+      : { ...state, panel: "closed", searchOpen: false, metaOpen: false };
   return state.panel === "sidenote" && state.sidenoteId === intent.id
     ? state
     : withPanel(state, intent.id);
@@ -285,7 +297,10 @@ const isNavIntent = (intent: ReaderIntent): intent is NavIntent =>
   intent.kind === "move" || intent.kind === "scrollTo" || intent.kind === "toggleFocus";
 
 const isPanelIntent = (intent: ReaderIntent): intent is PanelIntent =>
-  intent.kind === "openSidenote" || intent.kind === "panelClosed" || intent.kind === "searchOpened";
+  intent.kind === "openSidenote" ||
+  intent.kind === "panelClosed" ||
+  intent.kind === "searchOpened" ||
+  intent.kind === "metaOpened";
 
 /** 顶层只做"分派到小组"，每个小组的 switch/分支复杂度因此各自可控。 */
 export const reduce = (state: ReaderState, intent: ReaderIntent): ReaderState => {

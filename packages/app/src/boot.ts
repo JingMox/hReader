@@ -9,10 +9,11 @@ import type { ConnState, OutlineNode, ReaderIntent, ReaderState } from "./state.
 import type { Store } from "./store.ts";
 import type { StyleSwitch } from "./style-switch.ts";
 import { changedNodesOf, flashChanged, type Schedule } from "./flash.ts";
-import type { SearchHit, SearchReply } from "./guard.ts";
+import type { DocMetaReply, SearchHit, SearchReply } from "./guard.ts";
 import { mountCanvas } from "./widgets/canvas.ts";
 import type { Widget } from "./widgets/library.ts";
 import { mountLibrary } from "./widgets/library.ts";
+import { mountMeta, type MetaPanel } from "./widgets/meta.ts";
 import { mountSearch } from "./widgets/search.ts";
 import { mountSidenotes } from "./widgets/sidenotes.ts";
 import { mountStatusbar } from "./widgets/statusbar.ts";
@@ -78,6 +79,16 @@ export interface BootDeps {
         readonly fetch: (query: string) => Promise<SearchReply>;
         /** Hit navigation: the browser goes to `/?doc=`, the desktop shell goes through the `/open` bridge (the caller stashes `annotationId` across the page load). */
         readonly navigate: (path: string, annotationId?: string) => void;
+      }
+    | undefined;
+  /** Doc-metadata panel (the statusbar info button): `GET`/`POST /api/doc/<id>/meta` wrappers; absent = the button writes a statusbar hint only. */
+  readonly meta?:
+    | {
+        readonly fetch: () => Promise<DocMetaReply>;
+        /** Delta bodies only (`addTags`/`removeTags`/`sourceUrl`) — a full `tags` list is never sent. */
+        readonly post: (body: Readonly<Record<string, unknown>>) => Promise<DocMetaReply>;
+        /** Desktop-shell external opener (`/open-external` bridge); absent = the link's `_blank` default. */
+        readonly openExternal?: (url: string) => void;
       }
     | undefined;
   /** Annotation id to focus right after boot (read from sessionStorage by `main.ts` after a cross-doc annotation-hit navigation). */
@@ -298,7 +309,12 @@ const sseHandlersOf = (
   deps: BootDeps,
   store: Store,
   pump: (task: () => Promise<void>) => void,
-  hooks: { readonly reload: () => Promise<void>; readonly flash: { stop?: () => void } },
+  hooks: {
+    readonly reload: () => Promise<void>;
+    readonly flash: { stop?: () => void };
+    /** The `doc.meta` exit (the panel only fetches while open); absent = the meta panel is not wired. */
+    readonly meta?: MetaPanel;
+  },
 ): SseHandlers => {
   // 连发 doc.changed 合并：reload 是"全量重取"，排队未跑的那一个一定会取到
   // 最新状态——事件落在已排队段就不再叠泵；落在执行段则新排一个（其变更晚于在途取数）。
@@ -306,6 +322,12 @@ const sseHandlersOf = (
   let reloadQueued = false;
   return {
     onEvent: (event: SseEvent): void => {
+      // `doc.meta` carries only {docId}: refetch only when it names the current doc —
+      // events for other docs never touch the panel.
+      if (event.type === "doc.meta") {
+        if (event.payload["docId"] === store.get().docId) hooks.meta?.refresh();
+        return;
+      }
       if (event.type !== "doc.changed" && event.type !== "doc.reloaded") return;
       // 上一次闪烁的计时器先收掉：连发 `doc.changed` 时不留下孤儿定时器（也因此 `clearTimeout` 可达）。
       hooks.flash.stop?.();
@@ -344,6 +366,8 @@ interface FlowScope {
   readonly pump: (task: () => Promise<void>) => void;
   readonly dispatch: (intent: ReaderIntent) => void;
   readonly reload: () => Promise<void>;
+  /** Mounted meta panel (absent when `deps.meta` is undefined): `doc.meta` events reach it here. */
+  readonly metaPanel?: MetaPanel;
 }
 
 const wiredOf = (scope: FlowScope): ReturnType<typeof wireNotes> | undefined => {
@@ -366,7 +390,13 @@ const startFlows = (scope: FlowScope): (() => void) => {
   applyFirstTheme(deps, pump);
   pump(hydrateOf(deps, store));
   const flash: { stop?: () => void } = {};
-  const sse = deps.openSse(sseHandlersOf(deps, store, pump, { reload, flash }));
+  const sse = deps.openSse(
+    sseHandlersOf(deps, store, pump, {
+      reload,
+      flash,
+      ...(scope.metaPanel === undefined ? {} : { meta: scope.metaPanel }),
+    }),
+  );
   const unbindKeys = deps.keySource(keyHandlerOf(store, dispatch));
   sse.start();
   return () => {
@@ -409,12 +439,35 @@ export const boot = (deps: BootDeps): Booted => {
     if (intent.kind === "searchOpened" && deps.search === undefined) {
       host.text(`${ROOT} #hr-hint`, COPY.searchUnavailable);
     }
+    // Same fallback for the info button: without a meta dep it is not a dead control.
+    if (intent.kind === "metaOpened" && deps.meta === undefined) {
+      host.text(`${ROOT} #hr-hint`, COPY.metaUnavailable);
+    }
     wiredRef.current?.after(intent);
   }
   const reload = reloadOf(deps, store, async () => {
     await wiredRef.current?.load();
   });
-  const scope: FlowScope = { deps, store, pump, dispatch: dispatchIntent, reload };
+  const meta = deps.meta;
+  const metaW =
+    meta === undefined
+      ? undefined
+      : mountMeta({
+          host,
+          parent: ROOT,
+          fetch: meta.fetch,
+          post: meta.post,
+          onIntent: dispatchIntent,
+          ...(meta.openExternal === undefined ? {} : { openExternal: meta.openExternal }),
+        });
+  const scope: FlowScope = {
+    deps,
+    store,
+    pump,
+    dispatch: dispatchIntent,
+    reload,
+    ...(metaW === undefined ? {} : { metaPanel: metaW }),
+  };
   const search = deps.search;
   const searchW =
     search === undefined
@@ -439,7 +492,8 @@ export const boot = (deps: BootDeps): Booted => {
           onIntent: dispatchIntent,
           schedule: deps.schedule ?? defaultSchedule,
         });
-  const mounted = mountAll(deps, dispatchIntent, searchW === undefined ? [] : [searchW]);
+  const panelWidgets = [searchW, metaW].flatMap((w) => (w === undefined ? [] : [w]));
+  const mounted = mountAll(deps, dispatchIntent, panelWidgets);
   presentRef.current = mounted.present;
   const wired = wiredOf(scope);
   wiredRef.current = wired;
@@ -464,7 +518,12 @@ export const boot = (deps: BootDeps): Booted => {
   });
 };
 
-const foreignSseOf = (store: Store, foreign: ForeignHandle, resync: () => void): SseHandlers => ({
+const foreignSseOf = (
+  store: Store,
+  foreign: ForeignHandle,
+  resync: () => void,
+  onMeta?: () => void,
+): SseHandlers => ({
   onEvent: (event: SseEvent): void => {
     // 全局权限模式变更影响所有打开的外来文档：回拉 info 让 syncInfo 决定要不要重载 iframe。
     if (event.type === "permissions.changed") {
@@ -474,6 +533,11 @@ const foreignSseOf = (store: Store, foreign: ForeignHandle, resync: () => void):
     // Annotation writes (incl. this client's own saves) broadcast doc.annotations: drop other docs' events.
     if (event.type === "doc.annotations") {
       if (event.payload["docId"] === store.get().docId) foreign.annotationsChanged();
+      return;
+    }
+    // Same docId gate as annotations: a `doc.meta` event for another doc is not ours.
+    if (event.type === "doc.meta") {
+      if (event.payload["docId"] === store.get().docId) onMeta?.();
       return;
     }
     if (event.type !== "doc.changed" && event.type !== "doc.reloaded") return;
@@ -554,6 +618,9 @@ const bootForeign = (
     if (intent.kind === "searchOpened" && deps.search === undefined) {
       host.text(`${ROOT} #hr-hint`, COPY.searchUnavailable);
     }
+    if (intent.kind === "metaOpened" && deps.meta === undefined) {
+      host.text(`${ROOT} #hr-hint`, COPY.metaUnavailable);
+    }
   };
   const statusbar = mountStatusbar(host, ROOT, dispatchIntent);
   host.text(`${ROOT} #hr-shortcuts`, COPY.foreignShortcuts);
@@ -580,29 +647,49 @@ const bootForeign = (
           onIntent: dispatchIntent,
           schedule: deps.schedule ?? defaultSchedule,
         });
-  const widgets: readonly Widget[] = searchW === undefined ? [statusbar] : [statusbar, searchW];
+  // The foreign shell mounts the same meta panel: meta IO rides the same routes as managed.
+  const meta = deps.meta;
+  const metaW =
+    meta === undefined
+      ? undefined
+      : mountMeta({
+          host,
+          parent: ROOT,
+          fetch: meta.fetch,
+          post: meta.post,
+          onIntent: dispatchIntent,
+          ...(meta.openExternal === undefined ? {} : { openExternal: meta.openExternal }),
+        });
+  const widgets: readonly Widget[] = [statusbar, searchW, metaW].flatMap((w) =>
+    w === undefined ? [] : [w],
+  );
   const unbindKeys = deps.keySource(keyHandlerOf(store, dispatchIntent));
   const unsubscribe = deps.store.subscribe(syncView({ host, widgets }));
   // Arrived via a cross-doc annotation hit: enter annotate mode and select the card on the next list render (the `pendingSelect` queue lives in annotate).
   if (deps.focusAnnotation !== undefined) foreign.focusAnnotation(deps.focusAnnotation);
   const sse = deps.openSse(
-    foreignSseOf(store, foreign, () => {
-      pump(async () => {
-        const next = await deps.fetchInfo();
-        if (stopped) return;
-        // 外部把文档写成了托管形态：整壳重进分流，和 normalize 一条路径。
-        if (next.cls === "managed") {
-          await reboot();
-          return;
-        }
-        foreign.syncInfo({
-          cls: next.cls,
-          scripts: next.scripts === true,
-          ...(next.permissions === undefined ? {} : { permissions: next.permissions }),
-          ...(next.frameUrl === undefined ? {} : { frameUrl: next.frameUrl }),
+    foreignSseOf(
+      store,
+      foreign,
+      () => {
+        pump(async () => {
+          const next = await deps.fetchInfo();
+          if (stopped) return;
+          // A doc reclassified as managed re-boots through the full shell — the same path as normalize.
+          if (next.cls === "managed") {
+            await reboot();
+            return;
+          }
+          foreign.syncInfo({
+            cls: next.cls,
+            scripts: next.scripts === true,
+            ...(next.permissions === undefined ? {} : { permissions: next.permissions }),
+            ...(next.frameUrl === undefined ? {} : { frameUrl: next.frameUrl }),
+          });
         });
-      });
-    }),
+      },
+      metaW?.refresh,
+    ),
   );
   sse.start();
 

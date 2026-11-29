@@ -156,6 +156,37 @@
           <ul id="hr-search-anns-list" class="search-list" role="listbox"></ul>
         </section>
       </div>
+      <!-- Doc-metadata panel (opened by the statusbar info button): `hidden` is the
+           no-JS fallback; tags render as chips whose × carries an aria-label naming
+           the tag, and the source URL is only ever a link when it re-validates as
+           http(s) — all text lands via textContent/attrs, never innerHTML. -->
+      <div id="hr-meta-panel" class="meta-panel" role="dialog" hidden>
+        <h3 id="hr-meta-title"></h3>
+        <p id="hr-meta-error" class="meta-error" role="alert"></p>
+        <p id="hr-meta-empty" class="meta-empty" hidden></p>
+        <section class="meta-group" aria-labelledby="hr-meta-tags-title">
+          <h4 id="hr-meta-tags-title"></h4>
+          <ul id="hr-meta-tags" class="meta-tags"></ul>
+          <input id="hr-meta-tag-input" type="text" autocomplete="off" spellcheck="false" />
+          <p id="hr-meta-tag-hint" class="meta-hint" role="status"></p>
+        </section>
+        <section class="meta-group" aria-labelledby="hr-meta-source-title">
+          <h4 id="hr-meta-source-title"></h4>
+          <!-- `href` is intentionally absent in the template: the widget sets it only
+               for a re-validated http(s) URL, so a hostile scheme stays inert text. -->
+          <a
+            id="hr-meta-source-link"
+            class="meta-source-link"
+            target="_blank"
+            rel="noopener noreferrer"
+            hidden
+          ></a>
+          <div class="meta-source-row">
+            <input id="hr-meta-source-input" type="url" autocomplete="off" spellcheck="false" />
+            <button id="hr-meta-source-clear" type="button"></button>
+          </div>
+        </section>
+      </div>
       <footer id="hr-statusbar" class="statusbar">
         <span id="hr-conn"></span>
         <span id="hr-version"></span>
@@ -164,6 +195,7 @@
           <button id="hr-perm-scripts" type="button" class="perm-toggle"></button>
           <button id="hr-perm-network" type="button" class="perm-toggle"></button>
         </span>
+        <button id="hr-meta-btn" type="button"></button>
         <button id="hr-immersive-btn" type="button"></button>
         <span id="hr-shortcuts"></span>
         <span id="hr-hint" role="status"></span>

@@ -9,6 +9,7 @@ import {
   stringOf,
   isAnnotationList,
   isDiffResponse,
+  isDocMetaReply,
   isSearchReply,
 } from "../src/guard.ts";
 
@@ -155,5 +156,40 @@ describe("guard · 服务端 diff 的形状守卫", () => {
     expect(isDiffResponse({ nodeId: "hr-a", chunks: [], degraded: true, degradedReason: 3 })).toBe(
       false,
     );
+  });
+});
+
+describe("guard · doc meta reply shape", () => {
+  const reply = {
+    tags: ["园艺"],
+    sourceUrl: "https://example.com/m",
+    createdBy: "user",
+    savedAt: "2024-01-01T00:00:00.000Z",
+  };
+
+  it("should accept the read shape, the all-null empty shape, and the write receipt's extra keys", () => {
+    expect(isDocMetaReply(reply)).toBe(true);
+    expect(isDocMetaReply({ tags: [], sourceUrl: null, createdBy: null, savedAt: null })).toBe(
+      true,
+    );
+    // The POST reply adds changed/revision/diagnostics — the guard tolerates them.
+    expect(isDocMetaReply({ ...reply, changed: true, revision: "r1", diagnostics: ["d"] })).toBe(
+      true,
+    );
+    expect(isDocMetaReply({ ...reply, diagnostics: undefined })).toBe(true);
+  });
+
+  it("should reject wrong shapes in every field", () => {
+    expect(isDocMetaReply({ ...reply, tags: "园艺" })).toBe(false);
+    expect(isDocMetaReply({ ...reply, tags: [1] })).toBe(false);
+    expect(isDocMetaReply({ ...reply, sourceUrl: 7 })).toBe(false);
+    expect(isDocMetaReply({ ...reply, sourceUrl: undefined })).toBe(false);
+    expect(isDocMetaReply({ ...reply, createdBy: 1 })).toBe(false);
+    expect(isDocMetaReply({ ...reply, savedAt: false })).toBe(false);
+    expect(isDocMetaReply({ ...reply, diagnostics: "d" })).toBe(false);
+    expect(isDocMetaReply({ ...reply, diagnostics: [null] })).toBe(false);
+    expect(isDocMetaReply({})).toBe(false);
+    expect(isDocMetaReply(null)).toBe(false);
+    expect(isDocMetaReply("x")).toBe(false);
   });
 });
