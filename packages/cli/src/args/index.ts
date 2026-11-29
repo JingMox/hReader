@@ -16,6 +16,7 @@ import {
 } from "./authoring";
 import { exportIntent, pdfIntent, pngIntent, thumbIntent } from "./export";
 import { commonOf, failure, intInRange, unusedFlag, absoluteOf, type ParsedArgs } from "./intent";
+import { nativeHostIntent } from "./native-host";
 import { allowHostsOf, tokenize, type Raw } from "./raw";
 import { styleIntent } from "./style";
 import { templateIntent } from "./template";
@@ -150,6 +151,7 @@ const BUILDERS: Readonly<Record<CommandName, IntentBuilder>> = {
   annotations: annotationsIntent,
   meta: metaIntent,
   search: searchIntent,
+  "native-host": nativeHostIntent,
 };
 
 const build = (raw: Raw, cwd: string): ParsedArgs => {

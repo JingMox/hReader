@@ -54,8 +54,12 @@ const CODE_MATRIX: Record<HrErrorCode, true> = {
   invalid_template: true,
   // A stale block address (no unique target by path or fingerprint) recovers by re-listing — exit 1.
   target_moved: true,
-  // Capture cap exceeded — exit 1.
+  // Native-host capture refusals: caps exceeded, host config absent/corrupt, origin outside the
+  // allowlist, message type the protocol doesn't define — all exit 1.
   too_large: true,
+  not_configured: true,
+  unknown_origin: true,
+  unknown_type: true,
 };
 
 function isHrErrorCode(value: string): value is HrErrorCode {

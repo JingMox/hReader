@@ -38,6 +38,8 @@ const OPTION_SPECS = {
   name: { type: "string" },
   out: { type: "string" },
   "page-size": { type: "string" },
+  // Chrome may append `--parent-window=<handle>` to the native-host argv on Windows; accepted only under `native-host`, ignored there.
+  "parent-window": { type: "string" },
   scale: { type: "string" },
   port: { type: "string" },
   "source-url": { type: "string" },

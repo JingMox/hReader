@@ -70,6 +70,9 @@ const config = {
     // capture surface: hostile dir/asset paths, slug collision, atomic write + rollback,
     // fail-closed host sanitizer
     "packages/core/src/capture/**/*.ts",
+    // native-messaging host: protocol frames, config registry, origin gate, target tree
+    "packages/cli/src/native-host/**/*.ts",
+    "packages/cli/src/commands/native-host.ts",
     // cli: term(), argument parsing, and the export-side permission gate
     "packages/cli/src/output.ts",
     "packages/cli/src/args/**/*.ts",

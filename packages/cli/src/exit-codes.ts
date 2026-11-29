@@ -56,6 +56,9 @@ const EXIT_CODES = {
   invalid_template: EXIT_FAILURE,
   target_moved: EXIT_FAILURE,
   too_large: EXIT_FAILURE,
+  not_configured: EXIT_FAILURE,
+  unknown_origin: EXIT_FAILURE,
+  unknown_type: EXIT_FAILURE,
 } satisfies Record<HrErrorCode, number>;
 
 /** `satisfies` already guarantees exhaustiveness: CLI and core ship from the same repo and version — there is no "new core with old CLI" runtime branch. */
