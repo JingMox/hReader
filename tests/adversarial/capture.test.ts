@@ -36,6 +36,9 @@ const elementsOf = (root: HtmlNode): readonly HtmlElementNode[] => {
   return out;
 };
 
+// The capture preset keeps presentation elements (forms, templates, style,
+// media, SVG/MathML) — the executable surface is elements that can run code,
+// re-frame the document, or rewrite attributes through SMIL animation.
 const EXECUTABLE_TAGS = new Set([
   "script",
   "iframe",
@@ -44,51 +47,171 @@ const EXECUTABLE_TAGS = new Set([
   "applet",
   "frame",
   "frameset",
-  "form",
-  "button",
-  "input",
-  "select",
-  "textarea",
   "noscript",
-  "template",
-  "xmp",
-  "plaintext",
+  "base",
+  "isindex",
+  "portal",
   "animate",
   "animatemotion",
   "animatetransform",
   "set",
   "discard",
-  "mpath",
-  "foreignobject",
-  "isindex",
 ]);
 
-const DANGEROUS_URL = /^\s*(?:javascript|vbscript|data):/iu;
+/** Attributes whose value is a URL the capture scrub must judge. */
+const URL_ATTRS = new Set([
+  "href",
+  "src",
+  "srcset",
+  "action",
+  "poster",
+  "cite",
+  "background",
+  "longdesc",
+  "ping",
+  "xlink:href",
+  "data",
+  "manifest",
+  "profile",
+  "codebase",
+  "icon",
+]);
+
+const NAVIGABLE_TAGS = new Set(["a", "area"]);
+const NAVIGABLE_ATTRS = new Set(["href", "xlink:href", "action"]);
+
+const normalizeScheme = (value: string): string =>
+  value.replaceAll(/[\s\p{Cc}]/gu, "").toLowerCase();
+
+const dataMimeOf = (normalized: string): string =>
+  normalized.slice("data:".length).split(",")[0]?.split(";")[0] ?? "";
+
+/**
+ * The capture URL rule: `javascript:`/`vbscript:` always go; `data:` goes on a
+ * navigable slot and outside `image/*` anywhere else.
+ */
+const dangerousUrlAttr = (el: HtmlElementNode, name: string, value: string): boolean => {
+  const normalized = normalizeScheme(value);
+  if (normalized.startsWith("javascript:") || normalized.startsWith("vbscript:")) return true;
+  if (!normalized.startsWith("data:")) return false;
+  const navigable =
+    NAVIGABLE_TAGS.has(el.tag.toLowerCase()) && NAVIGABLE_ATTRS.has(name)
+      ? true
+      : name === "action";
+  return navigable || !dataMimeOf(normalized).startsWith("image/");
+};
+
 const EVENT_ATTR = /^on/iu;
+const FORBIDDEN_ATTR_NAME = /^(?:formaction|srcdoc|data-hr-)/iu;
+
+/** A generic non-navigable host for srcset candidates — only the tag name is read. */
+const SRCSET_HOST: HtmlElementNode = { kind: "element", tag: "img", attrs: [], children: [] };
+
+/** srcset candidates, split per spec: url runs to whitespace, descriptors to `,`. */
+const srcsetDangerous = (value: string): boolean => {
+  let index = 0;
+  while (index < value.length) {
+    while (index < value.length && /[\s,]/u.test(value[index] ?? "")) index += 1;
+    const start = index;
+    while (index < value.length && !/\s/u.test(value[index] ?? "")) index += 1;
+    let end = index;
+    while (end > start && value[end - 1] === ",") end -= 1;
+    if (end > start && dangerousUrlAttr(SRCSET_HOST, "src", value.slice(start, end))) {
+      return true;
+    }
+    while (index < value.length && value[index] !== ",") index += 1;
+  }
+  return false;
+};
+
+const attrIsClean = (el: HtmlElementNode, name: string, value: string): boolean => {
+  if (EVENT_ATTR.test(name) || FORBIDDEN_ATTR_NAME.test(name)) return false;
+  if (name === "style") return cssDangerFree(value);
+  if (name === "srcset" || name === "imagesrcset") return !srcsetDangerous(value);
+  if (name === "ping") {
+    return !value.split(/\s+/u).some((token) => token !== "" && dangerousUrlAttr(el, name, token));
+  }
+  return !URL_ATTRS.has(name) || !dangerousUrlAttr(el, name, value);
+};
+
+const assertSurfaceClean = (out: string): void => {
+  const elements = elementsOf(parseHtml(out).root);
+  for (const el of elements) {
+    expect(EXECUTABLE_TAGS.has(el.tag), `<${el.tag}> survived`).toBe(false);
+    for (const [name, value] of el.attrs) {
+      expect(attrIsClean(el, name, value), `${name}=${value} survived`).toBe(true);
+    }
+    if (el.tag === "style") {
+      const text = textOf(el);
+      expect(cssDangerFree(text), `<style> ${text.slice(0, 80)}`).toBe(true);
+      // Serialized style text never holds a `</` opener: HTML context gets the
+      // `<\/` rewrite, foreign context gets `<` fully escaped.
+      expect(/<\//iu.test(text), `<style> text holds a raw close: ${text}`).toBe(false);
+    }
+  }
+};
+
+const textOf = (el: HtmlElementNode): string => {
+  const parts: string[] = [];
+  const stack: HtmlNode[] = [...el.children];
+  for (let node = stack.pop(); node !== undefined; node = stack.pop()) {
+    if (node.kind === "text") parts.push(node.value);
+    if (node.kind === "element") stack.push(...node.children);
+  }
+  return parts.join("");
+};
+
+const CSS_DATA_OK =
+  /^(?:image|font)\/|^application\/(?:x-)?font-|^application\/vnd\.ms-fontobject$/iu;
+
+const cssUrlDangerous = (raw: string): boolean => {
+  const normalized = normalizeScheme(raw);
+  if (normalized.startsWith("javascript:") || normalized.startsWith("vbscript:")) return true;
+  return normalized.startsWith("data:") && !CSS_DATA_OK.test(dataMimeOf(normalized));
+};
+
+const decodeCss = (text: string): string =>
+  text.replace(/\\(?:[0-9a-f]{1,6}\s?|\r\n|.)/gisu, (escape) => {
+    const body = escape.slice(1);
+    if (/^[\n\r\f]/u.test(body)) return "";
+    const hex = /^[0-9a-f]{1,6}$/iu.test(body)
+      ? body
+      : /^[0-9a-f]{1,6}\s$/iu.test(body)
+        ? body.slice(0, -1)
+        : undefined;
+    if (hex === undefined) return body;
+    const point = Number.parseInt(hex, 16);
+    return point === 0 || point > 0x10ffff || (point >= 0xd800 && point <= 0xdfff)
+      ? "�"
+      : String.fromCodePoint(point);
+  });
+
+const CSS_URL = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\)/giu;
+const CSS_IMPORT = /@import\s+(?:url\(\s*)?(?:"([^"]*)"|'([^']*)'|([^);,{]*))/giu;
+const CSS_EXPRESSION = /expression\s*\(/iu;
+const CSS_DEAD_PROPERTY = /(?:^|[;{])\s*[*_]*(?:behavior|-moz-binding)\s*:/iu;
+
+const cssDangerFree = (text: string): boolean => {
+  const decoded = decodeCss(text);
+  for (const match of decoded.matchAll(CSS_URL)) {
+    if (cssUrlDangerous(match[1] ?? match[2] ?? match[3] ?? "")) return false;
+  }
+  for (const match of decoded.matchAll(CSS_IMPORT)) {
+    const url = (match[1] ?? match[2] ?? match[3] ?? "").replace(/url\(|\)/giu, "");
+    if (cssUrlDangerous(url)) return false;
+  }
+  if (CSS_EXPRESSION.test(decoded) || CSS_DEAD_PROPERTY.test(decoded)) return false;
+  return true;
+};
 
 describe("sanitizeCaptureHtml · XSS_PAYLOADS", () => {
   it.each(XSS_PAYLOADS)("should leave no executable surface after scrubbing $id", ({ payload }) => {
-    const out = sanitizeCaptureHtml(`<body>${payload}</body>`);
-    const elements = elementsOf(parseHtml(out).root);
-    for (const el of elements) {
-      expect(EXECUTABLE_TAGS.has(el.tag), `<${el.tag}> survived`).toBe(false);
-      for (const [name, value] of el.attrs) {
-        expect(EVENT_ATTR.test(name), `${name} survived`).toBe(false);
-        expect(DANGEROUS_URL.test(value), `${name}=${value} survived`).toBe(false);
-      }
-    }
+    assertSurfaceClean(sanitizeCaptureHtml(`<body>${payload}</body>`));
   });
 
   it("should produce no executable surface even when payloads nest inside a full document", () => {
     const html = `<!doctype html><html><head><title>t</title>${XSS_PAYLOADS.map((p) => p.payload).join("")}</head><body>${XSS_PAYLOADS.map((p) => p.payload).join("")}</body></html>`;
-    const out = sanitizeCaptureHtml(html);
-    for (const el of elementsOf(parseHtml(out).root)) {
-      expect(EXECUTABLE_TAGS.has(el.tag)).toBe(false);
-      for (const [name, value] of el.attrs) {
-        expect(EVENT_ATTR.test(name)).toBe(false);
-        expect(DANGEROUS_URL.test(value)).toBe(false);
-      }
-    }
+    assertSurfaceClean(sanitizeCaptureHtml(html));
   });
 });
 

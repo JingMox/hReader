@@ -3,13 +3,17 @@
 // 同一套判定、两张规则表；不改树、不解析、不序列化。
 
 import type { HtmlAttribute, HtmlElementNode, HtmlNode } from "./constants";
+import { decodeCssEscapes, scrubCss } from "../css/scrub";
 import { drainStack } from "./stack";
 
 /**
  * `print`：打印稿裁切，行为是既有契约（逐字节兼容），相对宽松——源文档本身就是托管文档。
  * `import`：`hr import` 的外来文档裁切，面更严——外来 HTML 的编辑态/隐藏面/SMIL 都要清掉。
+ * `capture`: browser-extension captures — keeps presentation (stylesheets,
+ * inline styles, shadow DOM, forms, SVG/MathML, media) while executable content
+ * is removed and dangerous URL schemes are neutralized to `#`.
  */
-export type SanitizePreset = "print" | "import";
+export type SanitizePreset = "print" | "import" | "capture";
 
 /**
  * 可执行/外部资源容器的最小公约数：`forbidden_content`（ops/patch-node）的拒绝名单与
@@ -122,28 +126,6 @@ const hasExternalSrcset = (value: string): boolean => {
   return false;
 };
 
-/**
- * 按 CSS Syntax 解转义后再判：`url(\68 ttp://…)` 与 `url(http://…)` 对浏览器是同一个请求，
- * `u\72 l(` 也是 `url(`。`\` + 1-6 位十六进制（可吞一个空白）→ 码点；`\` + 换行是行接续（删掉）；
- * `\` + 其他单字符 → 字符本身。码点为 0、超界或代理项时按规范回落 U+FFFD。
- */
-const CSS_ESCAPE = /\\(?:[0-9a-f]{1,6}\s?|\r\n|[\n\r\f]|.)/giu;
-
-const decodeCssEscapes = (value: string): string =>
-  value.replace(CSS_ESCAPE, (escape) => {
-    const body = escape.slice(1);
-    const digits = /^[0-9a-f]{1,6}$/iu.test(body)
-      ? body
-      : /^[0-9a-f]{1,6}\s$/iu.test(body)
-        ? body.slice(0, -1)
-        : undefined;
-    if (digits === undefined) return /^[\n\r\f]/u.test(body) ? "" : body;
-    const point = Number.parseInt(digits, 16);
-    return point === 0 || point > 0x10ffff || (point >= 0xd800 && point <= 0xdfff)
-      ? "�"
-      : String.fromCodePoint(point);
-  });
-
 /** 引号内空白与大小写变体也归一拦：解码后的 `url( ' //…' )` 仍是同一个外链请求。 */
 const STYLE_EXTERNAL_URL = /url\(\s*['"]?\s*(?:[a-z][a-z0-9+.-]*:)?\/\//iu;
 
@@ -237,9 +219,187 @@ const IMPORT_RULES: SanitizeRules = {
   style: "drop",
 };
 
-const RULES: Readonly<Record<SanitizePreset, SanitizeRules>> = {
+const RULES: Readonly<Record<"print" | "import", SanitizeRules>> = {
   print: PRINT_RULES,
   import: IMPORT_RULES,
+};
+
+/* ---------------------------- capture preset ------------------------------
+ * The capture preset keeps presentation and does not fit the drop-strip rules
+ * table: its URL judgment rewrites values to `#` instead of removing them, so
+ * its judgments live in dedicated predicates below rather than a RULES row.
+ */
+
+/**
+ * Elements the capture preset removes whole: anything that can run code, embed
+ * another document, re-frame this one, or rewrite attributes through SMIL
+ * animation (`attributeName="onload"`, `values="…;javascript:…"`).
+ */
+const CAPTURE_DROPPED_TAGS: ReadonlySet<string> = new Set([
+  "script",
+  "noscript",
+  "iframe",
+  "frame",
+  "frameset",
+  "object",
+  "embed",
+  "applet",
+  "base",
+  "isindex",
+  "portal",
+  "animate",
+  "animatemotion",
+  "animatetransform",
+  "set",
+  "discard",
+]);
+
+/** `<link rel>` tokens that count as presentation: stylesheets and icons only. */
+const CAPTURE_LINK_RELS: ReadonlySet<string> = new Set([
+  "stylesheet",
+  "icon",
+  "shortcut",
+  "apple-touch-icon",
+  "mask-icon",
+]);
+
+/** `<meta http-equiv>` values that re-frame or re-arm the document — other metas stay. */
+const CAPTURE_META_EQUIV_DROPPED: ReadonlySet<string> = new Set([
+  "refresh",
+  "content-security-policy",
+]);
+
+/** Attributes the capture URL rules cover. `srcset`/`ping` are list-shaped and handled per token. */
+const CAPTURE_URL_ATTRIBUTES: ReadonlySet<string> = new Set([
+  "href",
+  "src",
+  "action",
+  "poster",
+  "cite",
+  "background",
+  "longdesc",
+  "ping",
+  "xlink:href",
+  "data",
+  "manifest",
+  "profile",
+  "codebase",
+  "icon",
+]);
+
+const CAPTURE_SRCSET_ATTRIBUTES: ReadonlySet<string> = new Set(["srcset", "imagesrcset"]);
+
+/** Navigable slots: any `data:` here is a document payload — always `#`. */
+const CAPTURE_NAVIGABLE_TAGS: ReadonlySet<string> = new Set(["a", "area"]);
+
+const caseInsensitiveAttr = (node: HtmlElementNode, name: string): string | undefined =>
+  node.attrs.find(([key]) => key.toLowerCase() === name)?.[1];
+
+const captureLinkKept = (node: HtmlElementNode): boolean => {
+  const rel = caseInsensitiveAttr(node, "rel");
+  if (rel === undefined) return false;
+  const tokens = rel.trim().toLowerCase().split(/\s+/u);
+  return tokens.every((token) => CAPTURE_LINK_RELS.has(token));
+};
+
+const captureMetaDropped = (node: HtmlElementNode): boolean => {
+  const equiv = caseInsensitiveAttr(node, "http-equiv");
+  return equiv !== undefined && CAPTURE_META_EQUIV_DROPPED.has(normalizedUrl(equiv));
+};
+
+const isDroppedCaptureNode = (node: HtmlElementNode): boolean => {
+  const tag = node.tag.toLowerCase();
+  if (CAPTURE_DROPPED_TAGS.has(tag)) return true;
+  if (tag === "link") return !captureLinkKept(node);
+  if (tag === "meta") return captureMetaDropped(node);
+  return false;
+};
+
+/**
+ * The capture URL rule: `javascript:`/`vbscript:` always go; `data:` goes on a
+ * navigable slot (document payload) and outside `image/*` anywhere else. The
+ * media check is a prefix, so `,`/`;` boundaries inside it never matter.
+ */
+const dangerousCaptureUrl = (value: string, navigable: boolean): boolean => {
+  const normalized = normalizedUrl(value);
+  if (normalized.startsWith("javascript:") || normalized.startsWith("vbscript:")) return true;
+  if (!normalized.startsWith("data:")) return false;
+  return navigable || !normalized.startsWith("data:image/");
+};
+
+const isNavigableAttr = (node: HtmlElementNode, key: string): boolean =>
+  // `xlink:href` needs no operand: parse5 reports attributes by local name, so
+  // SVG xlink links arrive here as plain `href`.
+  key === "action" || (key === "href" && CAPTURE_NAVIGABLE_TAGS.has(node.tag.toLowerCase()));
+
+/**
+ * One srcset candidate's leading whitespace plus its URL run (everything up to
+ * the first whitespace). Candidates split on `,` per spec — without the split a
+ * comma inside the URL run hides the next candidate behind it.
+ */
+const SRCSET_CANDIDATE = /^(\s*)(\S+)/u;
+
+/**
+ * Neutralize dangerous `srcset`/`imagesrcset` candidates in place: the URL part
+ * of each candidate becomes `#`, every other byte — descriptors, commas,
+ * spacing — stays verbatim.
+ */
+const scrubbedSrcset = (value: string): string =>
+  value
+    .split(",")
+    .map((piece) => {
+      const match = SRCSET_CANDIDATE.exec(piece);
+      if (match === null) return piece;
+      const [, leading, url] = match;
+      /* v8 ignore next — the regex guarantees both groups whenever it matches */
+      if (leading === undefined || url === undefined) return piece;
+      return dangerousCaptureUrl(url, false)
+        ? `${leading}#${piece.slice(leading.length + url.length)}`
+        : piece;
+    })
+    .join(",");
+
+/** Neutralize dangerous URLs inside a `ping` list, preserving its spacing. */
+const scrubbedPing = (value: string): string => {
+  const out: string[] = [];
+  let cursor = 0;
+  for (const match of value.matchAll(/\S+/gu)) {
+    const start = match.index;
+    if (dangerousCaptureUrl(match[0], false)) {
+      out.push(value.slice(cursor, start), "#");
+      cursor = start + match[0].length;
+    }
+  }
+  out.push(value.slice(cursor));
+  return out.join("");
+};
+
+const captureAttributesOf = (node: HtmlElementNode): readonly HtmlAttribute[] => {
+  const kept: HtmlAttribute[] = [];
+  for (const [name, value] of node.attrs) {
+    const key = name.toLowerCase();
+    if (isEventAttribute(key) || key === "formaction" || key === "srcdoc") continue;
+    if (key.startsWith("data-hr-")) continue;
+    if (key === "style") {
+      const scrubbed = scrubCss(value);
+      if (scrubbed !== undefined) kept.push([name, scrubbed]);
+      continue;
+    }
+    if (CAPTURE_SRCSET_ATTRIBUTES.has(key)) {
+      kept.push([name, scrubbedSrcset(value)]);
+      continue;
+    }
+    if (key === "ping") {
+      kept.push([name, scrubbedPing(value)]);
+      continue;
+    }
+    if (CAPTURE_URL_ATTRIBUTES.has(key) && dangerousCaptureUrl(value, isNavigableAttr(node, key))) {
+      kept.push([name, "#"]);
+      continue;
+    }
+    kept.push([name, value]);
+  }
+  return kept;
 };
 
 /** 被删时计入 `droppedImages` 的标签：`<img>` 与 SVG `<image>`；`<svg>` 内的 `<image>` 随 `<svg>` 整删，自然不计。 */
@@ -249,10 +409,15 @@ export const isCountedImage = (node: HtmlElementNode): boolean =>
 export const attributeOf = (node: HtmlElementNode, name: string): string | undefined =>
   node.attrs.find(([key]) => key === name)?.[1];
 
-const classTokensOf = (node: HtmlElementNode): readonly string[] =>
-  (attributeOf(node, "class") ?? "").split(/\s+/u).filter((token) => token !== "");
+const classTokensOf = (node: HtmlElementNode): readonly string[] => {
+  const value = attributeOf(node, "class");
+  return value === undefined ? [] : Array.from(value.matchAll(/\S+/gu), (match) => match[0]);
+};
 
 export const isDroppedNode = (node: HtmlElementNode, preset: SanitizePreset): boolean => {
+  if (preset === "capture") {
+    return isDroppedCaptureNode(node);
+  }
   const rules = RULES[preset];
   // parse5 会把 SVG 标签名改成 camelCase（`feImage`），故先归一化再查表。
   return (
@@ -264,6 +429,10 @@ export const isDroppedNode = (node: HtmlElementNode, preset: SanitizePreset): bo
 
 /** 命中即删**整个元素**（不是只删属性）：留着无 `src` 的 `<img>` 在纸面上是个坏图标。 */
 export const hasExternalResource = (node: HtmlElementNode, preset: SanitizePreset): boolean =>
+  // capture keeps external resources — it neutralizes dangerous URLs instead of
+  // dropping elements. `RULES` has no "capture" entry, so the preset check is a
+  // fail-safe: it also keeps `RULES[preset]` from indexing past its record.
+  preset !== "capture" &&
   RULES[preset].resourceAttributes.some((name) => {
     const value = attributeOf(node, name);
     if (value === undefined) {
@@ -311,7 +480,9 @@ export const sanitizedAttributesOf = (
   node: HtmlElementNode,
   preset: SanitizePreset,
 ): readonly HtmlAttribute[] =>
-  node.attrs.filter((attribute) => !isDroppedAttribute(attribute, RULES[preset]));
+  preset === "capture"
+    ? captureAttributesOf(node)
+    : node.attrs.filter((attribute) => !isDroppedAttribute(attribute, RULES[preset]));
 
 /**
  * 可执行面的元素清单：`IMPORT_DROPPED_TAGS` 里"能跑代码/能再开一份文档"的子集
@@ -347,9 +518,9 @@ const EXECUTABLE_URL_ATTRIBUTES: ReadonlySet<string> = new Set([
 const hasExecutableAttribute = (node: HtmlElementNode): boolean => {
   // `srcdoc` 把整份 HTML 载荷收进属性值：元素级探测摸不到里面，只能按属性本身算。
   if (attributeOf(node, "srcdoc") !== undefined) return true;
+  const equiv = attributeOf(node, "http-equiv");
   const refreshMeta =
-    node.tag.toLowerCase() === "meta" &&
-    normalizedUrl(attributeOf(node, "http-equiv") ?? "") === "refresh";
+    node.tag.toLowerCase() === "meta" && equiv !== undefined && normalizedUrl(equiv) === "refresh";
   return node.attrs.some(([name, value]) => {
     const key = name.toLowerCase();
     if (isEventAttribute(key)) return true;

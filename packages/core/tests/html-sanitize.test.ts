@@ -138,6 +138,9 @@ describe("print 预设 · 外链资源判定", () => {
     ["uppercase data:image src", element("img", [["src", " DATA:IMAGE/PNG;base64,AAAA"]]), false],
     ["external poster", element("img", [["poster", "https://cdn.example/p.png"]]), true],
     ["empty srcset", element("img", [["srcset", ""]]), false],
+    ["whitespace-only srcset", element("img", [["srcset", "  "]]), false],
+    // an empty plain-URL attr is fail-closed external, unlike an empty srcset
+    ["empty src", element("img", [["src", ""]]), true],
     [
       "all-inline srcset",
       element("img", [["srcset", "data:image/png;base64,A 1x, data:image/png;base64,B 2x"]]),

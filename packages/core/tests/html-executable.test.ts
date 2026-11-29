@@ -74,6 +74,14 @@ describe("hasExecutableContent · 干净文档", () => {
 
   it("should report non-executable for a meta content attribute without refresh", () => {
     expect(hasExec('<meta name="x" content="javascript:go()"><p>x</p>')).toBe(false);
+    expect(hasExec('<meta http-equiv="content-type" content="javascript:go()"><p>x</p>')).toBe(
+      false,
+    );
+  });
+
+  it("should not treat a refresh meta's other attributes as a script payload", () => {
+    expect(hasExec('<meta http-equiv="refresh" name="javascript:go()"><p>x</p>')).toBe(false);
+    expect(hasExec('<div http-equiv="refresh" content="javascript:go()">x</div>')).toBe(false);
   });
 
   it("should report non-executable for a meta without http-equiv", () => {

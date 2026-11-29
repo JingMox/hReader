@@ -9,9 +9,13 @@
 // Asserted end to end: index.html lands under `web/<slug>/`; every fetched
 // asset's bytes are byte-identical to what origin B served; the stored html
 // has no live `http://127.0.0.1` reference for a fetched asset and no
-// `<script`; `hr meta --json` reports `createdBy: "clipper"` and the page URL
-// as `sourceUrl`; and opening the saved doc through `hr serve` produces zero
-// requests to either origin.
+// `<script`/`<iframe`/SMIL — while the stylesheet link, inline `<style>` with
+// its @font-face declarations (a `data:` font stays inline), `style`
+// attributes, declarative shadow DOM and the form all land (issue #87);
+// `hr meta --json` reports `createdBy: "clipper"` and the page URL as
+// `sourceUrl`; and opening the saved doc through `hr serve` renders the kept
+// styles (computed outline, a real loaded webfont, shadow content) inside the
+// `/f/` frame with zero requests to either origin.
 //
 // Skip contract: no Chrome, HREADER_SKIP_CHROME=1, an installExtension
 // failure, a service worker that never appears, or a missing `<all_urls>`
@@ -83,6 +87,11 @@ const PNG_ALT = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 
 const FONT = new Uint8Array([0x77, 0x4f, 0x46, 0x46, 0x00, 0x01]);
 const GIF = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x03]);
 
+// A real (public-domain Ahem) TrueType font: `document.fonts.check` only goes
+// true for bytes the browser can actually load, so the fixture cannot fake it.
+const AHEM = new Uint8Array(readFileSync(fileURLToPath(new URL("./ahem.ttf", import.meta.url))));
+const AHEM_B64 = Buffer.from(AHEM).toString("base64");
+
 const dirs: string[] = [];
 
 afterAll(() => {
@@ -150,13 +159,52 @@ const manifestSourceOf = (home: string): string =>
 const pageOf = (originB: string): string => `<!doctype html>
 <html><head><title>Clip 页</title>
 <link rel="stylesheet" href="${originB}/s.css">
+<style>
+@font-face { font-family: CapAsset; src: url("${originB}/f.ttf"); }
+@font-face { font-family: CapData; src: url("data:font/ttf;base64,${AHEM_B64}"); }
+</style>
 <script>window.hrProbe = 1;</script>
 </head><body>
-<p>正文 hello</p>
+<p class="cap-marker" style="letter-spacing: 9px">正文 hello</p>
+<cap-host><template shadowrootmode="open"><style>.in-shadow { color: rgb(1,2,3) }</style><span class="in-shadow">shadow-text</span></template></cap-host>
+<form><input name="q" value="keepme"></form>
 <img src="${originB}/i.png">
 <img src="${originB}/src.png" srcset="${originB}/src.png 1x, ${originB}/i.png 2x">
 <iframe src="${originB}/frame.html"></iframe>
+<svg><animate attributeName="href" values="javascript:x"></animate><circle/></svg>
 </body></html>`;
+
+/** Single-<article> page: classified normalizable — under #86 its own assets also load under /f/. */
+const articlePageOf = (originB: string): string => `<!doctype html>
+<html><head><link rel="stylesheet" href="${originB}/s.css"></head>
+<body><article class="cap-marker"><p>art</p></article></body></html>`;
+
+/** The slice of the /f/ frame's DOM the render assertions read (no DOM lib in this config). */
+interface FrameElement {
+  readonly textContent: string | null;
+  readonly shadowRoot: {
+    readonly textContent: string | null;
+    querySelector(selector: string): FrameElement | null;
+  } | null;
+  getAttribute(name: string): string | null;
+}
+
+interface FrameDocument {
+  querySelector(selector: string): FrameElement | null;
+  readonly fonts: {
+    readonly ready: Promise<unknown>;
+    load(family: string): Promise<unknown>;
+    check(family: string): boolean;
+  };
+}
+
+interface FrameGlobal {
+  readonly document: FrameDocument;
+  getComputedStyle(element: FrameElement | null): {
+    readonly outlineStyle: string;
+    readonly color: string;
+  };
+}
 
 describe("browser extension on real Chrome", () => {
   it("should capture a live page through the real native host", async () => {
@@ -178,11 +226,14 @@ describe("browser extension on real Chrome", () => {
           return { type: "image/png", body: PNG_ALT };
         case "/f.woff":
           return { type: "font/woff", body: FONT };
+        case "/f.ttf":
+          return { type: "font/ttf", body: AHEM };
         case "/s.css":
           return {
             type: "text/css",
             body: new TextEncoder().encode(
-              `@import "/i2.css";\nbody { list-style: url("/f.woff"); }\n`,
+              `@import "/i2.css";\nbody { list-style: url("/f.woff"); }\n` +
+                `.cap-marker { outline-style: dashed; font-family: CapAsset; }\n`,
             ),
           };
         case "/i2.css":
@@ -201,17 +252,22 @@ describe("browser extension on real Chrome", () => {
     const originA = await siteOf((url) =>
       url === "/page.html"
         ? { type: "text/html", body: new TextEncoder().encode(pageOf(originB.url)) }
-        : url === "/deep.html"
+        : url === "/article.html"
           ? {
               type: "text/html",
-              // The corpus's two depth entries, combined: 5000 unclosed + 5000
-              // balanced nestings. happy-dom's recursive clone overflows on
-              // these — real Chrome serializes them fine.
-              body: new TextEncoder().encode(
-                `<body>${nestedTagHtml("div", 5000, "deep-unclosed")}${balancedNestedHtml("span", 5000, "deep-balanced")}</body>`,
-              ),
+              body: new TextEncoder().encode(articlePageOf(originB.url)),
             }
-          : undefined,
+          : url === "/deep.html"
+            ? {
+                type: "text/html",
+                // The corpus's two depth entries, combined: 5000 unclosed + 5000
+                // balanced nestings. happy-dom's recursive clone overflows on
+                // these — real Chrome serializes them fine.
+                body: new TextEncoder().encode(
+                  `<body>${nestedTagHtml("div", 5000, "deep-unclosed")}${balancedNestedHtml("span", 5000, "deep-balanced")}</body>`,
+                ),
+              }
+            : undefined,
     );
 
     const ws = rootOf("hr-ext-ws-");
@@ -346,19 +402,42 @@ describe("browser extension on real Chrome", () => {
         const indexAbs = join(ws, rel);
         expect(existsSync(indexAbs)).toBe(true);
         const html = readFileSync(indexAbs, "utf8");
+        // Executable content still never lands: scripts, iframes and SMIL go.
         expect(html).not.toContain("<script");
-        for (const assetPath of ["/i.png", "/src.png", "/s.css", "/i2.css", "/f.woff", "/g.gif"]) {
+        expect(html).not.toContain("<iframe");
+        expect(html).not.toContain("<animate");
+        for (const assetPath of [
+          "/i.png",
+          "/src.png",
+          "/s.css",
+          "/i2.css",
+          "/f.woff",
+          "/f.ttf",
+          "/g.gif",
+        ]) {
           expect(html).not.toContain(`${originB.url}${assetPath}`);
         }
-        // The host's import-preset scrub drops iframes — the absolute URL the
-        // serializer kept never reaches disk either way.
+        // The scrub drops iframes — the absolute URL the serializer kept never
+        // reaches disk either way.
         expect(html).not.toContain("/frame.html");
+        // Presentation lands (issue #87: the capture preset keeps styles): the
+        // stylesheet link rewritten to a landed asset, both inline @font-face
+        // declarations (the data: font stays inline), style attributes, the
+        // declarative shadow template and the form all survive.
+        expect(html).toMatch(/<link[^>]*stylesheet[^>]*assets\//u);
+        expect(html).toContain("@font-face");
+        expect(html).toContain("data:font/ttf;base64,");
+        expect(html).toContain('style="letter-spacing: 9px"');
+        expect(html).toContain('shadowrootmode="open"');
+        expect(html).toContain("shadow-text");
+        expect(html).toContain("<form");
+        expect(html).toContain('name="q"');
 
         // N4: every request to either origin is an expected path — the page
         // itself and the assets it references. A detached clone must never
         // fire a request (the old marker-src clone hit /__hreader_res_*), and
         // the worker only fetches what the serializer emitted.
-        const allowedA = new Set(["/page.html", "/favicon.ico"]);
+        const allowedA = new Set(["/page.html", "/article.html", "/deep.html", "/favicon.ico"]);
         for (const hit of originA.hits) {
           expect(allowedA.has(hit), `unexpected request on origin A: ${hit}`).toBe(true);
         }
@@ -368,6 +447,7 @@ describe("browser extension on real Chrome", () => {
           "/i.png",
           "/src.png",
           "/f.woff",
+          "/f.ttf",
           "/g.gif",
           "/frame.html",
         ]);
@@ -384,7 +464,7 @@ describe("browser extension on real Chrome", () => {
           landed.set(name, new Uint8Array(readFileSync(join(dirname(indexAbs), "assets", name))));
         }
 
-        const served = [PNG, PNG_ALT, FONT, GIF];
+        const served = [PNG, PNG_ALT, FONT, AHEM, GIF];
         for (const bytes of served) {
           expect(
             [...landed.values()].some(
@@ -392,7 +472,7 @@ describe("browser extension on real Chrome", () => {
             ),
           ).toBe(true);
         }
-        expect(landed.size).toBeGreaterThanOrEqual(4);
+        expect(landed.size).toBeGreaterThanOrEqual(5);
 
         // The corpus depth entries serialize in real Chrome — the iterative
         // walk is what happy-dom cannot emulate (its recursive clone overflows,
@@ -463,10 +543,112 @@ describe("browser extension on real Chrome", () => {
             },
           );
           await page.waitForNetworkIdle({ idleTime: 500, timeout: 15_000 }).catch(() => undefined);
+          // Network off: nothing reaches either origin — every asset is a
+          // sibling file served under /f/.
           expect(originB.hits.length).toBe(hitsB);
           expect(originA.hits.length).toBe(hitsA);
+
+          // The captured page renders through /f/ as a foreign document: the
+          // external stylesheet applies (computed outline), the inline-declared
+          // webfont loads from its landed asset (the data: font stays a kept
+          // markup string — network-off font-src 'self' cannot load data:), the
+          // declarative shadow root is attached and styled, and the form kept
+          // its field.
+          const frame = page.frames().find((f) => f.url().includes("/f/"));
+          expect(frame, "the saved doc must render inside a /f/ frame").toBeDefined();
+          const rendered = await frame?.evaluate(async () => {
+            const g = globalThis as unknown as FrameGlobal;
+            const marker = g.document.querySelector(".cap-marker");
+            const host = g.document.querySelector("cap-host");
+            const shadowSpan = host?.shadowRoot?.querySelector(".in-shadow") ?? null;
+            await g.document.fonts.ready;
+            await g.document.fonts.load("12px CapAsset").catch(() => []);
+            return {
+              outline: marker === null ? "" : g.getComputedStyle(marker).outlineStyle,
+              font: g.document.fonts.check("12px CapAsset"),
+              shadowText: host?.shadowRoot?.textContent ?? "",
+              shadowColor: shadowSpan === null ? "" : g.getComputedStyle(shadowSpan).color,
+              formValue:
+                g.document.querySelector("form input[name=q]")?.getAttribute("value") ?? "",
+            };
+          });
+          expect(rendered?.outline).toBe("dashed");
+          expect(rendered?.font).toBe(true);
+          expect(rendered?.shadowText).toContain("shadow-text");
+          expect(rendered?.shadowColor).toBe("rgb(1, 2, 3)");
+          expect(rendered?.formValue).toBe("keepme");
         } finally {
           serve.kill("SIGTERM");
+        }
+
+        // A captured single-<article> page is normalizable — since #86 it also
+        // renders its own stylesheet assets under /f/.
+        await page.goto(`${originA.url}/article.html`, { waitUntil: "load" });
+        const tabIdArt = await worker.evaluate(() =>
+          (
+            globalThis as { chrome?: { tabs?: { query?(q: unknown): Promise<{ id?: number }[]> } } }
+          ).chrome?.tabs
+            ?.query?.({ active: true, currentWindow: true })
+            .then((tabs) => tabs[0]?.id),
+        );
+        expect(typeof tabIdArt).toBe("number");
+        const artReply = (await worker.evaluate(
+          (id) =>
+            (
+              globalThis as { __hreaderCapture?: (input: unknown) => Promise<unknown> }
+            ).__hreaderCapture?.({
+              tabId: id,
+              dir: "art",
+              title: "",
+            }),
+          tabIdArt,
+        )) as { ok: boolean; path?: string };
+        expect(artReply).toMatchObject({ ok: true });
+        const artRel = artReply.path ?? "";
+
+        const hitsB2 = originB.hits.length;
+        const hitsA2 = originA.hits.length;
+        const serveArt = spawn(
+          process.execPath,
+          ["--experimental-strip-types", CLI_MAIN, "serve", artRel, "--json", "--home", home],
+          { cwd: ws, env, stdio: ["ignore", "pipe", "pipe"] },
+        );
+        registerChild(serveArt, { group: process.platform !== "win32", tag: "hr-serve" });
+        const firstLineArt = await new Promise<string>((resolve, reject) => {
+          let buffer = "";
+          serveArt.stdout.on("data", (chunk: string) => {
+            buffer += chunk;
+            const newline = buffer.indexOf("\n");
+            if (newline >= 0) resolve(buffer.slice(0, newline));
+          });
+          serveArt.on("exit", () => {
+            reject(new Error(`hr serve exited: ${buffer}`));
+          });
+        });
+        const daemonArt = (JSON.parse(firstLineArt) as { data?: { port: number; token: string } })
+          .data ?? { port: 0, token: "" };
+        try {
+          const docId = encodeURIComponent(artRel);
+          await page.goto(
+            `http://127.0.0.1:${String(daemonArt.port)}/s/${docId}?token=${daemonArt.token}`,
+            {
+              waitUntil: "load",
+            },
+          );
+          await page.waitForNetworkIdle({ idleTime: 500, timeout: 15_000 }).catch(() => undefined);
+          expect(originB.hits.length).toBe(hitsB2);
+          expect(originA.hits.length).toBe(hitsA2);
+          const frameArt = page.frames().find((f) => f.url().includes("/f/"));
+          expect(frameArt, "the article capture must render inside a /f/ frame").toBeDefined();
+          const artOutline = await frameArt?.evaluate(
+            () =>
+              (globalThis as unknown as FrameGlobal).getComputedStyle(
+                (globalThis as unknown as FrameGlobal).document.querySelector(".cap-marker"),
+              ).outlineStyle,
+          );
+          expect(artOutline).toBe("dashed");
+        } finally {
+          serveArt.kill("SIGTERM");
         }
       } finally {
         await browser.close().catch(() => undefined);

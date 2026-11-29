@@ -9,6 +9,8 @@ const config = {
     // html: sanitize (incl. CSS escape decoding, hasExecutableContent), serialize
     "packages/core/src/html/sanitize.ts",
     "packages/core/src/html/serialize.ts",
+    // css: the capture preset's stylesheet scrubber (url()/@import/expression handling)
+    "packages/core/src/css/**/*.ts",
     // model: classify, load
     "packages/core/src/model/classify.ts",
     "packages/core/src/model/load.ts",
