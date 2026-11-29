@@ -179,8 +179,12 @@ export const createWatcher = (input: WatcherInput, watchFn: WatchFn = chokidarWa
   }
   const watchers = new Map<string, Entry>();
   const scheduler = schedulerOf(input);
+  let closed = false;
   return {
     add: (dir, file) => {
+      // close() 之后的挂载没有归宿：句柄进了 Map 才会被关，晚到的 add 得直接吞掉，
+      // 否则新 watcher 无人关，句柄吊住事件循环（serve 收 SIGTERM 后进程不退）。
+      if (closed) return;
       const key = `${dir}\0${file ?? "*"}`;
       if (watchers.has(key)) return;
       let poll: ReturnType<typeof setInterval> | undefined;
@@ -222,6 +226,7 @@ export const createWatcher = (input: WatcherInput, watchFn: WatchFn = chokidarWa
       }
     },
     close: () => {
+      closed = true;
       scheduler.clear();
       for (const entry of watchers.values()) {
         entry.stop();

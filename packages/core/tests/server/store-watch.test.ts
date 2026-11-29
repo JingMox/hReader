@@ -355,7 +355,7 @@ describe("createStoreWatch · sidecar reconcile", () => {
 
   it("keeps noteWritten-folded sidecar entries across the seed scan", async () => {
     const path = sidecarPathOf("doc.html");
-    const { fs, ring, stores } = setup({ [path]: sidecarTextOf("doc.html", "one") });
+    const { ring, stores } = setup({ [path]: sidecarTextOf("doc.html", "one") });
     const bytes = encodeUtf8(sidecarTextOf("doc.html", "two"));
     stores.noteWritten(written({ sidecarRevision: sha256Hex(bytes) }));
     await stores.seed();
@@ -555,9 +555,9 @@ describe("createStoreWatch · reconcile vs noteWritten interleave", () => {
    * real call for the oldest parked invocation and settles it. `parkedAt(n)`
    * resolves when the nth gated call is sitting inside the gate.
    */
-  const gateCallsOf = <K extends "readFile" | "lstat">(
+  const gateCallsOf = (
     fs: FakeFs,
-    method: K,
+    method: "readFile" | "lstat",
     path: string,
   ): {
     readonly port: FileSystem;
@@ -572,6 +572,22 @@ describe("createStoreWatch · reconcile vs noteWritten interleave", () => {
     const waiters: (() => void)[] = [];
     const arrivals: (() => void)[] = [];
     const parked: Promise<void>[] = [];
+    const gated = (entry: string): Promise<unknown> => {
+      if (entry !== path || !armed) return fs.port[method](entry);
+      const index = calls;
+      calls += 1;
+      arrived[index] = true;
+      arrivals[index]?.();
+      return new Promise((resolve, reject) => {
+        waiters.push(() => {
+          try {
+            resolve(fs.port[method](entry));
+          } catch (error: unknown) {
+            reject(error instanceof Error ? error : new Error(String(error)));
+          }
+        });
+      });
+    };
     return {
       arm: () => {
         armed = true;
@@ -580,35 +596,19 @@ describe("createStoreWatch · reconcile vs noteWritten interleave", () => {
         parked[n] ??= arrived[n]
           ? Promise.resolve()
           : new Promise<void>((resolve) => {
-              arrivals[n] = () => resolve();
+              arrivals[n] = () => {
+                resolve();
+              };
             });
         return parked[n];
       },
-      releaseOne: () => waiters.shift()?.(),
+      releaseOne: () => {
+        waiters.shift()?.();
+      },
       disarm: () => {
         armed = false;
       },
-      port: {
-        ...fs.port,
-        [method]: ((entry: string) => {
-          if (entry === path && armed) {
-            const index = calls;
-            calls += 1;
-            arrived[index] = true;
-            arrivals[index]?.();
-            return new Promise((resolve, reject) => {
-              waiters.push(() => {
-                try {
-                  resolve(fs.port[method](entry));
-                } catch (error: unknown) {
-                  reject(error instanceof Error ? error : new Error(String(error)));
-                }
-              });
-            });
-          }
-          return fs.port[method](entry);
-        }) as FileSystem[K],
-      },
+      port: { ...fs.port, [method]: gated },
     };
   };
 
@@ -671,7 +671,7 @@ describe("createStoreWatch · reconcile vs noteWritten interleave", () => {
     gate.arm();
     fs.state.files.set(path, encodeUtf8(sidecarTextOf("doc.html", "one")));
 
-    stores.noteWritten(written({ meta: undefined, sidecarRevision: undefined }));
+    stores.noteWritten(written({}));
     const pending = stores.onSidecarFile(path);
     await gate.parkedAt(0);
     gate.releaseOne();

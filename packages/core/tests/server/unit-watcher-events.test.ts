@@ -222,6 +222,18 @@ describe("createWatcher · 边界输入", () => {
     }
   });
 
+  it("should swallow add() calls that land after close()", () => {
+    const { fires, watch } = fakeSource();
+    const watcher = createWatcher({ onFileChange: () => undefined }, watch);
+    watcher.add("/tmp/dir", "a.html");
+    watcher.close();
+    // arm() 的 .hreader 挂载排在 seed() 的 .then 里：close 先到、seed 后落地时
+    // 迟到的 add 得直接吞掉——进不了 Map 的句柄没人关，fs.watch 吊住事件循环，
+    // serve 收了 SIGTERM 也退不出去。
+    watcher.add("/tmp/dir", "meta.json");
+    expect(fires).toHaveLength(1);
+  });
+
   it("should tolerate an injected source reporting an undefined name", () => {
     withFakeTimers(() => {
       const changes: string[] = [];
