@@ -1,17 +1,19 @@
 // This layer drives the REAL spawned CLI over REAL stdio: `hr native-host`
 // gets framed bytes on stdin and must answer with nothing-but-frames on
-// stdout. The host config is written directly under a per-test HREADER_HOME
-// so no real home or browser dir is ever touched.
+// stdout; `hr install-browser-host` lands manifests/launcher under a per-test
+// HREADER_HOME so no real home or browser dir is ever touched.
 
 import { spawn } from "node:child_process";
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -21,7 +23,7 @@ import { describe, expect, it } from "vitest";
 
 import { assertNoHostPaths } from "../../../tests/adversarial/no-host-paths.ts";
 import { EXTENSION_ORIGIN } from "../src/native-host/extension-id";
-import { fieldOf, listOf, MAIN, TIMEOUT_MS, withTempDir } from "./harness";
+import { fieldOf, listOf, MAIN, parseJsonLine, runCli, TIMEOUT_MS, withTempDir } from "./harness";
 
 const bytes = (text: string): Uint8Array => new TextEncoder().encode(text);
 
@@ -99,6 +101,23 @@ const framesIn = (raw: Buffer): unknown[] => {
   return out;
 };
 
+/** The browser's manifest dir under the injected home (macOS vs Linux layout). */
+const manifestDirOf = (home: string, browser: "chrome" | "edge"): string =>
+  process.platform === "darwin"
+    ? join(
+        home,
+        "Library",
+        "Application Support",
+        browser === "chrome" ? "Google/Chrome" : "Microsoft Edge",
+        "NativeMessagingHosts",
+      )
+    : join(
+        home,
+        ".config",
+        browser === "chrome" ? "google-chrome" : "microsoft-edge",
+        "NativeMessagingHosts",
+      );
+
 const hostHomeOf = (home: string): { readonly config: string; readonly launcher: string } => ({
   config: join(home, ".hreader", "browser-host.json"),
   launcher: join(
@@ -127,32 +146,136 @@ const serve = async (
   return { code: result.code, frames: framesIn(result.stdoutBytes), stderr: result.stderr };
 };
 
+describe("hr install-browser-host", () => {
+  it("should install the manifest + launcher and register the workspace", async () => {
+    await withTempDir(async (workspace) => {
+      await withTempDir(async (home) => {
+        const install = await runCli(["install-browser-host", "--workspace", workspace], {
+          env: { HREADER_HOME: home },
+        });
+        expect(install.code).toBe(0);
+        expect(install.stderr).toBe("");
+
+        const { config, launcher } = hostHomeOf(home);
+        expect(existsSync(config)).toBe(true);
+        expect(existsSync(launcher)).toBe(true);
+        // The installer must pin the trust registry owner-only — wider modes
+        // would trip the load-time refusal. Skipped on win32: Node synthesizes
+        // modes there, ACLs carry the real policy.
+        if (process.platform !== "win32") {
+          expect(statSync(config).mode & 0o777).toBe(0o600);
+        }
+        const registry = JSON.parse(readFileSync(config, "utf8")) as {
+          workspaces: { path: string; realPath?: string }[];
+        };
+        expect(registry.workspaces[0]?.realPath).toBe(realpathSync(workspace));
+        const manifest = join(manifestDirOf(home, "chrome"), "app.hreader.capture.json");
+        expect(existsSync(manifest)).toBe(true);
+        const body = JSON.parse(readFileSync(manifest, "utf8")) as Record<string, unknown>;
+        expect(body["name"]).toBe("app.hreader.capture");
+        expect(body["path"]).toBe(launcher);
+        expect(body["type"]).toBe("stdio");
+        expect(listOf(body["allowed_origins"])).toEqual([EXTENSION_ORIGIN]);
+      });
+    });
+  });
+
+  it("should install only the edge manifest for --browser edge", async () => {
+    await withTempDir(async (home) => {
+      const install = await runCli(["install-browser-host", "--browser", "edge"], {
+        env: { HREADER_HOME: home },
+      });
+      expect(install.code).toBe(0);
+      expect(existsSync(join(manifestDirOf(home, "edge"), "app.hreader.capture.json"))).toBe(true);
+      expect(existsSync(join(manifestDirOf(home, "chrome"), "app.hreader.capture.json"))).toBe(
+        false,
+      );
+    });
+  });
+
+  it("should emit the install report as JSON under --json", async () => {
+    await withTempDir(async (workspace) => {
+      await withTempDir(async (home) => {
+        const install = await runCli(
+          ["install-browser-host", "--workspace", workspace, "--browser", "all", "--json"],
+          { env: { HREADER_HOME: home } },
+        );
+        expect(install.code).toBe(0);
+        const report = parseJsonLine(install.stdout);
+        expect(fieldOf(report, "ok")).toBe(true);
+        const data = fieldOf(report, "data");
+        expect(fieldOf(data, "mode")).toBe("install");
+        expect(listOf(fieldOf(data, "files")).length).toBe(3);
+        const ops = listOf(fieldOf(data, "workspaces"));
+        expect(fieldOf(ops[0], "action")).toBe("added");
+      });
+    });
+  });
+
+  it("should remove exactly what --uninstall installed", async () => {
+    await withTempDir(async (workspace) => {
+      await withTempDir(async (home) => {
+        const { config, launcher } = hostHomeOf(home);
+        await runCli(["install-browser-host", "--workspace", workspace], {
+          env: { HREADER_HOME: home },
+        });
+        expect(existsSync(launcher)).toBe(true);
+        expect(existsSync(config)).toBe(true);
+        const out = await runCli(["install-browser-host", "--uninstall"], {
+          env: { HREADER_HOME: home },
+        });
+        expect(out.code).toBe(0);
+        expect(existsSync(launcher)).toBe(false);
+        expect(existsSync(join(manifestDirOf(home, "chrome"), "app.hreader.capture.json"))).toBe(
+          false,
+        );
+        expect(existsSync(config)).toBe(true); // config is operator data — uninstall never touches it
+      });
+    });
+  });
+
+  it("should deregister a workspace via --remove-workspace", async () => {
+    await withTempDir(async (workspace) => {
+      await withTempDir(async (home) => {
+        await runCli(["install-browser-host", "--workspace", workspace], {
+          env: { HREADER_HOME: home },
+        });
+        const configBefore = JSON.parse(readFileSync(hostHomeOf(home).config, "utf8")) as {
+          workspaces: { id: string }[];
+        };
+        const id = configBefore.workspaces[0]?.id ?? "<none>";
+        const out = await runCli(["install-browser-host", "--remove-workspace", id], {
+          env: { HREADER_HOME: home },
+        });
+        expect(out.code).toBe(0);
+        const configAfter = JSON.parse(readFileSync(hostHomeOf(home).config, "utf8")) as {
+          workspaces: unknown[];
+        };
+        expect(configAfter.workspaces).toEqual([]);
+      });
+    });
+  });
+
+  it("should refuse a --workspace that does not exist", async () => {
+    await withTempDir(async (home) => {
+      const out = await runCli(["install-browser-host", "--workspace", join(home, "ghost-dir")], {
+        env: { HREADER_HOME: home },
+      });
+      expect(out.code).not.toBe(0);
+    });
+  });
+});
+
 describe("hr native-host over real stdio", () => {
   const withHost = async (
     run: (ctx: { workspace: string; home: string }) => Promise<void>,
   ): Promise<void> => {
     await withTempDir(async (workspace) => {
       await withTempDir(async (home) => {
-        // The workspace registry `hr install-browser-host` would write — seeded
-        // directly so this layer needs no install path.
-        mkdirSync(join(home, ".hreader"), { recursive: true });
-        writeFileSync(
-          hostHomeOf(home).config,
-          JSON.stringify({
-            version: 1,
-            workspaces: [
-              {
-                id: "ws",
-                path: realpathSync(workspace),
-                realPath: realpathSync(workspace),
-                label: "ws",
-              },
-            ],
-            defaultWorkspaceId: "ws",
-          }),
-          // Owner-only, matching what the installer writes — the load path refuses wider modes.
-          { mode: 0o600 },
-        );
+        const install = await runCli(["install-browser-host", "--workspace", workspace], {
+          env: { HREADER_HOME: home },
+        });
+        expect(install.code).toBe(0);
         await run({ workspace, home });
       });
     });

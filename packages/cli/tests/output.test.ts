@@ -297,9 +297,9 @@ describe("annotations output · merged entries and migrate receipts", () => {
 });
 
 describe("usage · single source of truth", () => {
-  it("should name all nineteen commands", () => {
+  it("should name all twenty commands", () => {
     expect(COMMAND_NAMES.join(" ")).toBe(
-      "new import normalize outline read patch check style undo export pdf png thumb serve template annotations meta search native-host",
+      "new import normalize outline read patch check style undo export pdf png thumb serve template annotations meta search native-host install-browser-host",
     );
     expect(isCommandName("patch")).toBe(true);
     expect(isCommandName("nope")).toBe(false);

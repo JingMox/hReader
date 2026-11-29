@@ -20,6 +20,7 @@ export const COMMAND_NAMES = [
   "meta",
   "search",
   "native-host",
+  "install-browser-host",
 ] as const;
 
 export type CommandName = (typeof COMMAND_NAMES)[number];
@@ -63,6 +64,7 @@ const SYNOPSIS = [
   "hr meta <file> [--tag <t>]... [--untag <t>]... [--source-url <u> | --clear-source-url] [--json]",
   "hr search <query> [--limit <n>] [--json]",
   "hr native-host (由 Chrome/Edge 原生消息拉起，勿手跑)",
+  "hr install-browser-host [--browser chrome|edge|all] [--workspace <dir> | --remove-workspace <id>] [--uninstall] [--json]",
   "hr --help | hr <cmd> --help",
 ];
 
@@ -328,6 +330,23 @@ const SECTIONS: Readonly<Record<CommandName, readonly string[]>> = {
     "  调用方来源必须是 ~/.hreader/browser-host.json 允许列表里的扩展来源，",
     "  否则直接拒绝（unknown_origin）。EOF 退出 0；帧损坏/超大给一条错误帧后退出。",
     "  别手跑：没有 allowed_origins 里的来源 argv，它会立刻拒绝。",
+  ],
+  "install-browser-host": [
+    "用法：hr install-browser-host [--browser chrome|edge|all] [--uninstall] [--json]",
+    "      hr install-browser-host --workspace <dir> [--browser chrome|edge|all]",
+    "      hr install-browser-host --remove-workspace <id>",
+    "",
+    "  --browser <b>        装哪家的 manifest：chrome | edge | all（默认 all）",
+    "  --workspace <dir>    把一个工作区登记进 ~/.hreader/browser-host.json（幂等更新；",
+    "                       登记前会做真实路径检查）",
+    "  --remove-workspace <id>  从登记里移除一个工作区 id",
+    "  --uninstall          卸掉本次安装写下的全部文件（manifest + 启动脚本 + Windows 注册表项）；",
+    "                       不能与 --workspace / --remove-workspace 同用",
+    "  --home <dir>         宿主配置/浏览器目录的父目录（默认 $HOME / HREADER_HOME）",
+    "",
+    "  写宿主 manifest app.hreader.capture（allowed_origins 固定为内置扩展 ID）、",
+    "  一个带绝对路径的启动脚本（hr-native-host.sh / .cmd），Windows 另写 HKCU 注册表默认值。",
+    "  JSON 时为 { manifest, launchers, registry, workspaces }。",
   ],
 };
 

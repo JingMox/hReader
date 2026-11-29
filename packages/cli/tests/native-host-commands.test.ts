@@ -1,8 +1,10 @@
-// This layer covers the thin command and its run.ts dispatch IN-PROCESS:
+// This layer covers the two thin commands and their run.ts dispatch IN-PROCESS:
 // `nativeHostCommand` (config load → serveHost → error frame + throw on
-// not_configured), plus `run()` argv-level wiring over a real temp home.
+// not_configured) and `installBrowserHostCommand` (report shaping: install /
+// uninstall × json / human × workspace ops), plus `run()` argv-level wiring
+// over a real temp home.
 
-import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -14,11 +16,16 @@ import {
   recordingSleep,
   systemError,
 } from "../../core/tests/io/harness.ts";
+import {
+  installBrowserHostCommand,
+  type InstallBrowserHostInput,
+} from "../src/commands/install-browser-host";
 import { nativeHostCommand } from "../src/commands/native-host";
-import { hostConfigPathOf, type HostConfig } from "../src/native-host/config";
+import { addWorkspace, hostConfigPathOf, type HostConfig } from "../src/native-host/config";
 import { EXTENSION_ORIGIN } from "../src/native-host/extension-id";
+import type { InstallDeps } from "../src/native-host/install";
 import { run, type CliIo } from "../src/run";
-import { fieldOf, withTempDir } from "./harness";
+import { fieldOf, listOf, withTempDir } from "./harness";
 
 const HOME = "/home/test";
 const WS = "/ws";
@@ -78,6 +85,41 @@ const fakeDeps = (): {
   const clock = fixedClock(0);
   return { deps: depsOf(fake.port, clock.clock, recordingSleep(clock).sleep), fake };
 };
+
+const installDepsOf = (
+  fake: ReturnType<typeof fakeFs>,
+): { readonly deps: InstallDeps; readonly regs: string[][] } => {
+  const regs: string[][] = [];
+  return {
+    regs,
+    deps: {
+      fs: fake.port,
+      chmod: () => Promise.resolve(),
+      regAdd: (argv) => {
+        regs.push([...argv]);
+        return Promise.resolve();
+      },
+      regDelete: (argv) => {
+        regs.push([...argv]);
+        return Promise.resolve();
+      },
+    },
+  };
+};
+
+const installInput = (over: Partial<InstallBrowserHostInput> = {}): InstallBrowserHostInput => ({
+  browser: "all",
+  uninstall: false,
+  addWorkspace: undefined,
+  removeWorkspace: undefined,
+  home: HOME,
+  platform: "linux",
+  execPath: "/usr/bin/node",
+  cliEntry: "/opt/cli.mjs",
+  json: true,
+  warn: () => undefined,
+  ...over,
+});
 
 describe("nativeHostCommand", () => {
   it("should load the config and serve frames until EOF", async () => {
@@ -194,7 +236,91 @@ describe("nativeHostCommand", () => {
   });
 });
 
-describe("run · native-host dispatch", () => {
+describe("installBrowserHostCommand", () => {
+  it("should emit the install JSON report with workspace ops", async () => {
+    const { deps, fake } = fakeDeps();
+    fake.state.dirs.add(WS);
+    const { deps: installDeps } = installDepsOf(fake);
+    const text = await installBrowserHostCommand(
+      installInput({ addWorkspace: WS, deps, installDeps }),
+    );
+    const envelope = JSON.parse(text) as Record<string, unknown>;
+    const data = fieldOf(envelope, "data");
+    expect(fieldOf(data, "mode")).toBe("install");
+    expect(listOf(fieldOf(data, "files")).length).toBe(3);
+    const ops = listOf(fieldOf(data, "workspaces"));
+    expect(fieldOf(ops[0], "action")).toBe("added");
+    expect(fieldOf(ops[0], "id")).toBe("ws");
+  });
+
+  it("should report updated when the same workspace is registered twice", async () => {
+    const { deps, fake } = fakeDeps();
+    fake.state.dirs.add(WS);
+    const { deps: installDeps } = installDepsOf(fake);
+    await installBrowserHostCommand(installInput({ addWorkspace: WS, deps, installDeps }));
+    const text = await installBrowserHostCommand(
+      installInput({ addWorkspace: WS, deps, installDeps }),
+    );
+    const data = fieldOf(JSON.parse(text) as Record<string, unknown>, "data");
+    expect(fieldOf(listOf(fieldOf(data, "workspaces"))[0], "action")).toBe("updated");
+  });
+
+  it("should render added and updated ops in the human report", async () => {
+    const { deps, fake } = fakeDeps();
+    fake.state.dirs.add(WS);
+    const { deps: installDeps } = installDepsOf(fake);
+    const first = await installBrowserHostCommand(
+      installInput({ addWorkspace: WS, json: false, deps, installDeps }),
+    );
+    expect(first).toContain("已登记工作区：ws");
+    const second = await installBrowserHostCommand(
+      installInput({ addWorkspace: WS, json: false, deps, installDeps }),
+    );
+    expect(second).toContain("已更新工作区：ws");
+  });
+
+  it("should emit the uninstall human report and the removed op", async () => {
+    const { deps, fake } = fakeDeps();
+    fake.state.dirs.add(WS);
+    const { deps: installDeps, regs } = installDepsOf(fake);
+    const { entry } = await addWorkspace(HOME, WS, fake.port);
+    const text = await installBrowserHostCommand(
+      installInput({
+        uninstall: true,
+        removeWorkspace: entry.id,
+        json: false,
+        platform: "win32",
+        deps,
+        installDeps,
+      }),
+    );
+    expect(text).toContain("已移除宿主启动脚本");
+    expect(text).toContain("已删除注册表项");
+    expect(text).toContain(`已移除工作区：${entry.id}`);
+    expect(text).toContain("宿主配置：");
+    expect(regs.length).toBe(2); // chrome + edge registry deletes
+    expect(regs[0]?.[0]).toBe("delete");
+    const winInstall = await installBrowserHostCommand(
+      installInput({ json: false, platform: "win32", deps, installDeps }),
+    );
+    expect(winInstall).toContain("已写入注册表项");
+    expect(regs.length).toBe(4); // the two deletes above plus two adds here
+    expect(regs[2]?.[0]).toBe("add");
+  });
+
+  it("should emit the install human report for the plain install path", async () => {
+    const { deps, fake } = fakeDeps();
+    const { deps: installDeps } = installDepsOf(fake);
+    const text = await installBrowserHostCommand(
+      installInput({ json: false, browser: "chrome", deps, installDeps }),
+    );
+    expect(text).toContain("已写入宿主启动脚本");
+    expect(text).toContain("已写入 manifest：");
+    expect(text).toContain("宿主配置：");
+  });
+});
+
+describe("run · native-host / install-browser-host dispatch", () => {
   const ioOf = (
     home: string | undefined,
     cwd: string,
@@ -220,6 +346,9 @@ describe("run · native-host dispatch", () => {
         ...(home === undefined ? {} : { home }),
         stdoutBytes: (chunk) => frames.push(chunk),
         stdinStream: stdinOf(frameOf({ type: "hello" })),
+        platform: "linux",
+        execPath: process.execPath,
+        cliEntry: "/x/dist/cli.mjs",
         debug: false,
         launchParentPid: process.ppid,
         ...over,
@@ -278,10 +407,36 @@ describe("run · native-host dispatch", () => {
     });
   });
 
-  it("should exit 2 on a bad native-host argv", async () => {
+  it("should exit 2 on a bad argv for either new command", async () => {
     await withTempDir(async (dir) => {
       const { io } = ioOf(dir, dir);
       expect(await run(["native-host", "a", "bogus"], io)).toBe(2);
+      const second = ioOf(dir, dir);
+      expect(await run(["install-browser-host", "--browser", "firefox"], second.io)).toBe(2);
+    });
+  });
+
+  it("should dispatch install-browser-host and land real files under the injected home", async () => {
+    await withTempDir(async (home) => {
+      await withTempDir(async (workspace) => {
+        const { io, out } = ioOf(home, home);
+        const code = await run(["install-browser-host", "--workspace", workspace, "--json"], io);
+        expect(code).toBe(0);
+        const report = JSON.parse(out.join("")) as Record<string, unknown>;
+        expect(fieldOf(report, "ok")).toBe(true);
+        const data = fieldOf(report, "data");
+        expect(fieldOf(data, "mode")).toBe("install");
+        expect(fieldOf(listOf(fieldOf(data, "workspaces"))[0], "action")).toBe("added");
+      });
+    });
+  });
+
+  it("should anchor the install at env HREADER_HOME when io.home is absent", async () => {
+    await withTempDir(async (envHome) => {
+      const { io } = ioOf(undefined, "", { env: { HREADER_HOME: envHome } });
+      const code = await run(["install-browser-host", "--browser", "chrome"], io);
+      expect(code).toBe(0);
+      expect(existsSync(join(envHome, ".hreader", "native-host", "hr-native-host.sh"))).toBe(true);
     });
   });
 
@@ -294,5 +449,28 @@ describe("run · native-host dispatch", () => {
     expect(await run(["native-host", EXTENSION_ORIGIN], absent.io)).toBe(1);
     const noEnv = ioOf(undefined, "");
     expect(await run(["native-host", EXTENSION_ORIGIN], noEnv.io)).toBe(1);
+  });
+
+  it("should honor --home on install-browser-host and refuse a missing one", async () => {
+    await withTempDir(async (dir) => {
+      const { io } = ioOf("", dir);
+      const code = await run(["install-browser-host", "--home", dir, "--browser", "chrome"], io);
+      expect(code).toBe(0);
+      expect(existsSync(join(dir, ".hreader", "native-host", "hr-native-host.sh"))).toBe(true);
+      const second = ioOf("", dir);
+      expect(await run(["install-browser-host", "--home", join(dir, "ghost")], second.io)).toBe(2);
+    });
+  });
+
+  it("should dispatch install-browser-host --uninstall", async () => {
+    await withTempDir(async (home) => {
+      const { io } = ioOf(home, home);
+      await run(["install-browser-host"], io);
+      const second = ioOf(home, home);
+      const code = await run(["install-browser-host", "--uninstall"], second.io);
+      expect(code).toBe(0);
+      const launcher = join(home, ".hreader", "native-host", "hr-native-host.sh");
+      expect(existsSync(launcher)).toBe(false);
+    });
   });
 });

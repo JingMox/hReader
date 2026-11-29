@@ -68,11 +68,11 @@ const config = {
     "packages/core/src/search/query.ts",
     "packages/core/src/server/search-reply.ts",
     // capture surface: hostile dir/asset paths, slug collision, atomic write + rollback,
-    // fail-closed host sanitizer
+    // fail-closed host sanitizer, native-messaging protocol/config/origin gate/installer
     "packages/core/src/capture/**/*.ts",
-    // native-messaging host: protocol frames, config registry, origin gate, target tree
     "packages/cli/src/native-host/**/*.ts",
     "packages/cli/src/commands/native-host.ts",
+    "packages/cli/src/commands/install-browser-host.ts",
     // cli: term(), argument parsing, and the export-side permission gate
     "packages/cli/src/output.ts",
     "packages/cli/src/args/**/*.ts",

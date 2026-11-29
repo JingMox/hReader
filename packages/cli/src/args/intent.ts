@@ -240,7 +240,18 @@ export type Intent =
        * either way, this layer only captures it.
        */
       readonly origin: string | undefined;
-    };
+    }
+  | ({
+      readonly kind: "installBrowserHost";
+      /** Verbatim `--browser` value; validity (`chrome|edge|all`) is judged here, default `all`. */
+      readonly browser: string;
+      readonly uninstall: boolean;
+      /** Absolute `--workspace` to register in the host config; `undefined` = no add. Never defaults to cwd — registering an unintended dir would silently widen the capture surface. */
+      readonly addWorkspace: string | undefined;
+      /** `--remove-workspace <id>` verbatim; `undefined` = no removal. */
+      readonly removeWorkspace: string | undefined;
+    } & Home &
+      Common);
 
 export type ParsedArgs =
   | { readonly ok: true; readonly intent: Intent }
