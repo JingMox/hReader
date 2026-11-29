@@ -2,6 +2,7 @@
 
 import { existsSync } from "node:fs";
 import {
+  chmod,
   link,
   lstat,
   mkdir,
@@ -71,6 +72,9 @@ const nodeFileSystem: FileSystem = {
   close: closeExclusive,
   writeFileAtomic: async (path, data) => {
     await writeFileAtomic(path, Buffer.from(data));
+  },
+  chmod: async (path, mode) => {
+    await chmod(path, mode);
   },
 };
 

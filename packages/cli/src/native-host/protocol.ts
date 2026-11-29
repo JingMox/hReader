@@ -6,7 +6,7 @@
 
 import { cutAtCodePoint, HrError, writeCapture, type PatchDeps } from "@hreader/core";
 
-import { allowedOriginsOf, workspaceFor, type HostConfig } from "./config";
+import { allowedOriginsOf, workspaceFor, workspaceRootError, type HostConfig } from "./config";
 import { redactDiag } from "./redact";
 import { listTargets } from "./targets";
 
@@ -178,6 +178,13 @@ const captureReply = async (
       "not_configured",
       "目标工作区未登记（先用 hr install-browser-host --workspace 登记）",
     );
+  }
+  // The registration is only trustworthy while the root still names the same
+  // real directory it did at --workspace time — a symlink/file swap or a
+  // realpath drift means the config's anchor no longer holds.
+  const rootProblem = await workspaceRootError(workspace, io.deps.fs);
+  if (rootProblem !== undefined) {
+    return errorReply(rootProblem.code, redactDiag(rootProblem.message, io.roots));
   }
   try {
     const result = await writeCapture(

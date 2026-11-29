@@ -17,7 +17,7 @@ import {
 
 const configOf = (workspaces: readonly { id: string; path: string }[]): HostConfig => ({
   version: 1,
-  workspaces: workspaces.map((w) => ({ ...w, label: w.id })),
+  workspaces: workspaces.map((w) => ({ ...w, realPath: w.path, label: w.id })),
 });
 
 const namesOf = (dirs: readonly TargetDir[]): string[] => dirs.map((d) => d.name);

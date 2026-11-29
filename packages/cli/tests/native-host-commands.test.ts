@@ -2,12 +2,18 @@
 // `nativeHostCommand` (config load → serveHost → error frame + throw on
 // not_configured), plus `run()` argv-level wiring over a real temp home.
 
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { depsOf, fakeFs, fixedClock, recordingSleep } from "../../core/tests/io/harness.ts";
+import {
+  depsOf,
+  fakeFs,
+  fixedClock,
+  recordingSleep,
+  systemError,
+} from "../../core/tests/io/harness.ts";
 import { nativeHostCommand } from "../src/commands/native-host";
 import { hostConfigPathOf, type HostConfig } from "../src/native-host/config";
 import { EXTENSION_ORIGIN } from "../src/native-host/extension-id";
@@ -57,7 +63,7 @@ const stdinOf = (...chunks: readonly Uint8Array[]): AsyncIterable<Uint8Array> =>
 const configJson = (over: Record<string, unknown> = {}): string =>
   JSON.stringify({
     version: 1,
-    workspaces: [{ id: "lib", path: WS, label: "lib" }],
+    workspaces: [{ id: "lib", path: WS, realPath: WS, label: "lib" }],
     defaultWorkspaceId: "lib",
     ...over,
   });
@@ -115,6 +121,50 @@ describe("nativeHostCommand", () => {
     expect(framesIn(out)).toEqual([
       { ok: false, code: "not_configured", message: expect.any(String) as string },
     ]);
+  });
+
+  it("should redact every root in an echoed path — even when roots share prefixes", async () => {
+    const { deps, fake } = fakeDeps();
+    // Roots chosen so each is a prefix of the next: a shortest-first replace
+    // order would leak "/sub/deep" residue instead of a clean <host>.
+    const home = "/h";
+    const cwd = "/h/sub";
+    const ws = "/h/sub/deep";
+    fake.state.dirs.add(home);
+    fake.state.dirs.add(`${home}/.hreader`);
+    fake.state.dirs.add(cwd);
+    fake.state.dirs.add(ws);
+    fake.state.files.set(
+      hostConfigPathOf(home),
+      bytes(
+        JSON.stringify({
+          version: 1,
+          workspaces: [{ id: "lib", path: ws, realPath: ws, label: "lib" }],
+          defaultWorkspaceId: "lib",
+        }),
+      ),
+    );
+    // A dir-chain lstat fault inside writeCapture -> io_failure echoing the abs path.
+    fake.fail("lstat", systemError("EIO"), (path) => path === `${ws}/d`);
+    const out: Uint8Array[] = [];
+    await nativeHostCommand({
+      origin: EXTENSION_ORIGIN,
+      stdin: stdinOf(
+        frameOf({ type: "capture", workspace: "lib", dir: "d", title: "t", html: "<p>x</p>" }),
+      ),
+      stdoutBytes: (chunk) => out.push(chunk),
+      home,
+      cwd,
+      deps,
+      diagnose: () => undefined,
+    });
+    const frame = framesIn(out)[0];
+    expect(fieldOf(frame, "code")).toBe("io_failure");
+    const message = String(fieldOf(frame, "message"));
+    expect(message).toContain("<host>");
+    for (const residue of ["deep", "sub", "/h/"]) {
+      expect(message).not.toContain(residue);
+    }
   });
 
   it("should rethrow a non-config HrError without an extra frame", async () => {
@@ -183,9 +233,18 @@ describe("run · native-host dispatch", () => {
       join(home, ".hreader", "browser-host.json"),
       JSON.stringify({
         version: 1,
-        workspaces: [{ id: "lib", path: workspace, label: "lib" }],
+        workspaces: [
+          {
+            id: "lib",
+            path: realpathSync(workspace),
+            realPath: realpathSync(workspace),
+            label: "lib",
+          },
+        ],
         defaultWorkspaceId: "lib",
       } satisfies HostConfig),
+      // The registry must be owner-only — the real load path refuses wider modes.
+      { mode: 0o600 },
     );
   };
 

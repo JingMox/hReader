@@ -4,7 +4,17 @@
 // so no real home or browser dir is ever touched.
 
 import { spawn } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -130,9 +140,18 @@ describe("hr native-host over real stdio", () => {
           hostHomeOf(home).config,
           JSON.stringify({
             version: 1,
-            workspaces: [{ id: "ws", path: workspace, label: "ws" }],
+            workspaces: [
+              {
+                id: "ws",
+                path: realpathSync(workspace),
+                realPath: realpathSync(workspace),
+                label: "ws",
+              },
+            ],
             defaultWorkspaceId: "ws",
           }),
+          // Owner-only, matching what the installer writes — the load path refuses wider modes.
+          { mode: 0o600 },
         );
         await run({ workspace, home });
       });
@@ -316,4 +335,77 @@ describe("hr native-host over real stdio", () => {
       assertNoHostPaths(result.stderr, [workspace, home]);
     });
   });
+
+  it("should refuse a capture when the registered root was swapped to a symlink", async () => {
+    await withTempDir(async (outside) => {
+      writeFileSync(join(outside, "keep.txt"), "untouched");
+      await withHost(async ({ workspace, home }) => {
+        // Post-registration swap: real dir out, same-named symlink to outside in.
+        rmSync(workspace, { recursive: true, force: true });
+        symlinkSync(outside, workspace);
+        const result = await serve(workspace, home, [
+          frameOf({ type: "capture", dir: "docs", title: "X", html: "<p>x</p>" }),
+        ]);
+        expect(result.code).toBe(0);
+        expect(result.frames).toEqual([
+          { ok: false, code: "not_configured", message: expect.any(String) as string },
+        ]);
+      });
+      // The outside directory must be byte-identical: nothing landed there.
+      expect(readdirSync(outside).sort()).toEqual(["keep.txt"]);
+      expect(readFileSync(join(outside, "keep.txt"), "utf8")).toBe("untouched");
+    });
+  });
+
+  it("should refuse a capture when the registered root was renamed and repointed", async () => {
+    await withTempDir(async (root) => {
+      await withTempDir(async (home) => {
+        const a = join(root, "a");
+        const b = join(root, "b");
+        const ws = join(a, "ws");
+        mkdirSync(join(b, "ws"), { recursive: true });
+        mkdirSync(ws, { recursive: true });
+        mkdirSync(join(home, ".hreader"), { recursive: true });
+        writeFileSync(
+          hostHomeOf(home).config,
+          JSON.stringify({
+            version: 1,
+            workspaces: [
+              { id: "ws", path: realpathSync(ws), realPath: realpathSync(ws), label: "ws" },
+            ],
+            defaultWorkspaceId: "ws",
+          }),
+          { mode: 0o600 },
+        );
+        // Rename the registered root away, then make its old name a link to a
+        // different real dir: same path text, different resolution.
+        renameSync(a, join(root, "a-renamed"));
+        symlinkSync(b, a);
+        const result = await serve(ws, home, [
+          frameOf({ type: "capture", dir: "docs", title: "X", html: "<p>x</p>" }),
+        ]);
+        expect(result.code).toBe(0);
+        expect(result.frames).toEqual([
+          { ok: false, code: "not_configured", message: expect.any(String) as string },
+        ]);
+        // Neither the repointed target nor the renamed-away root saw a write.
+        expect(readdirSync(join(b, "ws"))).toEqual([]);
+        expect(readdirSync(join(root, "a-renamed", "ws"))).toEqual([]);
+      });
+    });
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "should refuse a world-writable registry with one frame and exit 1",
+    async () => {
+      await withHost(async ({ workspace, home }) => {
+        chmodSync(hostHomeOf(home).config, 0o666);
+        const result = await serve(workspace, home, [frameOf({ type: "hello" })]);
+        expect(result.code).toBe(1);
+        expect(result.frames).toEqual([
+          { ok: false, code: "not_configured", message: expect.any(String) as string },
+        ]);
+      });
+    },
+  );
 });

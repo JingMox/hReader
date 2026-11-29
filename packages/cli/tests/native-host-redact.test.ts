@@ -24,6 +24,19 @@ describe("redactHostPaths", () => {
     expect(redactHostPaths("/bb /aa", ["/bb", "/aa"])).toBe("<host> <host>");
     expect(redactHostPaths("/aa /bb", ["/aa", "/bb"])).toBe("<host> <host>");
   });
+
+  it("should redact each root even when one is a prefix of another", () => {
+    // home, cwd, workspace — the shape nativeHostCommand's roots array takes.
+    const roots = ["/h", "/h/sub", "/h/sub/deep"];
+    expect(redactHostPaths("a /h/x b /h/sub/y c /h/sub/deep/z", roots)).toBe(
+      "a <host>/x b <host>/y c <host>/z",
+    );
+    // Same coverage regardless of the input order the caller collected.
+    expect(redactHostPaths("p /h/sub/deep/z", [...roots].reverse())).toBe("p <host>/z");
+    for (const root of roots) {
+      expect(redactHostPaths(`in ${root}/f`, roots)).toBe("in <host>/f");
+    }
+  });
 });
 
 describe("redactDiag", () => {

@@ -10,6 +10,7 @@ import {
   fakeFs,
   fixedClock,
   recordingSleep,
+  systemError,
   type FakeFs,
 } from "../../core/tests/io/harness.ts";
 import type { HostConfig } from "../src/native-host/config";
@@ -76,7 +77,7 @@ const parseFrames = (raw: Uint8Array): unknown[] => {
 
 const configOf = (over: Partial<HostConfig> = {}): HostConfig => ({
   version: 1,
-  workspaces: [{ id: "lib", path: WS, label: "lib" }],
+  workspaces: [{ id: "lib", path: WS, realPath: WS, label: "lib" }],
   defaultWorkspaceId: "lib",
   ...over,
 });
@@ -95,10 +96,13 @@ const serve = async (
     readonly origin?: string;
     readonly noOrigin?: boolean;
     readonly seed?: Readonly<Record<string, string>>;
+    /** Post-setup state edits (swap a root to a symlink, drop a dir, arm failures). */
+    readonly mutate?: (fake: FakeFs) => void;
   } = {},
 ): Promise<ServeRig> => {
   const fake = fakeFs(options.seed ?? {});
   fake.state.dirs.add(WS);
+  options.mutate?.(fake);
   const clock = fixedClock(0);
   const out: Uint8Array[] = [];
   const diagnostics: string[] = [];
@@ -353,6 +357,80 @@ describe("serveHost · capture field validation", () => {
     expect(frames).toEqual([
       { ok: false, code: "io_failure", message: "内部错误（详情见宿主 stderr）" },
     ]);
+  });
+});
+
+describe("serveHost · capture workspace root checks", () => {
+  const captureOf = (): Uint8Array =>
+    frameOf({ type: "capture", workspace: "lib", dir: "", title: "t", html: "<p>x</p>" });
+
+  it("should refuse a capture whose registered root became a symlink", async () => {
+    const { frames } = await serve(stdinOf(captureOf()), {
+      mutate: (fake) => {
+        fake.state.dirs.delete(WS);
+        fake.state.dirs.add("/outside");
+        fake.state.links.set(WS, "/outside");
+      },
+    });
+    expect(fieldOf(frames[0], "code")).toBe("not_configured");
+  });
+
+  it("should refuse a capture whose registered root became a file or vanished", async () => {
+    const { frames } = await serve(stdinOf(captureOf()), {
+      mutate: (fake) => {
+        fake.state.dirs.delete(WS);
+        fake.state.files.set(WS, new Uint8Array([120]));
+      },
+    });
+    expect(fieldOf(frames[0], "code")).toBe("not_configured");
+
+    const gone = await serve(stdinOf(captureOf()), {
+      mutate: (fake) => {
+        fake.state.dirs.delete(WS);
+      },
+    });
+    expect(fieldOf(gone.frames[0], "code")).toBe("not_configured");
+  });
+
+  it("should refuse a capture when the root's stat or realpath cannot be read", async () => {
+    const { frames } = await serve(stdinOf(captureOf()), {
+      mutate: (fake) => {
+        fake.fail("lstat", systemError("EIO"), (path) => path === WS);
+      },
+    });
+    expect(fieldOf(frames[0], "code")).toBe("not_configured");
+
+    const realFail = await serve(stdinOf(captureOf()), {
+      mutate: (fake) => {
+        fake.fail("realpath", systemError("EIO"), (path) => path === WS);
+      },
+    });
+    expect(fieldOf(realFail.frames[0], "code")).toBe("not_configured");
+  });
+
+  it("should refuse a capture when the registered realpath drifted", async () => {
+    const { frames } = await serve(stdinOf(captureOf()), {
+      config: configOf({
+        workspaces: [{ id: "lib", path: WS, realPath: "/elsewhere", label: "lib" }],
+      }),
+    });
+    expect(fieldOf(frames[0], "code")).toBe("not_configured");
+  });
+
+  it("should still capture when the root stayed a real directory", async () => {
+    const { frames } = await serve(stdinOf(captureOf()));
+    expect(fieldOf(frames[0], "ok")).toBe(true);
+  });
+});
+
+describe("serveHost · silent EOF edges", () => {
+  it("should answer a header followed by a clean EOF with one error frame and exit", async () => {
+    const header = new Uint8Array(4);
+    new DataView(header.buffer).setUint32(0, 50, true);
+    const { frames, thrown } = await serve(stdinOf(header));
+    expect(fieldOf(frames[0], "code")).toBe("invalid_payload");
+    expect(frames.length).toBe(1);
+    expect(thrown).toBeUndefined();
   });
 });
 

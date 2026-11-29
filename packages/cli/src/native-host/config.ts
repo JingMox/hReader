@@ -6,7 +6,7 @@
 
 import { dirname, isAbsolute, join } from "node:path";
 
-import { HrError, slugOf, type FileSystem } from "@hreader/core";
+import { HrError, slugOf, type FileStat, type FileSystem } from "@hreader/core";
 
 import { EXTENSION_ORIGIN } from "./extension-id";
 
@@ -16,6 +16,8 @@ const HOST_CONFIG_VERSION = 1;
 export interface HostWorkspace {
   readonly id: string;
   readonly path: string;
+  /** realpath recorded at registration — a capture refuses when the live realpath drifts (ancestor swap, repointed link). */
+  readonly realPath: string;
   readonly label: string;
 }
 
@@ -63,13 +65,21 @@ const isStringList = (value: unknown): value is readonly string[] =>
 const workspaceOf = (entry: unknown): HostWorkspace | undefined => {
   if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return undefined;
   const record = entry as Readonly<Record<string, unknown>>;
-  const { id, path, label } = record;
-  // `path` must be absolute — the add path realpath'd it already; a hand-edited
-  // relative path would silently retarget the capture root.
-  if (!isPlainString(id) || !isPlainString(path) || !isAbsolute(path) || !isPlainString(label)) {
+  const { id, path, realPath, label } = record;
+  // `path`/`realPath` must be absolute — the add path realpath'd both already; a
+  // hand-edited relative path or a missing anchor would silently retarget the
+  // capture root (or disable the drift check entirely).
+  if (
+    !isPlainString(id) ||
+    !isPlainString(path) ||
+    !isAbsolute(path) ||
+    !isPlainString(realPath) ||
+    !isAbsolute(realPath) ||
+    !isPlainString(label)
+  ) {
     return undefined;
   }
-  return { id, path, label };
+  return { id, path, realPath, label };
 };
 
 const configOf = (payload: unknown): HostConfig | undefined => {
@@ -101,12 +111,32 @@ const configOf = (payload: unknown): HostConfig | undefined => {
 
 const strictDecode = new TextDecoder("utf-8", { fatal: true });
 
+/** What the registry's trust decisions need from the host env — injectable so tests can play Windows/mixed-uid. */
+interface HostEnv {
+  readonly platform?: string;
+  readonly uid?: number;
+}
+
+const hostEnvOf = (): { platform: string; uid: number | undefined } => ({
+  platform: process.platform,
+  /* v8 ignore next -- getuid is absent only where the platform has no uids (win32) */
+  uid: typeof process.getuid === "function" ? process.getuid() : undefined,
+});
+
+/** The registry grants write access into workspaces — owner-only, always. */
+const CONFIG_REQUIRED_MODE = 0o600;
+
 /**
  * Read + validate the config. `not_configured` is the ONLY error this raises —
  * missing file, unreadable bytes, bad JSON, wrong shape, dangerous keys and a
  * symlinked file all collapse to it so the caller's answer is uniform.
  */
-export const loadHostConfig = async (home: string, fsApi: FileSystem): Promise<HostConfig> => {
+export const loadHostConfig = async (
+  home: string,
+  fsApi: FileSystem,
+  env: HostEnv = {},
+): Promise<HostConfig> => {
+  const { platform, uid } = { ...hostEnvOf(), ...env };
   const path = hostConfigPathOf(home);
   let stat: Awaited<ReturnType<FileSystem["lstat"]>>;
   try {
@@ -118,6 +148,15 @@ export const loadHostConfig = async (home: string, fsApi: FileSystem): Promise<H
   // read from — fail closed rather than follow it (same call as the store files).
   if (stat.isSymbolicLink() || !stat.isFile()) {
     throw notConfigured("配置文件必须是普通文件（拒绝符号链接）");
+  }
+  // POSIX mode gate: a group/world-writable registry lets any local user mint a
+  // workspace or an allowedOrigin. Skipped on win32 — Node reports synthesized
+  // modes (0o666/0o777) there; ACLs, not mode bits, carry the real policy.
+  if (platform !== "win32" && stat.mode !== undefined && (stat.mode & 0o022) !== 0) {
+    throw notConfigured("配置文件权限必须 0600（拒绝组/他人可写）");
+  }
+  if (stat.uid !== undefined && uid !== undefined && stat.uid !== uid) {
+    throw notConfigured("配置文件属主不是当前用户");
   }
   let text: string;
   try {
@@ -157,6 +196,35 @@ export const workspaceFor = (
   return config.workspaces.find((workspace) => workspace.id === field || workspace.path === field);
 };
 
+/**
+ * Capture-time re-verification of a registered root: lstat it (a symlink or a
+ * non-dir is refused outright — realpath alone would follow a swap), then
+ * compare the live realpath against the one recorded at registration so an
+ * ancestor swap/repointed link can't retarget the capture. `undefined` = the
+ * root still names the same real directory it did at `--workspace` time.
+ */
+export const workspaceRootError = async (
+  workspace: HostWorkspace,
+  fsApi: FileSystem,
+): Promise<HrError | undefined> => {
+  let stat: FileStat;
+  try {
+    stat = await fsApi.lstat(workspace.path);
+  } catch {
+    return notConfigured("workspace 路径已不可访问");
+  }
+  if (stat.isSymbolicLink() || stat.isFile()) {
+    return notConfigured("workspace 路径已不是真实目录");
+  }
+  let real: string;
+  try {
+    real = await fsApi.realpath(workspace.path);
+  } catch {
+    return notConfigured("workspace 路径已不可访问");
+  }
+  return real === workspace.realPath ? undefined : notConfigured("workspace 路径的真实位置已变化");
+};
+
 const serializeConfig = (config: HostConfig): Uint8Array =>
   new TextEncoder().encode(`${JSON.stringify(config, null, 2)}\n`);
 
@@ -168,6 +236,8 @@ const saveHostConfig = async (
   const path = hostConfigPathOf(home);
   await fsApi.mkdir(dirname(path));
   await fsApi.writeFileAtomic(path, serializeConfig(config));
+  // The registry grants write access into workspaces — pin it to the owner only.
+  await fsApi.chmod?.(path, CONFIG_REQUIRED_MODE);
 };
 
 /** A workspace id: slug of the dir basename, suffixed `-2`, `-3`, … only when a DIFFERENT path already holds it. */
@@ -228,6 +298,7 @@ export const addWorkspace = async (
   const entry: HostWorkspace = existing ?? {
     id: workspaceIdOf(real, config.workspaces),
     path: real,
+    realPath: real,
     label,
   };
   const workspaces = [...config.workspaces.filter((workspace) => workspace.path !== real), entry];

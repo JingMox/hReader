@@ -3,9 +3,14 @@
 // add/remove paths (realpath'd upsert, id suffixing, default hand-off,
 // allowedOrigins preservation) — all over the fake fs, never the real home.
 
+import { statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { describe, expect, it } from "vitest";
 
-import { fakeFs, type FakeFs } from "../../core/tests/io/harness.ts";
+import { nodePatchDeps, type FileSystem } from "@hreader/core";
+
+import { fakeFs, systemError, type FakeFs } from "../../core/tests/io/harness.ts";
 import {
   addWorkspace,
   allowedOriginsOf,
@@ -13,10 +18,12 @@ import {
   loadHostConfig,
   removeWorkspace,
   workspaceFor,
+  workspaceRootError,
   type HostConfig,
+  type HostWorkspace,
 } from "../src/native-host/config";
 import { EXTENSION_ORIGIN } from "../src/native-host/extension-id";
-import { fieldOf } from "./harness";
+import { fieldOf, withTempDir } from "./harness";
 
 const HOME = "/home/test";
 const CONFIG_PATH = hostConfigPathOf(HOME);
@@ -27,7 +34,7 @@ const seedConfig = (config: HostConfig | Record<string, unknown>): Record<string
 
 const validConfig = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
   version: 1,
-  workspaces: [{ id: "lib", path: "/ws/lib", label: "lib" }],
+  workspaces: [{ id: "lib", path: "/ws/lib", realPath: "/ws/lib", label: "lib" }],
   defaultWorkspaceId: "lib",
   ...over,
 });
@@ -115,6 +122,10 @@ describe("loadHostConfig · fail closed", () => {
       '{"version":1,"workspaces":[{"id":"","path":"/a","label":"x"}]}',
       '{"version":1,"workspaces":[{"id":"a","path":"rel/x","label":"x"}]}',
       '{"version":1,"workspaces":[{"id":"a","path":"/a","label":""}]}',
+      '{"version":1,"workspaces":[{"id":"a","path":"/a","label":"x"}]}',
+      '{"version":1,"workspaces":[{"id":"a","path":"/a","realPath":"","label":"x"}]}',
+      '{"version":1,"workspaces":[{"id":"a","path":"/a","realPath":"rel/x","label":"x"}]}',
+      '{"version":1,"workspaces":[{"id":"a","path":"/a","realPath":7,"label":"x"}]}',
       '{"version":1,"workspaces":[],"defaultWorkspaceId":3}',
       '{"version":1,"workspaces":[],"defaultWorkspaceId":"ghost"}',
       '{"version":1,"workspaces":[],"allowedOrigins":"x"}',
@@ -138,8 +149,8 @@ describe("allowedOriginsOf / workspaceFor", () => {
   const config: HostConfig = {
     version: 1,
     workspaces: [
-      { id: "a", path: "/p/a", label: "A" },
-      { id: "b", path: "/p/b", label: "B" },
+      { id: "a", path: "/p/a", realPath: "/p/a", label: "A" },
+      { id: "b", path: "/p/b", realPath: "/p/b", label: "B" },
     ],
     defaultWorkspaceId: "b",
   };
@@ -171,7 +182,7 @@ describe("addWorkspace", () => {
     fake.state.dirs.add("/lib");
     const { entry, added } = await addWorkspace(HOME, "/lib", fake.port);
     expect(added).toBe(true);
-    expect(entry).toEqual({ id: "lib", path: "/lib", label: "lib" });
+    expect(entry).toEqual({ id: "lib", path: "/lib", realPath: "/lib", label: "lib" });
     const config = await loadHostConfig(HOME, fake.port);
     expect(config.defaultWorkspaceId).toBe("lib");
   });
@@ -224,7 +235,7 @@ describe("addWorkspace", () => {
     const fake = rigOf(
       seedConfig({
         version: 1,
-        workspaces: [{ id: "old", path: "/p/old", label: "old" }],
+        workspaces: [{ id: "old", path: "/p/old", realPath: "/p/old", label: "old" }],
         defaultWorkspaceId: "old",
       }),
     );
@@ -235,7 +246,7 @@ describe("addWorkspace", () => {
     const fakeStale = rigOf(
       seedConfig({
         version: 1,
-        workspaces: [{ id: "old", path: "/p/old", label: "old" }],
+        workspaces: [{ id: "old", path: "/p/old", realPath: "/p/old", label: "old" }],
         defaultWorkspaceId: "ghost",
       }),
     );
@@ -276,8 +287,8 @@ describe("removeWorkspace", () => {
   const two: Record<string, unknown> = {
     version: 1,
     workspaces: [
-      { id: "a", path: "/p/a", label: "A" },
-      { id: "b", path: "/p/b", label: "B" },
+      { id: "a", path: "/p/a", realPath: "/p/a", label: "A" },
+      { id: "b", path: "/p/b", realPath: "/p/b", label: "B" },
     ],
     defaultWorkspaceId: "a",
   };
@@ -305,7 +316,7 @@ describe("removeWorkspace", () => {
     const fake = rigOf(
       seedConfig({
         version: 1,
-        workspaces: [{ id: "a", path: "/p/a", label: "A" }],
+        workspaces: [{ id: "a", path: "/p/a", realPath: "/p/a", label: "A" }],
         defaultWorkspaceId: "a",
       }),
     );
@@ -326,8 +337,8 @@ describe("removeWorkspace", () => {
       seedConfig({
         version: 1,
         workspaces: [
-          { id: "a", path: "/p/a", label: "A" },
-          { id: "b", path: "/p/b", label: "B" },
+          { id: "a", path: "/p/a", realPath: "/p/a", label: "A" },
+          { id: "b", path: "/p/b", realPath: "/p/b", label: "B" },
         ],
       }),
     );
@@ -335,5 +346,130 @@ describe("removeWorkspace", () => {
     const config = await loadHostConfig(HOME, fake.port);
     expect(config.defaultWorkspaceId).toBeUndefined();
     expect(config.workspaces.map((w) => w.id)).toEqual(["a"]);
+  });
+});
+
+describe("loadHostConfig · file permissions", () => {
+  // Inject the mode/uid fields the fake fs doesn't model.
+  const statPort = (fake: FakeFs, over: { mode?: number; uid?: number }): FileSystem => ({
+    ...fake.port,
+    lstat: async (path: string) => ({ ...(await fake.port.lstat(path)), ...over }),
+  });
+
+  it.each([0o666, 0o664, 0o620])(
+    "should refuse a group/world-writable config (%o) on POSIX",
+    async (mode) => {
+      const fake = rigOf(seedConfig(validConfig()));
+      expect(
+        await codeOf(() =>
+          loadHostConfig(HOME, statPort(fake, { mode }), { platform: "darwin", uid: 1 }),
+        ),
+      ).toBe("not_configured");
+    },
+  );
+
+  it("should accept a 0600 config", async () => {
+    const fake = rigOf(seedConfig(validConfig()));
+    const config = await loadHostConfig(HOME, statPort(fake, { mode: 0o600 }), {
+      platform: "darwin",
+    });
+    expect(config.workspaces.length).toBe(1);
+  });
+
+  it("should skip the mode check on win32", async () => {
+    const fake = rigOf(seedConfig(validConfig()));
+    const config = await loadHostConfig(HOME, statPort(fake, { mode: 0o666 }), {
+      platform: "win32",
+    });
+    expect(config.workspaces.length).toBe(1);
+  });
+
+  it("should refuse a config owned by another uid and accept the owner's", async () => {
+    const fake = rigOf(seedConfig(validConfig()));
+    expect(await codeOf(() => loadHostConfig(HOME, statPort(fake, { uid: 999 }), { uid: 1 }))).toBe(
+      "not_configured",
+    );
+    const config = await loadHostConfig(HOME, statPort(fake, { uid: 1 }), { uid: 1 });
+    expect(config.workspaces.length).toBe(1);
+  });
+});
+
+describe("workspaceRootError", () => {
+  const ws: HostWorkspace = { id: "lib", path: "/w", realPath: "/w", label: "l" };
+
+  it("should pass a real, unswapped directory", async () => {
+    const fake = rigOf();
+    fake.state.dirs.add("/w");
+    expect(await workspaceRootError(ws, fake.port)).toBeUndefined();
+  });
+
+  it("should refuse a root that vanished, became a symlink or became a file", async () => {
+    const missing = rigOf();
+    expect(String(fieldOf(await workspaceRootError(ws, missing.port), "code"))).toBe(
+      "not_configured",
+    );
+
+    const linked = rigOf();
+    linked.state.dirs.add("/out");
+    linked.state.links.set("/w", "/out");
+    expect(String(fieldOf(await workspaceRootError(ws, linked.port), "code"))).toBe(
+      "not_configured",
+    );
+
+    const asFile = rigOf();
+    asFile.state.files.set("/w", new Uint8Array([120]));
+    expect(String(fieldOf(await workspaceRootError(ws, asFile.port), "code"))).toBe(
+      "not_configured",
+    );
+  });
+
+  it("should refuse when the root's stat or realpath cannot be read", async () => {
+    const statFail = rigOf();
+    statFail.state.dirs.add("/w");
+    statFail.fail("lstat", systemError("EIO"), (path) => path === "/w");
+    expect(String(fieldOf(await workspaceRootError(ws, statFail.port), "code"))).toBe(
+      "not_configured",
+    );
+
+    const realFail = rigOf();
+    realFail.state.dirs.add("/w");
+    realFail.fail("realpath", systemError("EIO"), (path) => path === "/w");
+    expect(String(fieldOf(await workspaceRootError(ws, realFail.port), "code"))).toBe(
+      "not_configured",
+    );
+  });
+
+  it("should refuse when the live realpath drifts from the registered one", async () => {
+    const fake = rigOf();
+    fake.state.dirs.add("/w");
+    const moved = await workspaceRootError({ ...ws, realPath: "/elsewhere" }, fake.port);
+    expect(String(fieldOf(moved, "code"))).toBe("not_configured");
+  });
+});
+
+describe("saveHostConfig permissions", () => {
+  it("should chmod the registry to 0600 on write", async () => {
+    const fake = rigOf();
+    fake.state.dirs.add("/lib");
+    const calls: [string, number][] = [];
+    const port: FileSystem = {
+      ...fake.port,
+      chmod: async (path: string, mode: number) => {
+        calls.push([path, mode]);
+        await Promise.resolve();
+      },
+    };
+    await addWorkspace(HOME, "/lib", port);
+    expect(calls).toEqual([[CONFIG_PATH, 0o600]]);
+  });
+
+  it("should apply 0600 on the real filesystem", async () => {
+    await withTempDir(async (dir) => {
+      const file = join(dir, "f");
+      writeFileSync(file, "x", { mode: 0o644 });
+      if (nodePatchDeps.fs.chmod === undefined) throw new Error("port must provide chmod");
+      await nodePatchDeps.fs.chmod(file, 0o600);
+      expect(statSync(file).mode & 0o777).toBe(0o600);
+    });
   });
 });
