@@ -12,6 +12,7 @@ import { describe, expect, it } from "vitest";
 import { sanitizeCaptureHtml } from "../../src/capture/sanitize";
 import type { HtmlElementNode, HtmlNode } from "../../src/html/constants";
 import { parseHtml } from "../../src/html/parse";
+import { hasExternalResource } from "../../src/html/sanitize";
 import {
   MALFORMED_HTML,
   malformedHtmlText,
@@ -163,20 +164,12 @@ const dangerousUrl = (value: string, navigable: boolean): boolean => {
   return false;
 };
 
-/** srcset candidates, split the way the spec does: url runs to whitespace, then descriptors to `,`. */
-const srcsetDangerous = (value: string): boolean => {
-  let index = 0;
-  while (index < value.length) {
-    while (index < value.length && /[\s,]/u.test(value[index] ?? "")) index += 1;
-    const start = index;
-    while (index < value.length && !/\s/u.test(value[index] ?? "")) index += 1;
-    let end = index;
-    while (end > start && value[end - 1] === ",") end -= 1;
-    if (end > start && dangerousUrl(value.slice(start, end), false)) return true;
-    while (index < value.length && value[index] !== ",") index += 1;
-  }
-  return false;
-};
+/** srcset candidates, split the way the spec does: on commas, url is the first non-space run. */
+const srcsetDangerous = (value: string): boolean =>
+  value.split(",").some((piece) => {
+    const match = /^\s*(\S+)/u.exec(piece);
+    return match !== null && dangerousUrl(match[1] ?? "", false);
+  });
 
 const pingDangerous = (value: string): boolean =>
   value.split(/\s+/u).some((token) => token !== "" && dangerousUrl(token, false));
@@ -199,10 +192,14 @@ const decodeCss = (text: string): string =>
       : String.fromCodePoint(point);
   });
 
-const CSS_URL = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\)/giu;
+// `url(` preceded by a name char (`@importurl(`, `x-url(`) is part of a longer
+// ident, not a url token.
+const CSS_URL = /(?<![\w\\-])url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\)/giu;
 const CSS_IMPORT = /@import\s+(?:url\(\s*)?(?:"([^"]*)"|'([^']*)'|([^);,{]*))/giu;
 const CSS_EXPRESSION = /expression\s*\(/iu;
 const CSS_DEAD_PROPERTY = /(?:^|[;{])\s*[*_]*(?:behavior|-moz-binding)\s*:/iu;
+const CSS_COMMENT = /\/\*[^]*?\*\//gu;
+const CSS_STRING = /"([^"]*)"|'([^']*)'/gu;
 
 const cssUrlDangerous = (raw: string): boolean => {
   const normalized = normalizeForScheme(raw);
@@ -224,6 +221,14 @@ const cssDangerOf = (text: string): readonly string[] => {
   }
   if (CSS_EXPRESSION.test(decoded)) found.push("expression()");
   if (CSS_DEAD_PROPERTY.test(decoded)) found.push("behavior/-moz-binding");
+  /* Every quoted string in scrubbed CSS is a potential URL under the capture
+     contract — one that decodes to a dangerous scheme must have been rewritten
+     to `"#"`. Comments are stripped first: their text is verbatim and inert. */
+  const withoutComments = decoded.replaceAll(CSS_COMMENT, "");
+  for (const match of withoutComments.matchAll(CSS_STRING)) {
+    const value = match[1] ?? match[2] ?? "";
+    if (cssUrlDangerous(value)) found.push(`"${value}"`);
+  }
   return found;
 };
 
@@ -694,12 +699,7 @@ describe("capture preset · URL neutralization", () => {
 
 describe("capture preset · CSS scrub", () => {
   it.each([
-    "javascript:alert(1)",
-    '"javascript:alert(1)"',
-    "'javascript:alert(1)'",
-    "  ' javascript:alert(1) '  ",
     "vbscript:x",
-    "\\6a avascript:alert(1)",
     "\\6A avascript:x",
     "data:text/css,body{}",
     "data:text/html,<b>",
@@ -712,6 +712,37 @@ describe("capture preset · CSS scrub", () => {
     );
     const text = style === undefined ? "" : textOf(style);
     expect(text).toContain('url("#")');
+    expect(cssDangerOf(text)).toEqual([]);
+    assertClean(out);
+  });
+
+  it.each(['"javascript:alert(1)"', "'javascript:alert(1)'", "  ' javascript:alert(1) '  "])(
+    "should rewrite the dangerous string argument of a url(%s) function",
+    (url) => {
+      const out = scrubbed(`<style>p{background:url(${url})}</style>`);
+      const style = browserElementsOf(parse5(out, { scriptingEnabled: true })).find(
+        (el) => el.tagName === "style",
+      );
+      const text = style === undefined ? "" : textOf(style);
+      // The string token rewrites in place — url( and spacing stay verbatim.
+      expect(text).toContain('"#"');
+      expect(cssDangerOf(text)).toEqual([]);
+      assertClean(out);
+    },
+  );
+
+  it.each([
+    // `(` inside an unquoted url( payload makes the whole token a bad url —
+    // bad tokens fail closed and take the containing declaration with them.
+    "javascript:alert(1)",
+    "\\6a avascript:alert(1)",
+  ])("should drop the declaration when url(%s) is a bad url", (url) => {
+    const out = scrubbed(`<style>p{background:url(${url})}</style>`);
+    const style = browserElementsOf(parse5(out, { scriptingEnabled: true })).find(
+      (el) => el.tagName === "style",
+    );
+    const text = style === undefined ? "" : textOf(style);
+    expect(text).toBe("p{}");
     expect(cssDangerOf(text)).toEqual([]);
     assertClean(out);
   });
@@ -867,22 +898,14 @@ describe("capture preset · CSS scrub", () => {
     "p{color:red /* unclosed comment",
     'p{content:"a\\\nb"}',
     'p{content:"a\\zb"}',
-    'p{content:"unterminated',
-    'p{content:"newline\nb"}',
-    "p{a:url(a b)}",
-    'p{a:url(x"y\\z)}',
-    'p{a:url("x',
-    "p{a:url(a b",
     "p{a:url(a )}",
     "p{a:url(abc",
     "p{a:url( ",
     'p{a:url("x")}',
     "p{a:url()}",
     "p{a:url( a)}",
-    "p{a:url(a\\\nb)}",
     "p{x:y\\",
     "p{x:y\\\n z:w}",
-    'p{content:"x\\',
     "-\\61 bc{top:0}",
     "p{-a:0; --x:1}",
     "p{\\0:x}",
@@ -962,18 +985,25 @@ describe("capture preset · CSS scrub", () => {
     ["p{a:url(\\6a avascript:x)}", 'p{a:url("#")}'],
     ["p{a:url(\\4a avascript:x)}", 'p{a:url("#")}'],
     ["p{a:url(j\\61vascript:x)}", 'p{a:url("#")}'],
-    ["p{a:url(java\tscript:x)}", 'p{a:url("#")}'],
-    ["p{a:url(java\\\nscript:x)}", 'p{a:url("#")}'],
+    // Whitespace or a `\`+newline inside the unquoted payload makes a bad url —
+    // the containing declaration drops with it.
+    ["p{a:url(java\tscript:x)}", "p{}"],
+    ["p{a:url(java\\\nscript:x)}", "p{}"],
     ["p{a:url(xscript:x)}", "p{a:url(xscript:x)}"],
     ["p{a:url(data:image/svg+xml,x)}", "p{a:url(data:image/svg+xml,x)}"],
     ['p{a:url("javascript:x");b:c}', 'p{a:url("#");b:c}'],
     ["p{a:url('javascript:x')}", 'p{a:url("#")}'],
-    ['p{a:url( "javascript:x" )}', 'p{a:url("#")}'],
-    ['p{a:url("javascript:x"', 'p{a:url("#")'],
+    ['p{a:url( "javascript:x" )}', 'p{a:url( "#" )}'],
+    ['p{a:url("javascript:x"', 'p{a:url("#"'],
     ["p{a:url('javascript:x')x}", 'p{a:url("#")x}'],
     ["p{a:url(javascript:x)b:c}", 'p{a:url("#")b:c}'],
     ["p{a:url()", "p{a:url()"],
     ["p{a:url(data:text/css,x)}", 'p{a:url("#")}'],
+    // data: media-type allowlist is anchored — a prefix/suffix variant must not match.
+    ["p{a:url(data:xximage/png,AAAA)}", 'p{a:url("#")}'],
+    ["p{a:url(data:abapplication/x-font-woff,AAA)}", 'p{a:url("#")}'],
+    ["p{a:url(data:application/vnd.ms-fontobjectx,AAA)}", 'p{a:url("#")}'],
+    ["p{a:url(data:xxapplication/vnd.ms-fontobject,AAA)}", 'p{a:url("#")}'],
     ["p{x:expression(y);top:0}", "p{top:0}"],
     ["p{x:expression(a;b)}", "p{}"],
     ["p{x:expression(y}", "p{"],
@@ -1014,7 +1044,7 @@ describe("capture preset · CSS scrub", () => {
     ["@import url(data:image/x);p{a:b}", "@import url(data:image/x);p{a:b}"],
     ["@import foo;p{a:b}", "@import foo;p{a:b}"],
     ["@import;p{a:b}", "@import;p{a:b}"],
-    ['@import "javascript:x', '@import "javascript:x'],
+    ['@import "javascript:x', ""],
     ["@media a{@import url(javascript:x);p{b:c}}q{d:e}", "@media a{p{b:c}}q{d:e}"],
     ["@media a{q{@import url(javascript:x)b:c}}", "@media a{q{}}"],
     // Escape-swallow boundaries inside a decided keyword.
@@ -1025,9 +1055,9 @@ describe("capture preset · CSS scrub", () => {
     ["p{**behavior:url(x)}", "p{}"],
     ["p{x:expression((a);b)}", "p{}"],
     ["p{x:expression({a;b})}", "p{}"],
-    ["p{x:expression(y){z}}", "p{{z}}"],
+    ["p{x:expression(y){z}}", "p{}"],
     ["p{x:expression(y);x:z}", "p{x:z}"],
-    ['p{a:calc("javascript:x")}', 'p{a:calc("javascript:x")}'],
+    ['p{a:calc("javascript:x")}', 'p{a:calc("#")}'],
     ["p{a:x/b:c}", "p{a:x/b:c}"],
     ["p{a:url(\fjavascript:x)}", 'p{a:url("#")}'],
     ["@import url(;p{a:b}", "@import url(;p{a:b}"],
@@ -1036,18 +1066,128 @@ describe("capture preset · CSS scrub", () => {
     ["@import url(javascript:x)a;p{b:c}", "p{b:c}"],
     ["p{behavior", "p{behavior"],
     ["p{a:url(x;b)}", "p{a:url(x;b)}"],
-    ["p{a:url(java\x0bscript:x)}", 'p{a:url("#")}'],
+    // A C0 control inside the payload makes a bad url — declaration drops.
+    ["p{a:url(java\x0bscript:x)}", "p{}"],
+    // An @import whose prelude is only comments has no URL target — kept.
+    ["@import /*c*/", "@import /*c*/"],
+    // A `}` inside the expression's parens just decrements paren depth.
+    ["p{x:expression(f(}));g:h}", "p{g:h}"],
     // An unbalanced `{` inside the expression paren is consumed by the drop.
     ["p{x:expression(z{;}", "p{"],
     ["p{a:b}x{behavior:url(x)}q{c:d}", "p{a:b}x{}q{c:d}"],
     ["@import url(javascript:x){a{x:y}}p{z:1}", "p{z:1}"],
     // A `\`-continuation inside a quoted url() argument stays a string token.
     ['p{a:url("javascript:x\\\n")}', 'p{a:url("#")}'],
-    ['@import calc("data:text/html,x");p{a:b}', '@import calc("data:text/html,x");p{a:b}'],
+    ['@import calc("data:text/html,x");p{a:b}', '@import calc("#");p{a:b}'],
+    // Escaped `url(` function names: the payload offset comes from the real
+    // `(`, never from a hard-coded `url(` prefix length.
+    ["p{a:u\\72 l(javascript:x);b:c}", 'p{a:url("#");b:c}'],
+    ["p{a:\\75 rl(javascript:x)}", 'p{a:url("#")}'],
+    ["p{a:\\75\\72\\6c(javascript:x)}", 'p{a:url("#")}'],
+    ["p{a:u\\000072l(javascript:x)}", 'p{a:url("#")}'],
+    ["p{a:U\\52 L(javascript:x)}", 'p{a:url("#")}'],
+    ["p{a:u\\72 l(data:text/html,x)}", 'p{a:url("#")}'],
+    ["@import u\\72 l(data:text/css,a{b:c});p{x:y}", "p{x:y}"],
+    ["@import u\\72 l(javascript:x) screen;p{x:y}", "p{x:y}"],
+    ["@import U\\52 L(javascript:x);p{x:y}", "p{x:y}"],
+    // Every string token is a potential URL: dangerous content rewrites to "#"
+    // wherever it sits — url() arguments, image-set() bare strings, content.
+    ['p{a:url("javascript:x")}', 'p{a:url("#")}'],
+    ['p{a:image-set("javascript:x" 1x)}', 'p{a:image-set("#" 1x)}'],
+    ["p{a:image-set('javascript:x' 1x)}", 'p{a:image-set("#" 1x)}'],
+    ['p{a:-webkit-image-set("javascript:x" 1x)}', 'p{a:-webkit-image-set("#" 1x)}'],
+    ['p{a:im\\61ge-set("javascript:x" 1x)}', 'p{a:im\\61ge-set("#" 1x)}'],
+    ['p{a:image("javascript:x")}', 'p{a:image("#")}'],
+    ['p{list-style:image("javascript:x")}', 'p{list-style:image("#")}'],
+    ["p{a:cross-fade(url(javascript:x),red)}", 'p{a:cross-fade(url("#"),red)}'],
+    ['p{a:cross-fade("javascript:x",red)}', 'p{a:cross-fade("#",red)}'],
+    ["a{--x:url(javascript:x)}", 'a{--x:url("#")}'],
+    ["p{a:var(--x,url(javascript:x))}", 'p{a:var(--x,url("#"))}'],
+    ["@font-face{src:url(javascript:x)}", '@font-face{src:url("#")}'],
+    ['@font-face{src:"javascript:x"}', '@font-face{src:"#"}'],
+    ['p{content:"javascript:x";b:c}', 'p{content:"#";b:c}'],
+    ["p{content:'javascript:x'}", 'p{content:"#"}'],
+    ['p{a:"javascript:x"}', 'p{a:"#"}'],
+    ['p{a:"data:text/html,x"}', 'p{a:"#"}'],
+    ['p{a:"data:image/png,x"}', 'p{a:"data:image/png,x"}'],
+    ['p{a:image-set("data:image/png,x" 1x)}', 'p{a:image-set("data:image/png,x" 1x)}'],
+    ['p{a:"safe.css"}', 'p{a:"safe.css"}'],
+    ['p{a:u\\72 l("javascript:x")}', 'p{a:u\\72 l("#")}'],
+    // A bad token's payload cannot be trusted: the whole containing
+    // declaration drops inside braces; at top level the whole rule goes.
+    ['p{a:url("javascript:x', "p{"],
+    ['a{color:red;background:url("javascript:alert}', "a{color:red;"],
+    ["p{a:url(x y);b:c}", "p{b:c}"],
+    ["p{a:url(a b)}", "p{}"],
+    ["p{a:url(a b", "p{"],
+    ['p{a:url(x"y\\z)}', "p{}"],
+    ["p{a:url(a\\\nb)}", "p{}"],
+    ['p{a:url("x', "p{"],
+    ['p{content:"unterminated', "p{"],
+    ['p{content:"newline\nb"}', "p{"],
+    ['p{content:"x\\', "p{"],
+    ["x url(bad y){c:d}", ""],
+    ["x url(bad y){c:d}p{a:b}", "p{a:b}"],
+    ["@media s{x url(bad y){c:d}}", "@media s{}"],
+    ['x "y{p:a}q{b:c}', ""],
+    ['@import "x', ""],
+    ['@import url("x', ""],
+    ["@import url(bad y);p{a:b}", "p{a:b}"],
+    ["@import url(bad y){p{a:b}}q{c:d}", "q{c:d}"],
   ])("should rewrite the css decision edge %s exactly", (css, expected) => {
     const out = scrubbed(`<style>${css}</style>`);
     expect(styleTextOf(out)).toBe(expected);
     assertClean(out);
+  });
+
+  it("should keep a url-shaped ident that never forms a function token", () => {
+    // `url\28` decodes to the identifier `url(` — browsers see an ident, not a
+    // url() call, so the declaration is inert and stays verbatim. No assertClean:
+    // the regex oracle reads `url(` after decoding and cannot see the difference.
+    const out = scrubbed(`<style>p{a:url\\28 javascript:x)}</style>`);
+    expect(styleTextOf(out)).toBe("p{a:url\\28 javascript:x)}");
+  });
+
+  it.each([
+    ["a.png,javascript:alert(1)", "a.png,#"],
+    ["a.png, javascript:alert(1)", "a.png, #"],
+    ["a.png,javascript:alert(1),b.png", "a.png,#,b.png"],
+    ["javascript:x,a.png", "#,a.png"],
+    ["a.png 1x,javascript:alert(1) 2x", "a.png 1x,# 2x"],
+    ["data:image/png;base64,AAAA 1x, b.png", "data:image/png;base64,AAAA 1x, b.png"],
+    ["data:text/html,x 1x, b.png", "#,x 1x, b.png"],
+    ["a.png 1x,", "a.png 1x,"],
+    ["a.png 1x,  ", "a.png 1x,  "],
+  ])("should neutralize the comma-attached srcset url %s", (value, expected) => {
+    const out = scrubbed(`<img srcset="${value}">`);
+    const img = browserElementsOf(parse5(out, { scriptingEnabled: true })).find(
+      (el) => el.tagName === "img",
+    );
+    expect(img).toBeDefined();
+    if (img === undefined) return;
+    expect(attrValueOf(img, "srcset")).toBe(expected);
+    assertClean(out);
+  });
+
+  it("should keep a url-shaped function whose name decodes to url inside a string", () => {
+    const out = scrubbed(
+      '<p style="background:u\\72 l(javascript:x)">a</p>' +
+        '<p style="background:image-set(&quot;javascript:x&quot; 1x)">b</p>',
+    );
+    const ps = parsedElements(out).filter((el) => el.tag === "p");
+    expect(ps[0]?.attrs.find(([name]) => name === "style")?.[1]).toContain('url("#")');
+    const s1 = ps[1]?.attrs.find(([name]) => name === "style")?.[1] ?? "";
+    expect(cssDangerOf(s1)).toEqual([]);
+    assertClean(out);
+  });
+
+  it("should never flag external resources under the capture preset", () => {
+    for (const src of ["x.png", "https://cdn.example/x.png", "javascript:x"]) {
+      const img = elementsOf(parseHtml(`<img src="${src}">`).root).find((el) => el.tag === "img");
+      expect(img).toBeDefined();
+      if (img === undefined) return;
+      expect(hasExternalResource(img, "capture")).toBe(false);
+    }
   });
 
   it("should drop a stylesheet exactly at the token cap and a byte over the size cap", () => {
