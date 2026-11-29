@@ -16,7 +16,7 @@ import { META_STORE_FILE, readDocMetaAt, type DocMetaFile } from "../io/doc-meta
 import { isMissing } from "../io/errors";
 import { isInside } from "../io/paths";
 import type { FileStat, PatchDeps } from "../io/ports";
-import { sha256Hex } from "../io/digest";
+import { sha1Hex, sha256Hex } from "../io/digest";
 import { jsonObject, parseJson } from "../schema";
 import type { Written } from "./handlers";
 import type { Hub } from "./hub";
@@ -80,8 +80,14 @@ const readContained = async (
   return attempt(() => readDocMetaAt(path, deps));
 };
 
-/** The sidecar file's own `path` field is the docId it belongs to; anything else declares nothing. */
-const docIdOfSidecar = (bytes: Uint8Array): string | undefined => {
+/**
+ * The sidecar file's own `path` field names the docId — but only when it hashes to
+ * the file's name: the store binds files as `<sha1 of the relative path>.json`, and a
+ * declared path hashing to a different name belongs to another document (renamed or
+ * hand-crafted). The sidecar reader treats that same mismatch as corruption, so it
+ * declares nothing here either.
+ */
+const docIdOfSidecar = (bytes: Uint8Array, name: string): string | undefined => {
   let text: string;
   try {
     text = decodeUtf8(bytes, "sidecar");
@@ -91,7 +97,8 @@ const docIdOfSidecar = (bytes: Uint8Array): string | undefined => {
   const payload = jsonObject.safeParse(parseJson(text));
   if (!payload.success) return undefined;
   const docId: unknown = payload.data["path"];
-  return typeof docId === "string" ? docId : undefined;
+  if (typeof docId !== "string") return undefined;
+  return `${sha1Hex(docId)}.json` === name ? docId : undefined;
 };
 
 interface SidecarEntry {
@@ -124,6 +131,11 @@ export const createStoreWatch = (input: {
     return tail;
   };
 
+  // noteWritten folds out-of-band: a reconcile that started before the fold can be
+  // reading pre-commit bytes — every fold bumps this, and a verdict taken across a
+  // bump is discarded and re-read (one retry) instead of diffed as a rollback frame.
+  let generation = 0;
+
   const adopt = (file: DocMetaFile): Map<string, string> => {
     const next = new Map<string, string>();
     for (const [docId, record] of file.docs) next.set(docId, fingerprintOf(record));
@@ -131,67 +143,107 @@ export const createStoreWatch = (input: {
   };
 
   const reconcileMeta = async (): Promise<void> => {
-    const file = await readContained(metaPathOf(), root(), deps);
-    // Unreadable keeps the snapshot; a corrupt table reads as corrupt, never as empty.
-    if (file === undefined || file.corrupt) return;
-    const next = adopt(file);
-    const changed: string[] = [];
-    for (const [docId, fp] of next) {
-      if (metaFps.get(docId) !== fp) changed.push(docId);
+    for (let round = 0; round < 2; round += 1) {
+      const seen = generation;
+      const file = await readContained(metaPathOf(), root(), deps);
+      // Unreadable keeps the snapshot; a corrupt table reads as corrupt, never as empty.
+      if (file === undefined || file.corrupt) return;
+      if (generation !== seen) continue;
+      const next = adopt(file);
+      const changed: string[] = [];
+      for (const [docId, fp] of next) {
+        if (metaFps.get(docId) !== fp) changed.push(docId);
+      }
+      for (const docId of metaFps.keys()) {
+        if (!next.has(docId)) changed.push(docId);
+      }
+      metaFps = next;
+      for (const docId of changed) hub.publish("doc.meta", { docId });
+      return;
     }
-    for (const docId of metaFps.keys()) {
-      if (!next.has(docId)) changed.push(docId);
-    }
-    metaFps = next;
-    for (const docId of changed) hub.publish("doc.meta", { docId });
   };
 
   const reconcileSidecar = async (path: string): Promise<void> => {
     if (dirname(path) !== sidecarDirOf() || !SIDECAR_NAME.test(basename(path))) return;
-    let stat: FileStat;
-    try {
-      stat = await deps.fs.lstat(path);
-    } catch (error: unknown) {
-      // Gone is a real event too: a file the store once knew loses its doc's sidecar.
-      if (!isMissing(error)) return;
-      const entry = sidecars.get(path);
-      sidecars.delete(path);
-      if (entry?.docId !== undefined) {
-        hub.publish("doc.annotations", { docId: entry.docId });
+    const name = basename(path);
+    for (let round = 0; round < 2; round += 1) {
+      const seen = generation;
+      let stat: FileStat;
+      try {
+        stat = await deps.fs.lstat(path);
+      } catch (error: unknown) {
+        if (!isMissing(error)) return;
+        if (generation !== seen) continue;
+        // Gone is a real event too: a file the store once knew loses its doc's sidecar.
+        const entry = sidecars.get(path);
+        sidecars.delete(path);
+        if (entry?.docId !== undefined) {
+          hub.publish("doc.annotations", { docId: entry.docId });
+        }
+        return;
       }
+      if (stat.isSymbolicLink() || !stat.isFile()) return;
+      const real = await attempt(() => deps.fs.realpath(path));
+      if (real === undefined || !isInside(root(), real)) return;
+      const bytes = await attempt(() => deps.fs.readFile(path));
+      if (bytes === undefined) return;
+      if (generation !== seen) continue;
+      const fp = sha256Hex(bytes);
+      const prev = sidecars.get(path);
+      if (prev?.fp === fp) return;
+      // The docId comes from the file itself; only unparseable content falls back to
+      // what was learned before (and a never-seen unparseable file publishes nothing).
+      const docId = docIdOfSidecar(bytes, name) ?? prev?.docId;
+      sidecars.set(path, { fp, ...(docId === undefined ? {} : { docId }) });
+      if (docId !== undefined) hub.publish("doc.annotations", { docId });
       return;
     }
-    if (stat.isSymbolicLink() || !stat.isFile()) return;
-    const real = await attempt(() => deps.fs.realpath(path));
-    if (real === undefined || !isInside(root(), real)) return;
-    const bytes = await attempt(() => deps.fs.readFile(path));
-    if (bytes === undefined) return;
-    const fp = sha256Hex(bytes);
-    const prev = sidecars.get(path);
-    if (prev?.fp === fp) return;
-    // The docId comes from the file itself; only unparseable content falls back to
-    // what was learned before (and a never-seen unparseable file publishes nothing).
-    const docId = docIdOfSidecar(bytes) ?? prev?.docId;
-    sidecars.set(path, { fp, ...(docId === undefined ? {} : { docId }) });
-    if (docId !== undefined) hub.publish("doc.annotations", { docId });
+  };
+
+  const seedSidecars = async (): Promise<void> => {
+    const dir = sidecarDirOf();
+    const names = await attempt(() => deps.fs.readdir(dir));
+    if (names === undefined) return;
+    for (const name of names) {
+      if (!SIDECAR_NAME.test(name)) continue;
+      const path = join(dir, name);
+      // Same containment as the reconcile path: links and non-files skipped,
+      // realpath must stay inside the workspace, unreadable entries are ignored.
+      const stat = await attempt(() => deps.fs.lstat(path));
+      if (stat === undefined || stat.isSymbolicLink() || !stat.isFile()) continue;
+      const real = await attempt(() => deps.fs.realpath(path));
+      if (real === undefined || !isInside(root(), real)) continue;
+      const bytes = await attempt(() => deps.fs.readFile(path));
+      if (bytes === undefined) continue;
+      const docId = docIdOfSidecar(bytes, name);
+      // noteWritten-folded entries are newer than anything this scan can see — the
+      // seed only fills files the watcher never learned.
+      if (!sidecars.has(path)) {
+        sidecars.set(path, { fp: sha256Hex(bytes), ...(docId === undefined ? {} : { docId }) });
+      }
+    }
   };
 
   return {
     // The seed shares the reconcile chain: a wedged table read wedges only store
-    // events, and a meta event arriving while the seed is in flight queues behind
+    // events, and a store event arriving while the seed is in flight queues behind
     // it instead of racing the baseline merge.
     seed: () =>
       enqueue(async () => {
         const file = await readContained(metaPathOf(), root(), deps);
-        if (file === undefined || file.corrupt) return;
-        const seeded = adopt(file);
-        for (const [docId, fp] of seeded) {
-          if (!metaFps.has(docId)) metaFps.set(docId, fp);
+        if (file !== undefined && !file.corrupt) {
+          const seeded = adopt(file);
+          for (const [docId, fp] of seeded) {
+            if (!metaFps.has(docId)) metaFps.set(docId, fp);
+          }
         }
+        await seedSidecars();
       }),
     onMetaFile: () => enqueue(reconcileMeta),
     onSidecarFile: (path) => enqueue(() => reconcileSidecar(path)),
     noteWritten: (written) => {
+      if (written.meta === undefined && written.sidecarRevision === undefined) return;
+      generation += 1;
       if (written.meta !== undefined) {
         metaFps.set(written.target.relative, fingerprintOf(written.meta));
       }

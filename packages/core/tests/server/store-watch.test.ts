@@ -322,6 +322,49 @@ describe("createStoreWatch · sidecar reconcile", () => {
     expect(docIds(ring, "doc.annotations")).toEqual(["doc.html"]);
   });
 
+  it("skips hostile and unusable entries when seeding the annotations dir", async () => {
+    const good = sidecarPathOf("good.html");
+    const { fs, ring, stores } = setup({
+      [good]: sidecarTextOf("good.html", "n"),
+      [join(ANN_DIR, "not-a-sha1.json")]: sidecarTextOf("x.html", "n"),
+      [sidecarPathOf("broken.html")]: "{broken",
+      [sidecarPathOf("vanished.html")]: sidecarTextOf("vanished.html", "n"),
+      [sidecarPathOf("no-real.html")]: sidecarTextOf("no-real.html", "n"),
+      [sidecarPathOf("no-read.html")]: sidecarTextOf("no-read.html", "n"),
+      "/outside/escape.json": sidecarTextOf("linked.html", "n"),
+    });
+    // Skipped: non-sha1 names, a symlinked entry, a directory under a sha1 name,
+    // an lstat failure, a realpath failure, a readFile failure — and a wholesale
+    // readdir failure on the first seed attempt.
+    fs.state.links.set(sidecarPathOf("linked.html"), "/outside/escape.json");
+    fs.state.dirs.add(sidecarPathOf("dir.html"));
+    fs.fail("lstat", systemError("ENOENT"), (entry) => entry === sidecarPathOf("vanished.html"));
+    fs.fail("realpath", systemError("EIO"), (entry) => entry === sidecarPathOf("no-real.html"));
+    fs.fail("readFile", systemError("EACCES"), (entry) => entry === sidecarPathOf("no-read.html"));
+    fs.fail("readdir", systemError("EIO"), (entry) => entry === ANN_DIR);
+    await stores.seed();
+    await stores.seed();
+    // Nothing published while seeding; only the good file's docId was learned.
+    expect(ring.since(0).events).toEqual([]);
+    fs.state.files.delete(good);
+    await stores.onSidecarFile(good);
+    fs.state.files.delete(sidecarPathOf("broken.html"));
+    await stores.onSidecarFile(sidecarPathOf("broken.html"));
+    expect(docIds(ring, "doc.annotations")).toEqual(["good.html"]);
+  });
+
+  it("keeps noteWritten-folded sidecar entries across the seed scan", async () => {
+    const path = sidecarPathOf("doc.html");
+    const { fs, ring, stores } = setup({ [path]: sidecarTextOf("doc.html", "one") });
+    const bytes = encodeUtf8(sidecarTextOf("doc.html", "two"));
+    stores.noteWritten(written({ sidecarRevision: sha256Hex(bytes) }));
+    await stores.seed();
+    // The seed must not roll the fold back to the on-disk bytes: the stale file
+    // still diffs as a change against the folded fingerprint.
+    await stores.onSidecarFile(path);
+    expect(docIds(ring, "doc.annotations")).toEqual(["doc.html"]);
+  });
+
   it("stays silent when the file declares no usable path field", async () => {
     const { fs, ring, stores } = setup({});
     const path = sidecarPathOf("doc.html");
@@ -459,7 +502,9 @@ describe("createStoreWatch · reconcile vs noteWritten interleave", () => {
     return {
       ring,
       stores: createStoreWatch({
-        deps: depsOf(port, { now: () => new Date("2024-01-01T00:00:00Z") }, () => Promise.resolve()),
+        deps: depsOf(port, { now: () => new Date("2024-01-01T00:00:00Z") }, () =>
+          Promise.resolve(),
+        ),
         hub,
         root: () => WS,
       }),
@@ -503,5 +548,137 @@ describe("createStoreWatch · reconcile vs noteWritten interleave", () => {
     await pending;
 
     expect(ring.since(0).events).toEqual([]);
+  });
+
+  /**
+   * Parks every call `port[method](path)` while armed; `releaseOne` runs the
+   * real call for the oldest parked invocation and settles it. `parkedAt(n)`
+   * resolves when the nth gated call is sitting inside the gate.
+   */
+  const gateCallsOf = <K extends "readFile" | "lstat">(
+    fs: FakeFs,
+    method: K,
+    path: string,
+  ): {
+    readonly port: FileSystem;
+    readonly arm: () => void;
+    readonly parkedAt: (n: number) => Promise<void>;
+    readonly releaseOne: () => void;
+    readonly disarm: () => void;
+  } => {
+    let armed = false;
+    let calls = 0;
+    const arrived: boolean[] = [];
+    const waiters: (() => void)[] = [];
+    const arrivals: (() => void)[] = [];
+    const parked: Promise<void>[] = [];
+    return {
+      arm: () => {
+        armed = true;
+      },
+      parkedAt: (n) => {
+        parked[n] ??= arrived[n]
+          ? Promise.resolve()
+          : new Promise<void>((resolve) => {
+              arrivals[n] = () => resolve();
+            });
+        return parked[n];
+      },
+      releaseOne: () => waiters.shift()?.(),
+      disarm: () => {
+        armed = false;
+      },
+      port: {
+        ...fs.port,
+        [method]: ((entry: string) => {
+          if (entry === path && armed) {
+            const index = calls;
+            calls += 1;
+            arrived[index] = true;
+            arrivals[index]?.();
+            return new Promise((resolve, reject) => {
+              waiters.push(() => {
+                try {
+                  resolve(fs.port[method](entry));
+                } catch (error: unknown) {
+                  reject(error instanceof Error ? error : new Error(String(error)));
+                }
+              });
+            });
+          }
+          return fs.port[method](entry);
+        }) as FileSystem[K],
+      },
+    };
+  };
+
+  it("gives up after two raced rounds and defers the diff to the next event", async () => {
+    const fs = fakeFs({ [META_PATH]: tableOf({ "doc.html": ["v0"] }) });
+    const gate = gateCallsOf(fs, "readFile", META_PATH);
+    const { ring, stores } = rigWith(gate.port);
+    await stores.seed();
+    gate.arm();
+
+    const pending = stores.onMetaFile();
+    await gate.parkedAt(0);
+    fs.state.files.set(META_PATH, encodeUtf8(tableOf({ "doc.html": ["v1"] })));
+    stores.noteWritten(written({ meta: { tags: ["v1"] } satisfies DocMetaRecord }));
+    gate.releaseOne();
+    await gate.parkedAt(1);
+    // A second write lands mid-retry: the round-1 verdict is stale the moment it
+    // resolves, and the bounded loop lets it go instead of spinning.
+    fs.state.files.set(META_PATH, encodeUtf8(tableOf({ "doc.html": ["v2"] })));
+    stores.noteWritten(written({ meta: { tags: ["v2"] } satisfies DocMetaRecord }));
+    gate.releaseOne();
+    await pending;
+
+    expect(ring.since(0).events).toEqual([]);
+    // The next event reconciles normally against the folded fingerprint.
+    gate.disarm();
+    fs.state.files.set(META_PATH, encodeUtf8(tableOf({ "doc.html": ["v3"] })));
+    await stores.onMetaFile();
+    expect(docIds(ring, "doc.meta")).toEqual(["doc.html"]);
+  });
+
+  it("retries a missing-file verdict once when the generation moved", async () => {
+    const path = sidecarPathOf("doc.html");
+    const fs = fakeFs({ [path]: sidecarTextOf("doc.html", "one") });
+    const gate = gateCallsOf(fs, "lstat", path);
+    const { ring, stores } = rigWith(gate.port);
+    await stores.seed();
+    gate.arm();
+
+    const pending = stores.onSidecarFile(path);
+    await gate.parkedAt(0);
+    fs.state.files.delete(path);
+    stores.noteWritten(written({ sidecarRevision: sha256Hex(encodeUtf8("x")) }));
+    gate.releaseOne();
+    // Round 0's verdict was taken before the bump, so the reconcile retried; the
+    // round-1 lstat sees a stable generation and publishes the deletion once.
+    await gate.parkedAt(1);
+    gate.releaseOne();
+    await pending;
+
+    expect(docIds(ring, "doc.annotations")).toEqual(["doc.html"]);
+  });
+
+  it("ignores a noteWritten that carries neither fold", async () => {
+    const path = sidecarPathOf("doc.html");
+    const fs = fakeFs({});
+    const gate = gateCallsOf(fs, "readFile", path);
+    const { ring, stores } = rigWith(gate.port);
+    await stores.seed();
+    gate.arm();
+    fs.state.files.set(path, encodeUtf8(sidecarTextOf("doc.html", "one")));
+
+    stores.noteWritten(written({ meta: undefined, sidecarRevision: undefined }));
+    const pending = stores.onSidecarFile(path);
+    await gate.parkedAt(0);
+    gate.releaseOne();
+    await pending;
+
+    // The empty fold bumped nothing: the parked verdict still applies and the
+    // first sighting publishes exactly once.
+    expect(docIds(ring, "doc.annotations")).toEqual(["doc.html"]);
   });
 });
