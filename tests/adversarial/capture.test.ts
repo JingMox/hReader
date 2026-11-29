@@ -350,6 +350,56 @@ describe("writeCapture · real filesystem", () => {
     });
   });
 
+  it("should refuse Windows reserved names and 256-byte segments on a real fs that allows them", async () => {
+    await withWorkspace(async (raw) => {
+      const workspace = await realDirOf(raw);
+      // POSIX fs accepts every one of these names — the refusal must come from
+      // the validator, not the kernel. A pre-created `con` dir stays empty too.
+      mkdirSync(join(workspace, "con"));
+      mkdirSync(join(workspace, "docs"));
+      for (const dir of [
+        "CON",
+        "con",
+        "Nul",
+        "aux",
+        "com1",
+        "COM9",
+        "lpt0",
+        "LPT9",
+        "COM¹",
+        "lpt³",
+        "docs/NUL",
+        "𠀋".repeat(64),
+      ]) {
+        const code = await codeOfAsync(() =>
+          writeCapture(
+            { workspaceRoot: workspace, dir, title: "T", html: "<p>x</p>", assets: [] },
+            nodePatchDeps,
+          ),
+        );
+        expect(code, JSON.stringify(dir)).toBe("invalid_input");
+      }
+      expect(readdirSync(join(workspace, "con"))).toEqual([]);
+      expect(readdirSync(join(workspace, "docs"))).toEqual([]);
+      // The 255-byte boundary name DOES land on the real fs (ext4 NAME_MAX).
+      const boundary = `${"𠀋".repeat(63)}中`;
+      const result = await writeCapture(
+        { workspaceRoot: workspace, dir: boundary, title: "T", html: "<p>x</p>", assets: [] },
+        nodePatchDeps,
+      );
+      expect(result.path).toBe(`${boundary}/t/index.html`);
+      assertNoHostPaths(result.path, [workspace]);
+      expect(existsSync(join(workspace, result.path))).toBe(true);
+
+      const saved = await writeCapture(
+        { workspaceRoot: workspace, dir: "", title: "Con", html: "<p>x</p>", assets: [] },
+        nodePatchDeps,
+      );
+      expect(saved.path).toBe("con-page/index.html");
+      expect(existsSync(join(workspace, saved.path))).toBe(true);
+    });
+  });
+
   it("should refuse a workspace root swapped to a symlink pointing outside and write nothing", async () => {
     await withWorkspace(async (outsideRaw) => {
       const outside = await realDirOf(outsideRaw);

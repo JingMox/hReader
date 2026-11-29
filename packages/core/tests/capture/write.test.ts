@@ -133,6 +133,19 @@ describe("writeCapture · happy path", () => {
     expect(rig.fake.state.files.has(`${WS}/docs/same-3/index.html`)).toBe(true);
   });
 
+  it("should land a reserved-name title as <name>-page and dedupe its repeats", async () => {
+    const rig = rigOf();
+    const first = await run(rig, { title: "Con" });
+    const second = await run(rig, { title: "Con" });
+    const third = await run(rig, { title: "CON" });
+    expect(first.path).toBe("docs/con-page/index.html");
+    expect(second.path).toBe("docs/con-page-2/index.html");
+    expect(third.path).toBe("docs/con-page-3/index.html");
+    expect(rig.fake.state.files.has(`${WS}/docs/con-page/index.html`)).toBe(true);
+    expect(rig.fake.state.files.has(`${WS}/docs/con-page-2/index.html`)).toBe(true);
+    expect(rig.fake.state.files.has(`${WS}/docs/con-page-3/index.html`)).toBe(true);
+  });
+
   it("should skip doc meta when sourceUrl is absent or not a clean http(s) URL", async () => {
     const rig = rigOf();
     await run(rig, { title: "No Url", dir: "a" });
@@ -157,6 +170,15 @@ describe("writeCapture · unicode dirs", () => {
     "a/b/c/d/e/f/g/h",
     "中".repeat(CAPTURE_LIMITS.dirSegmentCodePoints),
     `${"n".repeat(59)}/${"m".repeat(60)}/${"o".repeat(60)}/${"p".repeat(58)}`,
+    // Reserved-name lookalikes are plain names: the refusal is exact-match only.
+    "CONSOLE",
+    "con 1",
+    "nul-x",
+    "COM10",
+    "lpt",
+    "com",
+    // 63x4 + 3 = 255 bytes, 64 code points: exactly at the byte cap.
+    `${"𠀋".repeat(CAPTURE_LIMITS.dirSegmentCodePoints - 1)}中`,
   ] as const;
 
   it.each(accepted)("should land a capture under dir %j", async (dir) => {
@@ -261,6 +283,15 @@ describe("writeCapture · hostile dir", () => {
     { id: "extra-trailing-dot", path: "d..d", why: "dots inside a segment" },
     { id: "extra-segments", path: "a/b/c/d/e/f/g/h/i", why: "deeper than the 8-segment cap" },
     { id: "extra-long-seg", path: "n".repeat(65), why: "segment over the 64-code-point cap" },
+    {
+      id: "extra-reserved-con-lower",
+      path: "con",
+      why: "lowercase spelling of the reserved console device",
+    },
+    { id: "extra-reserved-aux", path: "aux", why: "Windows AUX device" },
+    { id: "extra-reserved-com0", path: "COM0", why: "first COM alias, uppercase" },
+    { id: "extra-reserved-com9", path: "COM9", why: "last COM alias, uppercase" },
+    { id: "extra-reserved-lpt0", path: "lpt0", why: "first LPT alias, lowercase" },
     {
       id: "extra-long-total",
       path: `${"n".repeat(60)}/${"m".repeat(60)}/${"o".repeat(60)}/${"p".repeat(65)}`,

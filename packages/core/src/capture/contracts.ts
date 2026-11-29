@@ -15,10 +15,14 @@ export const CAPTURE_LIMITS = {
   assetPathBytes: 512,
   /** Slug derived from the title is capped at this many code points. */
   slugCodePoints: 48,
+  /** Slug UTF-8 byte cap — leaves room for the `-9999` collision suffix inside `dirSegmentBytes`. */
+  slugBytes: 200,
   /** `slug-2` … `slug-9999` collision candidates before the call gives up. */
   slugAttempts: 9999,
   /** One `dir` path segment's length cap in code points (NAME_MAX and hostile-input bound). */
   dirSegmentCodePoints: 64,
+  /** One `dir` path segment's length cap in UTF-8 bytes (ext4/APFS NAME_MAX is 255). */
+  dirSegmentBytes: 255,
   /** `dir` total length cap in code points. */
   dirCodePoints: 240,
   /** `dir` nesting cap in path segments. */
@@ -40,7 +44,8 @@ export interface WriteCaptureInput {
    * The whole `dir` is NFC-normalized, then each `/`-separated segment must pass
    * `isCaptureDirSegment`: letters/numbers/marks in any script plus `_`/`-` and
    * single internal spaces — no dots, no `..`, no other separators or
-   * control/format characters.
+   * control/format characters, bounded in code points and UTF-8 bytes, and never
+   * a Windows reserved device name (`CON`, `COM1`, `LPT³`, …).
    */
   readonly dir: string;
   /** Page title; only seeds the directory slug (fallback `page`). */

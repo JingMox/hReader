@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { CAPTURE_LIMITS } from "../../src/capture/contracts";
 import { isCaptureDirSegment } from "../../src/capture/dir-segment";
-import { slugOf } from "../../src/capture/slug";
+import { cutSlug, slugOf } from "../../src/capture/slug";
 
 describe("slugOf", () => {
   it("should lowercase ASCII words and collapse punctuation runs into single dashes", () => {
@@ -98,5 +98,63 @@ describe("slugOf", () => {
   it("should keep digits and underscores/hyphens map-to-dash semantics consistent", () => {
     expect(slugOf("v2_beta-rc.1")).toBe("v2-beta-rc-1");
     expect(slugOf("123")).toBe("123");
+  });
+
+  it("should suffix a slug that spells a Windows reserved name with -page", () => {
+    expect(slugOf("Con")).toBe("con-page");
+    expect(slugOf("NUL")).toBe("nul-page");
+    expect(slugOf("com1")).toBe("com1-page");
+    expect(slugOf("PRN")).toBe("prn-page");
+    expect(slugOf("aux")).toBe("aux-page");
+    expect(slugOf("COM¹")).toBe("com¹-page");
+    expect(slugOf("lpt³")).toBe("lpt³-page");
+    // Punctuation and edge separators around the word still reduce to the name.
+    expect(slugOf("--con--")).toBe("con-page");
+    expect(slugOf("  NUL  ")).toBe("nul-page");
+    for (const slug of ["con-page", "nul-page", "com1-page", "prn-page"]) {
+      expect(isCaptureDirSegment(slug), slug).toBe(true);
+    }
+  });
+
+  it("should leave near-miss slugs un-suffixed", () => {
+    expect(slugOf("COM10")).toBe("com10");
+    expect(slugOf("console")).toBe("console");
+    expect(slugOf("con 1")).toBe("con-1");
+    expect(slugOf("nul-x")).toBe("nul-x");
+    expect(slugOf("lpt")).toBe("lpt");
+    expect(slugOf("com")).toBe("com");
+    expect(slugOf("auxiliary")).toBe("auxiliary");
+  });
+
+  it("should fit a 60-astral-char title inside 48 code points and 200 bytes", () => {
+    const slug = slugOf("𠀋".repeat(60));
+    expect(Array.from(slug).length).toBeLessThanOrEqual(CAPTURE_LIMITS.slugCodePoints);
+    expect(new TextEncoder().encode(slug).length).toBeLessThanOrEqual(200);
+    expect(isCaptureDirSegment(slug)).toBe(true);
+  });
+});
+
+describe("cutSlug", () => {
+  it("should stop at the code-point bound when it trips first", () => {
+    expect(cutSlug("aaaa", 3, 200)).toBe("aaa");
+    expect(cutSlug("a".repeat(60), CAPTURE_LIMITS.slugCodePoints, 1000)).toBe(
+      "a".repeat(CAPTURE_LIMITS.slugCodePoints),
+    );
+  });
+
+  it("should stop at the byte bound without splitting a code point", () => {
+    // 4-byte astral letters, a 9-byte budget: two fit (8), the third cannot.
+    expect(cutSlug("𠀋𠀋𠀋", 48, 9)).toBe("𠀋𠀋");
+    expect(cutSlug("中中中中", 48, 10)).toBe("中中中");
+  });
+
+  it("should keep a char that lands exactly on the byte bound", () => {
+    expect(cutSlug("𠀋𠀋𠀋", 48, 8)).toBe("𠀋𠀋");
+    expect(cutSlug("aaaa", 48, 4)).toBe("aaaa");
+  });
+
+  it("should return an empty string when the first char exceeds the byte budget", () => {
+    expect(cutSlug("𠀋abc", 48, 3)).toBe("");
+    expect(cutSlug("", 48, 200)).toBe("");
   });
 });
