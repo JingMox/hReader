@@ -106,6 +106,7 @@ const writtenOf = async (
   target: ResolvedTarget,
   annotation: SidecarAnnotation,
   status: number,
+  sidecarRevision: string,
   extra: Readonly<Record<string, unknown>> = {},
 ): Promise<Written> => {
   const bytes = await bytesOf(ctx, target);
@@ -123,6 +124,9 @@ const writtenOf = async (
     // Sidecar writes never touch the HTML: changed:false keeps noteWrite silent — broadcasting is doc.annotations' job.
     changed: false,
     changedNodes: [],
+    // The just-committed sidecar bytes' hash: the store watcher folds it into its
+    // snapshot so the watcher's own echo of this write reconciles to "no change".
+    sidecarRevision,
   };
 };
 
@@ -148,7 +152,7 @@ export const sidecarAddReply = async (
       { lockTimeoutMs: lockMs },
     ),
   );
-  return writtenOf(ctx, target, result.annotation, 201);
+  return writtenOf(ctx, target, result.annotation, 201, result.sidecarRevision);
 };
 
 export const sidecarResolveReply = async (
@@ -171,7 +175,7 @@ export const sidecarResolveReply = async (
       { lockTimeoutMs: lockMs },
     ),
   );
-  return writtenOf(ctx, target, result.annotation, 200);
+  return writtenOf(ctx, target, result.annotation, 200, result.sidecarRevision);
 };
 
 export const sidecarReopenReply = async (
@@ -187,7 +191,7 @@ export const sidecarReopenReply = async (
       lockTimeoutMs: lockMs,
     }),
   );
-  return writtenOf(ctx, target, result.annotation, 200);
+  return writtenOf(ctx, target, result.annotation, 200, result.sidecarRevision);
 };
 
 export const sidecarReplyReply = async (
@@ -211,7 +215,9 @@ export const sidecarReplyReply = async (
       { lockTimeoutMs: lockMs },
     ),
   );
-  return writtenOf(ctx, target, result.annotation, 200, { reply: result.reply });
+  return writtenOf(ctx, target, result.annotation, 200, result.sidecarRevision, {
+    reply: result.reply,
+  });
 };
 
 export const sidecarDeleteReply = async (
@@ -227,5 +233,5 @@ export const sidecarDeleteReply = async (
       lockTimeoutMs: lockMs,
     }),
   );
-  return writtenOf(ctx, target, result.annotation, 200);
+  return writtenOf(ctx, target, result.annotation, 200, result.sidecarRevision);
 };

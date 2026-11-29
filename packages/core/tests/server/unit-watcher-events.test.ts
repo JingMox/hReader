@@ -222,6 +222,18 @@ describe("createWatcher · 边界输入", () => {
     }
   });
 
+  it("should swallow add() calls that land after close()", () => {
+    const { fires, watch } = fakeSource();
+    const watcher = createWatcher({ onFileChange: () => undefined }, watch);
+    watcher.add("/tmp/dir", "a.html");
+    watcher.close();
+    // arm() queues the .hreader mount in seed()'s .then: when close lands first and the seed
+    // resolves later, the late add must be swallowed. A handle that never enters the Map is
+    // never closed, fs.watch pins the event loop, and serve cannot exit after SIGTERM.
+    watcher.add("/tmp/dir", "meta.json");
+    expect(fires).toHaveLength(1);
+  });
+
   it("should tolerate an injected source reporting an undefined name", () => {
     withFakeTimers(() => {
       const changes: string[] = [];

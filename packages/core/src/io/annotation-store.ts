@@ -14,7 +14,7 @@ import {
 import { HrError } from "../hr-error";
 import { mkdirOrFail, writeAtomic } from "./atomic";
 import { decodeUtf8, encodeUtf8 } from "./bytes";
-import { sha1Hex } from "./digest";
+import { sha1Hex, sha256Hex } from "./digest";
 import { failureOf, isExists, isMissing } from "./errors";
 import type { ResolvedTarget } from "./paths";
 import type { PatchDeps } from "./ports";
@@ -150,7 +150,7 @@ export const writeSidecarFile = async (
   deps: PatchDeps,
   prior: SidecarFile,
   annotations: readonly SidecarAnnotation[],
-): Promise<void> => {
+): Promise<string> => {
   const path = annotationFileOf(target);
   const data = encodeUtf8(serializeSidecarFile(target.relative, annotations));
   if (data.length > SIDECAR_LIMITS.fileBytes) {
@@ -164,4 +164,7 @@ export const writeSidecarFile = async (
   }
   await mkdirOrFail(deps, dirname(path));
   await writeAtomic({ path, workspace: target.workspace, data }, deps);
+  // The committed bytes' hash: the server's store watcher records it as the write's
+  // fingerprint so the watcher's own echo reconciles to "no change".
+  return sha256Hex(data);
 };
