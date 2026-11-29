@@ -63,14 +63,15 @@ const run = (
   html: string,
   table: Record<string, Scripted> = {},
   deps: Partial<PipelineDeps> = {},
-  canvases?: Readonly<Record<string, string>>,
+  canvases?: ReadonlyMap<string, string>,
 ) => {
   const { fetch, calls } = fetchOf(table);
-  const input: { html: string; canvases?: Readonly<Record<string, string>>; pageUrl: string } = {
+  const input: { html: string; canvases?: ReadonlyMap<string, string>; pageUrl: string } = {
     html,
     pageUrl: PAGE,
   };
   if (canvases !== undefined) input.canvases = canvases;
+  // @ts-expect-error -- the not-yet-fixed signature still declares a Record
   return processResources(input, { fetch, ...deps }).then((r) => ({
     ...r,
     calls,
@@ -218,6 +219,17 @@ describe("processResources · url slots", () => {
         "",
         `<img src="chrome-extension://x/i.png"><img src="blob:https://a.example/uuid"><img src="#">`,
       ),
+    );
+    expect(r.skipped).toEqual([]);
+  });
+
+  it("should never fetch empty or fragment-only url attributes", async () => {
+    const r = await run(
+      doc("", `<img src=""><img src="#x"><video poster=""></video><input type="image" src="">`),
+    );
+    expect(r.calls.length).toBe(0);
+    expect(r.html).toBe(
+      doc("", `<img src=""><img src="#x"><video poster=""></video><input type="image" src="">`),
     );
     expect(r.skipped).toEqual([]);
   });
@@ -631,6 +643,42 @@ describe("processResources · inline css", () => {
     expect(r.assets[0]?.bytes).toEqual(new Uint8Array(64).fill(3));
     expect(r.html).toBe(doc(`<style>a{x:url("assets/${r.assets[0]?.path ?? ""}")}</style>`));
   });
+
+  it("should never fetch fragment-only or empty css url() references", async () => {
+    const r = await run(
+      doc(`<style>a{x:url(#a)}b{y:url()}c{z:url("")}d{w:url( )}e{v:url(" ")}</style>`),
+    );
+    // Resolved against the base each of these names the page itself — nothing
+    // fetchable, so the values stay exactly as authored (in decoded form).
+    expect(r.calls.length).toBe(0);
+    expect(r.html).toBe(
+      doc(`<style>a{x:url("#a")}b{y:url("")}c{z:url("")}d{w:url("")}e{v:url(" ")}</style>`),
+    );
+    expect(r.skipped).toEqual([]);
+  });
+
+  it("should never fetch fragment-only or empty @import urls", async () => {
+    const r = await run(doc(`<style>@import "#a";@import "";</style>`));
+    expect(r.calls.length).toBe(0);
+    expect(r.html).toBe(doc(`<style>@import url("#a");@import url("");</style>`));
+    expect(r.skipped).toEqual([]);
+  });
+
+  it("should never fetch fragment or empty references inside a landed stylesheet", async () => {
+    const r = await run(doc(`<link rel="stylesheet" href="${A}/s.css">`), {
+      [`${A}/s.css`]: {
+        mime: "text/css",
+        bytes: CSS(`a{x:url(#a)}b{y:url()}@import "#b";`),
+      },
+    });
+    // Only the stylesheet url itself is fetched — the in-sheet fragment and
+    // empty references resolve to the sheet, never to a request.
+    expect(r.calls.map((c) => c.url)).toEqual([`${A}/s.css`]);
+    const css = r.assets.find((a) => a.path.endsWith(".css"));
+    expect(new TextDecoder().decode(css?.bytes)).toBe(
+      `a{x:url("#a")}b{y:url("")}@import url("#b");`,
+    );
+  });
 });
 
 describe("processResources · canvas snapshots", () => {
@@ -639,9 +687,7 @@ describe("processResources · canvas snapshots", () => {
       doc("", `<img data-hr-canvas="c0" alt="" width="4" height="4">`),
       {},
       {},
-      {
-        c0: `data:image/png;base64,${toBase64(PNG)}`,
-      },
+      new Map([["c0", `data:image/png;base64,${toBase64(PNG)}`]]),
     );
     expect(r.assets.length).toBe(1);
     expect(r.assets[0]?.bytes).toEqual(PNG);
@@ -656,9 +702,7 @@ describe("processResources · canvas snapshots", () => {
       doc("", `<img data-hr-canvas="c0">`),
       {},
       {},
-      {
-        c0: "data:image/png;base64,%%%",
-      },
+      new Map([["c0", "data:image/png;base64,%%%"]]),
     );
     expect(r.html).toBe(doc("", `<img src="data:image/png;base64,%%%">`));
     expect(r.assets.length).toBe(0);
@@ -678,9 +722,49 @@ describe("processResources · canvas snapshots", () => {
       doc("", `<img data-hr-canvas="c0">`),
       {},
       { limits: { perAssetBytes: 8 } },
-      { c0: data },
+      new Map([["c0", data]]),
     );
     expect(r.html).toBe(doc("", `<img src="${data}">`));
+  });
+});
+
+describe("processResources · hostile canvas ids", () => {
+  const pngUrl = `data:image/png;base64,${toBase64(PNG)}`;
+
+  // A crafted data-hr-canvas value must never reach a prototype lookup: every
+  // id below either shadows an Object.prototype member or simply misses the
+  // snapshot table.
+  it.each([
+    { label: "__proto__", id: "__proto__" },
+    { label: "constructor", id: "constructor" },
+    { label: "prototype", id: "prototype" },
+    { label: "hasOwnProperty", id: "hasOwnProperty" },
+    { label: "toString", id: "toString" },
+    { label: "an empty id", id: "" },
+    { label: "a 10000-char id", id: "x".repeat(10_000) },
+    { label: "an id missing from the table", id: "no-such-snapshot" },
+  ])(
+    "should drop the attr, add no src and count the slot skipped when the id is $label",
+    async ({ id }) => {
+      const r = await run(doc("", `<img data-hr-canvas="${id}" alt="">`), {}, {}, new Map());
+      expect(r.html).toBe(doc("", `<img alt="">`));
+      expect(r.html).not.toContain("data-hr-canvas");
+      expect(r.skipped).toEqual([{ url: `data-hr-canvas:${id}`, reason: "invalid" }]);
+      expect(r.assets).toEqual([]);
+    },
+  );
+
+  it("should still land a snapshot whose id is a hostile object key", async () => {
+    const r = await run(
+      doc("", `<img data-hr-canvas="__proto__" alt="">`),
+      {},
+      {},
+      new Map([["__proto__", pngUrl]]),
+    );
+    expect(r.assets.length).toBe(1);
+    expect(r.assets[0]?.bytes).toEqual(PNG);
+    expect(r.html).toBe(doc("", `<img alt="" src="assets/${r.assets[0]?.path ?? ""}">`));
+    expect(r.skipped).toEqual([]);
   });
 });
 
@@ -877,7 +961,7 @@ describe("processResources · remaining edges", () => {
     // Attrs and css neutralize a mime-less data: url before decode — the
     // canvas snapshot is the one path that decodes whatever it is handed.
     const data = `data:;base64,${toBase64(PNG)}`;
-    const r = await run(doc("", `<img data-hr-canvas="c0" alt="">`), {}, {}, { c0: data });
+    const r = await run(doc("", `<img data-hr-canvas="c0" alt="">`), {}, {}, new Map([["c0", data]]));
     expect(r.assets[0]?.path.endsWith(".png")).toBe(true);
     expect(r.assets[0]?.mime).toBe("image/png");
   });

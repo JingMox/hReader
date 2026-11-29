@@ -103,7 +103,7 @@ describe("capturePage · unsafe_output refusal", () => {
           html: `<a href="data:text/html,<b>x</b>">x</a>`,
           title: "T",
           url: PAGE_URL,
-          canvases: {},
+          canvases: [],
         }),
     });
     const r = await capturePage(api, { fetch }, { tabId: 1, dir: "web", title: "T" });
@@ -124,7 +124,7 @@ describe("capturePage · unsafe_output refusal", () => {
           html: `<div onclick="x">ok</div><script>alert(1)</script>`,
           title: "T",
           url: PAGE_URL,
-          canvases: {},
+          canvases: [],
         }),
     });
     const r = await capturePage(api, { fetch }, { tabId: 1, dir: "web", title: "T" });

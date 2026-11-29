@@ -164,7 +164,7 @@ describe("wireBackground", () => {
         html: `<img src="http://127.0.0.1:${String(port)}/i.png">`,
         title: "T",
         url: PAGE(port),
-        canvases: {},
+        canvases: [],
       },
     });
     wireBackground(chrome);

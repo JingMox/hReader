@@ -230,7 +230,7 @@ describe("copyForCode", () => {
 });
 
 describe("capturePage reply and request edges", () => {
-  const page = { html: "<p>x</p>", title: "t", url: PAGE, canvases: {} };
+  const page = { html: "<p>x</p>", title: "t", url: PAGE, canvases: [] };
   const input = { tabId: 1, dir: "", title: "t" };
 
   const apiFor = (scripted: {
@@ -288,10 +288,15 @@ describe("capturePage reply and request edges", () => {
   });
 
   it.each([
-    [{ html: 1, url: PAGE, canvases: {} }],
-    [{ html: "<p>x</p>", url: 9, canvases: {} }],
+    [{ html: 1, url: PAGE, canvases: [] }],
+    [{ html: "<p>x</p>", url: 9, canvases: [] }],
     [{ html: "<p>x</p>", url: PAGE, canvases: "no" }],
-    [{ html: "<p>x</p>", url: PAGE, canvases: { c0: 9 } }],
+    [{ html: "<p>x</p>", url: PAGE, canvases: { c0: "data:,x" } }],
+    [{ html: "<p>x</p>", url: PAGE, canvases: ["c0"] }],
+    [{ html: "<p>x</p>", url: PAGE, canvases: [["c0"]] }],
+    [{ html: "<p>x</p>", url: PAGE, canvases: [["c0", "data:,x", "extra"]] }],
+    [{ html: "<p>x</p>", url: PAGE, canvases: [[9, "data:,x"]] }],
+    [{ html: "<p>x</p>", url: PAGE, canvases: [["c0", 9]] }],
     [[]],
     [null],
   ])("should report unscriptable for a malformed serialize result: %j", async (script) => {

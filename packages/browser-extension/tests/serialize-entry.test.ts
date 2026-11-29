@@ -17,9 +17,11 @@ describe("serialize-entry", () => {
     vi.stubGlobal("document", win.document);
     await import("../src/serialize-entry.ts");
     const result = (globalThis as { __hreaderSerializeResult?: unknown })
-      .__hreaderSerializeResult as { title?: string; html?: string };
+      .__hreaderSerializeResult as { title?: string; html?: string; canvases?: unknown };
     expect(result.title).toBe("T");
     expect(result.html).toContain("<img");
     expect(result.html).toContain('src="https://a.example/i.png"');
+    // The wire shape keeps the canvases table as [id, dataUrl] pairs — JSON-safe.
+    expect(result.canvases).toEqual([]);
   });
 });
