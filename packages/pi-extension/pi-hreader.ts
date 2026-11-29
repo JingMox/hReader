@@ -447,6 +447,7 @@ export const ERROR_TEXTS: Readonly<Record<string, string>> = {
   unknown_template: "没有这个模板",
   invalid_template: "模板损坏或不合法",
   target_moved: "块地址已失效（目标块被移动/编辑/删除），重新 list 取新地址",
+  too_large: "抓取的页面超过大小或资源数量上限",
 };
 
 export const errorTextOf = (code: string, detail?: string): string => {
