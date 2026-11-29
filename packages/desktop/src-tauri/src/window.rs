@@ -720,6 +720,26 @@ fn mint_bridge_token() -> String {
     format!("{:016x}", hasher.finish())
 }
 
+/// `/open-external` target validation: the argument must parse as http/https
+/// with no credentials and stay under 8192 bytes — bridge parameters come from
+/// the page, so `javascript:`/`file:` and oversized garbage must never be handed
+/// to the system browser (the server and client each guard one layer; the shell
+/// guards one more; the meta API caps `sourceUrl` at 2048 code points anyway).
+fn external_link_target(url: &tauri::Url) -> Option<tauri::Url> {
+    const EXTERNAL_LINK_MAX_LEN: usize = 8192;
+    let raw = query_param(url, "url")?;
+    if raw.len() > EXTERNAL_LINK_MAX_LEN {
+        return None;
+    }
+    let target = tauri::Url::parse(&raw).ok()?;
+    match target.scheme() {
+        "http" | "https" if target.username().is_empty() && target.password().is_none() => {
+            Some(target)
+        }
+        _ => None,
+    }
+}
+
 /// 外链交给系统浏览器打开，而不是让 webview 离开工作台。
 fn open_external(url: &tauri::Url) {
     #[cfg(target_os = "macos")]
@@ -797,6 +817,14 @@ fn handle_bridge_navigation(app: &tauri::AppHandle, shared: &SharedState, url: &
         "/reveal" => reveal_in_finder(app, shared, query_param(url, "doc").as_deref()),
         "/open-asset" => open_asset_in_workspace(app, shared, query_param(url, "doc").as_deref()),
         "/open-themes-dir" => open_themes_dir(app, shared),
+        "/open-external" => {
+            // The meta panel's source link: the webview has no new-window path, so
+            // the click is rerouted through this bridge arm — the shell hands a
+            // re-validated http(s) URL to the system browser.
+            if let Some(target) = external_link_target(url) {
+                open_external(&target);
+            }
+        }
         "/reload-themes" => reload_themes(app, shared),
         "/template-list" => refresh_templates(app.clone(), Arc::clone(shared)),
         "/template-open-dir" => {
@@ -1950,6 +1978,7 @@ mod tests {
             "/reveal",
             "/open-asset",
             "/open-themes-dir",
+            "/open-external",
             "/reload-themes",
             "/template-list",
             "/template-open-dir",
@@ -1992,6 +2021,65 @@ mod tests {
         // 百分号编码按解码后值比较：`a%2Bb` 解回 `a+b`；字面 `+` 是空格。
         assert!(bridge_authorized(&url("bridge?t=a%2Bb"), "a+b"));
         assert!(!bridge_authorized(&url("bridge?t=a+b"), "a+b"));
+    }
+
+    /// `/open-external` only ever hands a plain http(s) URL to the system browser:
+    /// page-controlled params carrying other schemes, credentials, or garbage are
+    /// dropped before `open_external` can see them.
+    #[test]
+    fn external_link_target_only_passes_plain_web_urls() {
+        use tauri::Url;
+        let bridge = |q: &str| {
+            Url::parse(&format!("http://hr-desktop.local/open-external?{q}")).expect("url")
+        };
+        // Plain http/https targets pass through.
+        for (param, expected) in [
+            (
+                "url=https%3A%2F%2Fexample.com%2Fpage",
+                "https://example.com/page",
+            ),
+            (
+                "url=http%3A%2F%2Fexample.com%2Fa%3Fb%3D1",
+                "http://example.com/a?b=1",
+            ),
+        ] {
+            let target = external_link_target(&bridge(param)).expect("valid web url");
+            assert_eq!(target.as_str(), expected);
+        }
+        // Non-web schemes, credentialed URLs, missing/garbage params: all dropped.
+        for q in [
+            "url=javascript%3Aalert(1)",
+            "url=file%3A%2F%2F%2Fetc%2Fpasswd",
+            "url=data%3Atext%2Fhtml%2C%3Ch1%3Ex%3C%2Fh1%3E",
+            "url=mailto%3Aa%40b.c",
+            "url=https%3A%2F%2Fuser%3Apw%40example.com%2F",
+            "url=https%3A%2F%2Fuser%40example.com%2F",
+            "url=notaurl",
+            "url=",
+            "",
+        ] {
+            assert!(external_link_target(&bridge(q)).is_none(), "{q}");
+        }
+    }
+
+    /// The url param is capped at 8192 bytes — the meta API never produces
+    /// anything near that, so an oversized target can only be page garbage.
+    #[test]
+    fn external_link_target_rejects_urls_over_8192_bytes() {
+        use tauri::Url;
+        let bridge = |q: &str| {
+            Url::parse(&format!("http://hr-desktop.local/open-external?{q}")).expect("url")
+        };
+        // Exactly 8192 bytes of target still validates.
+        let mut target = format!("https://example.com/{}", "a".repeat(8192 - 20));
+        assert_eq!(target.len(), 8192);
+        let ok = bridge(&format!("url={target}"));
+        assert!(external_link_target(&ok).is_some());
+        // One byte over is refused outright.
+        target.push('b');
+        assert_eq!(target.len(), 8193);
+        let no = bridge(&format!("url={target}"));
+        assert!(external_link_target(&no).is_none());
     }
 
     /// reveal / open-asset 的目标必须 canonicalize 后仍落在工作区内：越界或
