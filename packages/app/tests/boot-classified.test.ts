@@ -118,8 +118,8 @@ describe("bootDocument · 三类分流", () => {
 
     expect(attrsOf(h, FRAME, "src")).toEqual(["/s/doc.html"]);
     expect(attrsOf(h, FRAME, "sandbox")).toEqual([""]);
-    expect(lastText(h, TEXT)).toContain(COPY.foreignReadonly);
-    expect(lastText(h, `${ROOT} #hr-shortcuts`)).toBe(COPY.foreignShortcuts);
+    expect(lastText(h, TEXT)).toContain("这是普通 HTML 页面，脚本和联网默认关闭");
+    expect(lastText(h, `${ROOT} #hr-shortcuts`)).toBe("HTML 页面 · i 沉浸");
     // model 系功能不接线：正文不注入、model/outline 不拉、主题不选。
     // 键盘只绑一条（沉浸 i/Esc 与面板键共用的入口；块导航意图对空 blocks 自然空转）。
     expect(h.fake.ops()).not.toContain("html");
@@ -140,8 +140,10 @@ describe("bootDocument · 三类分流", () => {
     await bootDocument(deps);
 
     expect(attrsOf(h, FRAME, "src")).toEqual(["/s/doc.html"]);
-    expect(lastText(h, TEXT)).toBe(COPY.normalizableBanner);
-    expect(lastText(h, ACTION)).toBe(COPY.normalizableAction);
+    expect(lastText(h, TEXT)).toBe(
+      "这份 HTML 可以转换为 hReader 文档，获得目录、旁注和演示（可选）",
+    );
+    expect(lastText(h, ACTION)).toBe("转换为 hReader 文档");
     expect(h.fetched.model).toBe(0);
   });
 
@@ -577,7 +579,9 @@ describe("bootDocument · 权限对账", () => {
     const h = harnessOf(true);
     const { deps, handlers } = classifiedOf(h, () => current);
     await bootDocument(deps);
-    expect(lastText(h, TEXT)).toBe(COPY.normalizableBanner);
+    expect(lastText(h, TEXT)).toBe(
+      "这份 HTML 可以转换为 hReader 文档，获得目录、旁注和演示（可选）",
+    );
 
     current = {
       revision: "r2",
@@ -589,7 +593,7 @@ describe("bootDocument · 权限对账", () => {
     handlers.current?.onEvent({ id: 1, type: "doc.changed", payload: { revision: "r2" } });
     await flush();
 
-    expect(lastText(h, TEXT)).toContain(COPY.foreignReadonly);
+    expect(lastText(h, TEXT)).toContain("这是普通 HTML 页面，脚本和联网默认关闭");
     expect(lastText(h, ACTION)).toBe(COPY.foreignAllow);
     expect(attrsOf(h, FRAME, "sandbox").at(-1)).toBe("");
   });

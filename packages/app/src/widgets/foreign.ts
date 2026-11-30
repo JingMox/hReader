@@ -186,7 +186,7 @@ export const mountForeign = (deps: ForeignDeps): ForeignHandle => {
 
   const bannerTextOf = (): string => {
     if (info.cls === "normalizable") return COPY.normalizableBanner;
-    const parts: string[] = [COPY.foreignReadonly, COPY.foreignNoEdit];
+    const parts: string[] = [COPY.foreignBanner];
     if (perms?.scripts === true) parts.push(COPY.foreignScriptsOn);
     else if (info.scripts) parts.push(COPY.foreignScriptsOff);
     if (perms?.network === true) parts.push(COPY.foreignNetworkOn);

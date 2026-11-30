@@ -60,7 +60,7 @@ const depsOf = (fake: FakeHost, over: Partial<ForeignDeps> = {}): ForeignDeps =>
 });
 
 describe("foreign · 挂载与横幅", () => {
-  it("should mount a fully sandboxed iframe, the readonly banner and the two toggles", () => {
+  it("should mount a fully sandboxed iframe, the plain-page banner and the two toggles", () => {
     const fake = createFakeHost();
     mountForeign(depsOf(fake));
 
@@ -74,8 +74,7 @@ describe("foreign · 挂载与横幅", () => {
     expect(attrsOf(fake, BANNER, "hidden")).toEqual(["<removed>"]);
 
     const banner = lastText(fake, TEXT);
-    expect(banner).toContain(COPY.foreignReadonly);
-    expect(banner).toContain(COPY.foreignNoEdit);
+    expect(banner).toContain("这是普通 HTML 页面，脚本和联网默认关闭");
     expect(banner).toContain(COPY.foreignScriptsOff);
     expect(lastText(fake, ACTION)).toBe(COPY.foreignAllow);
 
@@ -115,12 +114,12 @@ describe("foreign · 挂载与横幅", () => {
     expect(attrsOf(fake, FRAME, "sandbox")).toEqual([""]);
   });
 
-  it("should show only the readonly notice and no action when the page has no scripts", () => {
+  it("should show only the page notice and no action when the page has no scripts", () => {
     const fake = createFakeHost();
     mountForeign(depsOf(fake, { info: { cls: "foreign", scripts: false } }));
 
     const banner = lastText(fake, TEXT);
-    expect(banner).toContain(COPY.foreignReadonly);
+    expect(banner).toBe("这是普通 HTML 页面，脚本和联网默认关闭");
     expect(banner).not.toContain(COPY.foreignScriptsOff);
     expect(attrsOf(fake, ACTION, "hidden")).toEqual([""]);
     expect(lastText(fake, ACTION)).toBeUndefined();
@@ -130,8 +129,10 @@ describe("foreign · 挂载与横幅", () => {
     const fake = createFakeHost();
     mountForeign(depsOf(fake, { info: { cls: "normalizable", scripts: false } }));
 
-    expect(lastText(fake, TEXT)).toBe(COPY.normalizableBanner);
-    expect(lastText(fake, ACTION)).toBe(COPY.normalizableAction);
+    expect(lastText(fake, TEXT)).toBe(
+      "这份 HTML 可以转换为 hReader 文档，获得目录、旁注和演示（可选）",
+    );
+    expect(lastText(fake, ACTION)).toBe("转换为 hReader 文档");
     expect(attrsOf(fake, PERMS, "hidden")).toEqual([""]);
   });
 
@@ -141,6 +142,35 @@ describe("foreign · 挂载与横幅", () => {
 
     expect(attrsOf(fake, PERMS, "hidden")).toEqual([""]);
     expect(attrsOf(fake, FRAME, "sandbox")).toEqual([""]);
+  });
+});
+
+describe("foreign · banner wording regression", () => {
+  it("should never call the page read-only, unsupported or foreign in any permission combination", () => {
+    for (const scripts of [false, true]) {
+      for (const permScripts of [false, true]) {
+        for (const permNetwork of [false, true]) {
+          const fake = createFakeHost();
+          mountForeign(
+            depsOf(fake, {
+              info: {
+                cls: "foreign",
+                scripts,
+                permissions: permsOf({ scripts: permScripts, network: permNetwork }),
+              },
+            }),
+          );
+          expect(lastText(fake, TEXT) ?? "").not.toMatch(/只读|不支持|外来/);
+        }
+      }
+    }
+  });
+
+  it("should keep the normalizable banner free of the retired foreign wording", () => {
+    const fake = createFakeHost();
+    mountForeign(depsOf(fake, { info: { cls: "normalizable", scripts: false } }));
+
+    expect(lastText(fake, TEXT) ?? "").not.toContain("外来");
   });
 });
 

@@ -117,8 +117,7 @@ describe("main · 外来文档首屏", () => {
     expect(frame?.attrs.get("referrerpolicy")).toBe("no-referrer");
     expect(frame?.attrs.get("allow")).toBe("fullscreen");
     expect(frame?.attrs.has("hidden")).toBe(false);
-    expect(el(TEXT)?.textContent).toContain(COPY.foreignReadonly);
-    expect(el(TEXT)?.textContent).toContain(COPY.foreignNoEdit);
+    expect(el(TEXT)?.textContent).toContain("这是普通 HTML 页面，脚本和联网默认关闭");
     expect(el(TEXT)?.textContent).toContain(COPY.foreignScriptsOff);
     expect(el(ACTION)?.textContent).toBe(COPY.foreignAllow);
     // 底栏两个权限开关：外来文档才挂出来。
@@ -250,7 +249,7 @@ describe("main · iframe 刷新与卸载", () => {
   });
 });
 
-describe("main · 一键规范化（POST /normalize）", () => {
+describe("main · convert to hReader document (POST /normalize)", () => {
   const normalizableFlow = (): ((url: string) => Response) => {
     let cls = "normalizable";
     return (url: string): Response => {
@@ -270,8 +269,10 @@ describe("main · 一键规范化（POST /normalize）", () => {
     installForeignDom();
     await load();
 
-    expect(el(TEXT)?.textContent).toBe(COPY.normalizableBanner);
-    expect(el(ACTION)?.textContent).toBe(COPY.normalizableAction);
+    expect(el(TEXT)?.textContent).toBe(
+      "这份 HTML 可以转换为 hReader 文档，获得目录、旁注和演示（可选）",
+    );
+    expect(el(ACTION)?.textContent).toBe("转换为 hReader 文档");
 
     stubs.doc.fire(ACTION, "click", {});
     await flush();
