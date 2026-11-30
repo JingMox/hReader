@@ -242,7 +242,9 @@ const tokenize = (text: string): CssToken[] | undefined => {
       cursor += 4;
     } else if (
       char === "@" &&
-      (isNameStart(text.charAt(cursor + 1)) || text.charAt(cursor + 1) === "-")
+      (isNameStart(text.charAt(cursor + 1)) ||
+        text.charAt(cursor + 1) === "-" ||
+        startsEscape(text, cursor + 1))
     ) {
       kind = "atKeyword";
       cursor = consumeName(text, cursor + 1);
