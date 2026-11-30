@@ -246,6 +246,8 @@ export type Intent =
       /** Verbatim `--browser` value; validity (`chrome|edge|all`) is judged here, default `all`. */
       readonly browser: string;
       readonly uninstall: boolean;
+      /** `--status`: read-only install-state report; the arg layer already refused every mutating flag alongside it. */
+      readonly status: boolean;
       /** Absolute `--workspace` to register in the host config; `undefined` = no add. Never defaults to cwd — registering an unintended dir would silently widen the capture surface. */
       readonly addWorkspace: string | undefined;
       /** `--remove-workspace <id>` verbatim; `undefined` = no removal. */

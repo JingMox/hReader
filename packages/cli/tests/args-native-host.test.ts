@@ -58,6 +58,7 @@ describe("parseArgs · install-browser-host", () => {
         kind: "installBrowserHost",
         browser: "all",
         uninstall: false,
+        status: false,
         addWorkspace: "/repo/sub/lib",
         removeWorkspace: undefined,
         json: false,
@@ -79,6 +80,7 @@ describe("parseArgs · install-browser-host", () => {
         kind: "installBrowserHost",
         browser: "edge",
         uninstall: false,
+        status: false,
         addWorkspace: undefined,
         removeWorkspace: undefined,
         json: true,
@@ -122,6 +124,40 @@ describe("parseArgs · install-browser-host", () => {
     );
   });
 
+  it("should carry --status as a read-only switch, combinable with --json and --home", () => {
+    const parsed = parse(["install-browser-host", "--status", "--json", "--home", "h"], CWD);
+
+    expect(parsed).toEqual({
+      ok: true,
+      intent: {
+        kind: "installBrowserHost",
+        browser: "all",
+        uninstall: false,
+        status: true,
+        addWorkspace: undefined,
+        removeWorkspace: undefined,
+        json: true,
+        workspace: "/repo",
+        home: "/repo/h",
+      },
+    });
+  });
+
+  it("should refuse --status combined with any mutating flag", () => {
+    for (const argv of [
+      ["install-browser-host", "--status", "--browser", "chrome"],
+      ["install-browser-host", "--status", "--workspace", "x"],
+      ["install-browser-host", "--status", "--remove-workspace", "y"],
+      ["install-browser-host", "--status", "--uninstall"],
+    ]) {
+      expectFailure(
+        argv,
+        "--status 不能与 --browser / --workspace / --remove-workspace / --uninstall 同用",
+        "install-browser-host",
+      );
+    }
+  });
+
   it("should carry --remove-workspace verbatim and refuse positionals/unknown flags", () => {
     const parsed = parse(["install-browser-host", "--remove-workspace", "my-lib"]);
     expect(parsed).toEqual({
@@ -130,6 +166,7 @@ describe("parseArgs · install-browser-host", () => {
         kind: "installBrowserHost",
         browser: "all",
         uninstall: false,
+        status: false,
         addWorkspace: undefined,
         removeWorkspace: "my-lib",
         json: false,

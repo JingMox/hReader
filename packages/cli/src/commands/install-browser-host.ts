@@ -7,9 +7,12 @@ import { nodePatchDeps, type PatchDeps } from "@hreader/core";
 
 import { addWorkspace, hostConfigPathOf, removeWorkspace } from "../native-host/config";
 import {
+  browserHostStatus,
   browsersOf,
   installBrowserHost,
   uninstallBrowserHost,
+  type BrowserHostStatus,
+  type BrowserStatus,
   type InstallDeps,
   type InstallResult,
 } from "../native-host/install";
@@ -20,6 +23,8 @@ export interface InstallBrowserHostInput {
   /** `chrome | edge | all`, verbatim from args (install.ts's `browsersOf` owns validity). */
   readonly browser: string;
   readonly uninstall: boolean;
+  /** `--status`: read-only install-state report — when set, every other flag is already refused upstream. */
+  readonly status: boolean;
   /** Absolute path of the workspace to register; `undefined` = no add. */
   readonly addWorkspace: string | undefined;
   /** Registry id to remove; `undefined` = no removal. */
@@ -84,11 +89,45 @@ const humanReport = (report: InstallReport): string => {
   return term(lines.join("\n"));
 };
 
+const dataStatus = (status: BrowserHostStatus): string =>
+  `{"browsers":{"chrome":{"installed":${String(status.browsers.chrome.installed)},"launcherOk":${String(status.browsers.chrome.launcherOk)}},"edge":{"installed":${String(status.browsers.edge.installed)},"launcherOk":${String(status.browsers.edge.launcherOk)}}},` +
+  `"workspaces":${JSON.stringify(status.workspaces)},"defaultWorkspaceId":${JSON.stringify(status.defaultWorkspaceId)},` +
+  `"registry":${JSON.stringify(status.registry)}}`;
+
+const browserStateText = (entry: BrowserStatus): string =>
+  entry.installed ? (entry.launcherOk ? "已安装" : "需要修复") : "未安装";
+
+const humanStatus = (status: BrowserHostStatus): string => {
+  const registryLine =
+    status.registry === "missing"
+      ? "宿主配置：未配置"
+      : status.registry === "invalid"
+        ? "宿主配置：不可用"
+        : `宿主配置：正常（已登记 ${String(status.workspaces.length)} 个工作区${
+            status.defaultWorkspaceId === null ? "" : `，默认 ${status.defaultWorkspaceId}`
+          }）`;
+  return term(
+    [
+      `Chrome：${browserStateText(status.browsers.chrome)}`,
+      `Edge：${browserStateText(status.browsers.edge)}`,
+      registryLine,
+      "",
+    ].join("\n"),
+  );
+};
+
 export const installBrowserHostCommand = async (
   input: InstallBrowserHostInput,
 ): Promise<string> => {
   const deps = input.deps ?? nodePatchDeps;
   const installDeps = input.installDeps ?? nodeInstallDeps();
+  if (input.status) {
+    const status = await browserHostStatus(
+      { home: input.home, platform: input.platform },
+      { fs: installDeps.fs, regQuery: installDeps.regQuery },
+    );
+    return input.json ? jsonOk(dataStatus(status)) : humanStatus(status);
+  }
   const browsers = browsersOf(input.browser);
   const workspaces: WorkspaceOp[] = [];
   if (input.addWorkspace !== undefined) {

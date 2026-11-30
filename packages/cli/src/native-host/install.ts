@@ -8,6 +8,7 @@ import { join } from "node:path";
 
 import { HrError, type FileSystem } from "@hreader/core";
 
+import { hostConfigPathOf, loadHostConfig } from "./config";
 import { EXTENSION_ORIGIN } from "./extension-id";
 
 const HOST_NAME = "app.hreader.capture";
@@ -24,6 +25,8 @@ export interface InstallDeps {
   readonly regAdd: (argv: readonly string[]) => Promise<void>;
   /** `reg.exe delete …` argv runner. */
   readonly regDelete: (argv: readonly string[]) => Promise<void>;
+  /** `reg.exe query …` argv runner resolving stdout text — the win32 manifest lookup for `--status` (POSIX never calls it). */
+  readonly regQuery: (argv: readonly string[]) => Promise<string>;
 }
 
 export interface InstallInput {
@@ -207,4 +210,149 @@ export const browsersOf = (browser: string): readonly BrowserKind[] => {
   if (browser === "edge") return ["edge"];
   if (browser === "all") return ["chrome", "edge"];
   throw new HrError("invalid_input", `--browser 必须是 chrome | edge | all，收到：${browser}`);
+};
+
+/** One browser's install state for `--status`. */
+export interface BrowserStatus {
+  /** Manifest exists at the installer's own location AND pins the built-in extension origin. */
+  readonly installed: boolean;
+  /** The manifest's `path` names an existing executable launcher. */
+  readonly launcherOk: boolean;
+}
+
+/** The `--status` report: ids and labels only — a host path in here would leak through `--json` consumers. */
+export interface BrowserHostStatus {
+  readonly browsers: { readonly chrome: BrowserStatus; readonly edge: BrowserStatus };
+  readonly workspaces: readonly { readonly id: string; readonly label: string }[];
+  readonly defaultWorkspaceId: string | null;
+  /** absent (`missing`) vs present-but-unreadable-by-the-loader (`invalid`). */
+  readonly registry: "ok" | "missing" | "invalid";
+}
+
+/**
+ * Where the status probe looks for each browser's manifest: POSIX reads the
+ * per-browser dir the installer wrote; win32 asks HKCU through the injected
+ * `reg query` seam (the registry default value — not a dir scan — is what
+ * points at the manifest there). `undefined` = the probe can't locate one —
+ * reported as not installed, never as an error.
+ */
+const manifestPathOf = async (
+  home: string,
+  platform: string,
+  browser: BrowserKind,
+  deps: Pick<InstallDeps, "regQuery">,
+): Promise<string | undefined> => {
+  if (!isWindows(platform)) {
+    return join(manifestDirs(home, platform, browser), MANIFEST_FILE);
+  }
+  let out: string;
+  try {
+    out = await deps.regQuery(["query", registryKey(browser), "/ve"]);
+  } catch {
+    return undefined;
+  }
+  for (const line of out.split(/\r?\n/u)) {
+    // `    (默认)    REG_SZ    <path>` — the manifest path is the tail after the type column.
+    const tail = /REG_SZ\s+(.+?)\s*$/u.exec(line);
+    if (tail?.[1] !== undefined) return tail[1];
+  }
+  return undefined;
+};
+
+/** Manifest bytes → parsed JSON; unreadable or non-JSON bytes both mean the origins check below fails closed. */
+const readManifest = async (fsApi: FileSystem, path: string | undefined): Promise<unknown> => {
+  if (path === undefined) return undefined;
+  try {
+    return JSON.parse(new TextDecoder().decode(await fsApi.readFile(path)));
+  } catch {
+    return undefined;
+  }
+};
+
+/** `installed` per the contract: a manifest is only ours when `allowed_origins` pins the built-in extension origin. */
+const manifestInstalled = (manifest: unknown): boolean => {
+  if (typeof manifest !== "object" || manifest === null || Array.isArray(manifest)) return false;
+  const origins = (manifest as Readonly<Record<string, unknown>>)["allowed_origins"];
+  return Array.isArray(origins) && origins.some((origin) => origin === EXTENSION_ORIGIN);
+};
+
+/**
+ * `launcherOk`: the manifest's `path` names a regular, non-symlink file, with
+ * the POSIX exec bit checked only when the fs reports a mode (win32 launchers
+ * are `.cmd` — no exec-bit concept).
+ */
+const launcherOkOf = async (
+  fsApi: FileSystem,
+  platform: string,
+  manifest: unknown,
+): Promise<boolean> => {
+  const path =
+    typeof manifest === "object" && manifest !== null && !Array.isArray(manifest)
+      ? (manifest as Readonly<Record<string, unknown>>)["path"]
+      : undefined;
+  if (typeof path !== "string" || path === "") return false;
+  let stat: Awaited<ReturnType<FileSystem["lstat"]>>;
+  try {
+    stat = await fsApi.lstat(path);
+  } catch {
+    return false;
+  }
+  if (!stat.isFile() || stat.isSymbolicLink()) return false;
+  if (!isWindows(platform) && stat.mode !== undefined && (stat.mode & 0o111) === 0) return false;
+  return true;
+};
+
+const registryStatusOf = async (
+  home: string,
+  platform: string,
+  fsApi: FileSystem,
+): Promise<Pick<BrowserHostStatus, "workspaces" | "defaultWorkspaceId" | "registry">> => {
+  try {
+    await fsApi.lstat(hostConfigPathOf(home));
+  } catch {
+    return { registry: "missing", workspaces: [], defaultWorkspaceId: null };
+  }
+  try {
+    const config = await loadHostConfig(home, fsApi, { platform });
+    return {
+      registry: "ok",
+      workspaces: config.workspaces.map((workspace) => ({
+        id: workspace.id,
+        label: workspace.label,
+      })),
+      defaultWorkspaceId: config.defaultWorkspaceId ?? null,
+    };
+  } catch {
+    // Present but unreadable to the loader (corrupt, symlinked, dangerous keys, wrong owner/mode): "invalid".
+    return { registry: "invalid", workspaces: [], defaultWorkspaceId: null };
+  }
+};
+
+/**
+ * The read-only `--status` probe: reports BOTH browsers unconditionally (a
+ * half-installed pair shows as chrome:ok / edge:not-installed) plus the
+ * registry's three states. Every lookup failure folds into the report —
+ * status never throws, because the desktop shell diffs this to decide which
+ * button to offer.
+ */
+export const browserHostStatus = async (
+  input: Pick<InstallInput, "home" | "platform">,
+  deps: Pick<InstallDeps, "fs" | "regQuery">,
+): Promise<BrowserHostStatus> => {
+  const statusOf = async (browser: BrowserKind): Promise<BrowserStatus> => {
+    const manifest = await readManifest(
+      deps.fs,
+      await manifestPathOf(input.home, input.platform, browser, deps),
+    );
+    return {
+      installed: manifestInstalled(manifest),
+      launcherOk: await launcherOkOf(deps.fs, input.platform, manifest),
+    };
+  };
+  const [chrome, edge, registry] = await Promise.all([
+    statusOf("chrome"),
+    statusOf("edge"),
+    registryStatusOf(input.home, input.platform, deps.fs),
+  ]);
+  return { browsers: { chrome, edge }, ...registry };
 };
