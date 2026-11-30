@@ -3,9 +3,16 @@
 // globalThis for the executeScript completion path.
 
 import { Window } from "happy-dom";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 describe("serialize-entry", () => {
+  // The entry module runs its side effect once per module instance: every test
+  // must start from a fresh registry, or a shuffled order that imports it
+  // first in another test leaves this test reading a cached, already-run module.
+  beforeEach(() => {
+    vi.resetModules();
+  });
+
   afterEach(() => {
     vi.unstubAllGlobals();
     Reflect.deleteProperty(globalThis, "__hreaderSerializeResult");
@@ -35,7 +42,6 @@ describe("serialize-entry", () => {
     Reflect.set(c0, "toDataURL", () => "data:image/png;base64,AAAA");
     Reflect.set(c1, "toDataURL", () => "data:image/png;base64,BBBB");
     vi.stubGlobal("document", win.document);
-    vi.resetModules();
     await import("../src/serialize-entry.ts");
     const result = (globalThis as { __hreaderSerializeResult?: unknown })
       .__hreaderSerializeResult as { html?: string; canvases?: unknown };
