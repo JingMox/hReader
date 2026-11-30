@@ -67,7 +67,10 @@ pub fn spawn_guard() -> RwLockReadGuard<'static, ()> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-#[cfg(test)]
+// Every test below is unix-only, so the module itself must not exist on
+// Windows — an empty module would leave `use super::*` unused and trip
+// `-D unused-imports`.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
