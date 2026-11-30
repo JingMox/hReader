@@ -35,12 +35,16 @@
     "url": "https://github.com/JingMox/hReader.git",
     "directory": "packages/cli"
   },
-  "description": "hr — standalone CLI for hReader single-file HTML documents (outline, patch, undo, print export).",
+  "description": "hr — command-line tool for hReader, a local-first HTML library: outline, annotate, patch by block, undo, templates, PDF export.",
   "keywords": [
     "hreader",
     "html",
     "cli",
-    "document"
+    "document",
+    "local-first",
+    "library",
+    "annotation",
+    "templates"
   ],
   "publishConfig": {
     "access": "public"

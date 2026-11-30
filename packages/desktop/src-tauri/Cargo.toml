@@ -4,7 +4,7 @@ version = "1.1.0"
 license = "MIT"
 edition = "2021"
 rust-version = "1.98.0"
-description = "hReader desktop shell: locate hr CLI, manage local daemon, and render the Typora-style reader workspace"
+description = "hReader desktop app: a local-first library for your HTML"
 
 [lib]
 name = "hreader_desktop"

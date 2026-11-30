@@ -33,12 +33,17 @@
     "url": "https://github.com/JingMox/hReader.git",
     "directory": "packages/mcp-server"
   },
-  "description": "MCP server exposing hReader document operations (outline, read, patch, undo, style) to AI agents over stdio.",
+  "description": "MCP server for hReader, a local-first HTML library: let AI agents read, annotate and patch any HTML by block, and write in your own templates.",
   "keywords": [
     "hreader",
     "mcp",
     "mcp-server",
-    "ai-agent"
+    "ai-agent",
+    "local-first",
+    "html",
+    "library",
+    "annotation",
+    "templates"
   ],
   "publishConfig": {
     "access": "public"

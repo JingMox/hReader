@@ -1,6 +1,6 @@
 # Plugin & Agent Integration Guide
 
-hReader is built so human readers and AI coding agents work on the exact same `.html` files without copying files around or regenerating thousands of lines on every edit.
+hReader is a local-first library for your HTML: keep, view, and annotate any HTML safely, and let AI write in your own templates. It is built so human readers and AI coding agents work on the exact same `.html` files — inside one sandboxed workspace — without copying files around or regenerating thousands of lines on every edit.
 
 ---
 

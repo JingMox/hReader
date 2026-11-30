@@ -1,11 +1,11 @@
 ---
 name: hreader
-description: Draft and edit HTML documents with hReader (notes, reports, meeting minutes, decision briefs, slides). Use when the user asks to write a report, organize meeting notes, produce an HTML write-up, revise one section, apply a layout theme, check layout constraints or banned words, or asks to "turn this content into a nicely formatted long read"; also for rewriting section by section along the outline without touching the rest.
+description: Draft and edit HTML documents with hReader (notes, reports, meeting minutes, decision briefs, slides), write in the user's own template, and annotate or edit one block of any existing HTML page (a saved web page, an AI-generated page, a slide deck) by block address. Use when the user asks to write a report, organize meeting notes, produce an HTML write-up, revise one section, apply a layout theme, check layout constraints or banned words, or asks to "turn this content into a nicely formatted long read"; also for rewriting section by section along the outline without touching the rest.
 ---
 
 # hReader: read and write long documents node by node
 
-hReader splits a long HTML document into nodes you can read by id and patch by id; every write is a **byte-range replacement + atomic save + undoable**. You read one block, change one block — you never rewrite the whole document.
+hReader splits a long HTML document into nodes you can read by id and patch by id; every write is a **byte-range replacement + atomic save + undoable**. You read one block, change one block — you never rewrite the whole document. The same loop covers plain HTML pages (a saved web page, an AI-generated page, a slide deck) that carry no `data-hr-id`: `outline` lists their blocks as `css:` addresses and `read`/`patch` take `--address`.
 
 ## When to use it
 

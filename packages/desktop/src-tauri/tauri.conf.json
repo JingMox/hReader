@@ -18,11 +18,13 @@
     "targets": "all",
     "icon": ["icons/icon.icns", "icons/icon.png", "icons/icon.ico"],
     "resources": ["resources/**/*"],
+    "shortDescription": "Local-first library for your HTML",
+    "longDescription": "hReader — a local-first library for your HTML. Keep, view, and annotate any HTML safely; let AI write in your own templates.",
     "fileAssociations": [
       {
         "ext": ["html", "htm"],
         "name": "HTML Document",
-        "description": "hReader HTML Document",
+        "description": "HTML Document",
         "role": "Viewer",
         "mimeType": "text/html"
       }
