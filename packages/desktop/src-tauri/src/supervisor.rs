@@ -734,7 +734,9 @@ mod tests {
         #[test]
         fn concurrent_fixture_spawns_never_hit_etxtbsy() {
             const THREADS: usize = 8;
-            const ROUNDS: usize = 200;
+            // 480 write x spawn rounds still collide near-certainly on Linux
+            // when unguarded, and keep each pass under a few seconds.
+            const ROUNDS: usize = 60;
 
             std::thread::scope(|scope| {
                 let mut handles = Vec::new();

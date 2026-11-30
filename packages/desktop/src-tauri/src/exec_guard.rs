@@ -140,7 +140,9 @@ mod tests {
         use std::process::Command;
 
         const THREADS: usize = 8;
-        const ROUNDS: usize = 200;
+        // 480 write-fd-open x fork overlaps still fail near-certainly on
+        // Linux without the lock, and keep a loaded run under a few seconds.
+        const ROUNDS: usize = 60;
 
         let root =
             std::env::temp_dir().join(format!("hr-exec-guard-stress-{}", std::process::id()));
