@@ -3,13 +3,32 @@
 
 import { describe, expect, it } from "vitest";
 
+import { createDomHost } from "../src/dom.ts";
 import { mountCanvas } from "../src/widgets/canvas.ts";
 import { mountLibrary } from "../src/widgets/library.ts";
 import { mountSidenotes } from "../src/widgets/sidenotes.ts";
 import { mountStatusbar } from "../src/widgets/statusbar.ts";
-import { createFakeHost, outlineOf, stateOf, targetOf } from "./support/fake-host.ts";
+import { createFakeDocument } from "./support/fake-dom.ts";
+import {
+  createFakeHost,
+  outlineOf,
+  stateOf,
+  targetOf,
+  type FakeHost,
+} from "./support/fake-host.ts";
 
 const ROOT = "#hr-root";
+
+/** The `attr` calls a statusbar mount issues against `#hr-meta-btn`'s `disabled` flag. */
+const metaDisabledCalls = (fake: FakeHost): readonly string[] =>
+  fake.calls
+    .filter(
+      (call) =>
+        call.op === "attr" &&
+        call.args[0] === `${ROOT} #hr-meta-btn` &&
+        call.args[1] === "disabled",
+    )
+    .map((call) => call.args[2] ?? "");
 
 describe("library · TOC 只在 outline 换引用时重建", () => {
   it("should build the tree from nested nodes and open a sidenote on click", () => {
@@ -199,5 +218,29 @@ describe("sidenotes/statusbar · 面板与连接状态", () => {
     expect(
       fake.calls.filter((call) => call.op === "attr" && call.args[1] === "data-doc"),
     ).toHaveLength(3);
+  });
+});
+
+describe("statusbar · meta button deferral", () => {
+  it("should lift the meta button's disabled deferral when the click intent is bound", () => {
+    const fake = createFakeHost();
+    mountStatusbar(fake.host, ROOT, () => undefined);
+    expect(metaDisabledCalls(fake)).toEqual(["<removed>"]);
+  });
+
+  it("should keep the meta button disabled when no intent sink is provided", () => {
+    const fake = createFakeHost();
+    mountStatusbar(fake.host, ROOT);
+    expect(metaDisabledCalls(fake)).toEqual([]);
+  });
+
+  it("should remove the disabled attribute from a real deferred element when wired", () => {
+    const doc = createFakeDocument();
+    const button = doc.element("button");
+    // The template ships `disabled`; mount through the real DOM adapter must lift it.
+    button.setAttribute("disabled", "");
+    doc.bySelector.set(`${ROOT} #hr-meta-btn`, button);
+    mountStatusbar(createDomHost(doc), ROOT, () => undefined);
+    expect(button.getAttribute("disabled")).toBeNull();
   });
 });
