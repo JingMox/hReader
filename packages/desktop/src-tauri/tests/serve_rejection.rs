@@ -7,7 +7,6 @@
 #![cfg(unix)]
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 use hreader_desktop::options::ShellOptions;
@@ -49,12 +48,11 @@ impl Fixture {
         )
         .expect("写文档");
         let fake = root.join("fake-hr");
-        fs::write(
+        hreader_desktop::exec_guard::write_executable(
             &fake,
             format!("#!/bin/sh\nprintf '%s\\n' '{envelope}'\nexit 2\n"),
         )
-        .expect("写假 CLI");
-        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).expect("加执行位");
+        .expect("write fake CLI");
         Self { root }
     }
 
@@ -82,6 +80,9 @@ fn serve_rejection_surfaces_as_supervise_error_with_the_code() {
         "rejected",
         "{\"ok\":false,\"code\":\"invalid_document\",\"message\":\"no <article>\"}",
     );
+    // `connect_with` spawns the fake `hr` internally (`Daemon::spawn_with_app`),
+    // so the read half of the exec guard is held around the whole call.
+    let _exec_guard = hreader_desktop::exec_guard::spawn_guard();
     let Err(error) = connect_with(
         &[],
         &fixture.options(),
@@ -106,6 +107,8 @@ fn serve_rejection_surfaces_as_supervise_error_with_the_code() {
 #[test]
 fn serve_envelope_that_is_not_json_is_a_bad_envelope() {
     let fixture = Fixture::new("badenv", "not-json-at-all");
+    // Same spawn path as the case above: hold the exec guard's read half.
+    let _exec_guard = hreader_desktop::exec_guard::spawn_guard();
     let Err(error) = connect_with(
         &[],
         &fixture.options(),

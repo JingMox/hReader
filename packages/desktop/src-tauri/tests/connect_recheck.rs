@@ -66,7 +66,8 @@ impl Fixture {
             "<article data-hr-id=\"a\">x</article>",
         )
         .expect("写文档");
-        fs::write(root.join("fake-hr"), "#!/bin/sh\n").expect("写假 CLI");
+        hreader_desktop::exec_guard::write_executable(&root.join("fake-hr"), "#!/bin/sh\n")
+            .expect("write fake CLI");
         fs::write(
             root.join("home/.hreader/daemon.json"),
             format!(
@@ -116,6 +117,9 @@ fn navigation_is_refused_when_the_port_changes_hands_before_it() {
     // 第一轮（`decide`）是自己，第二轮（导航前的复核）已经被换手。
     // 拒绝 = 没有 Session = 没有 webview 导航，抢到端口的人也就收不到那个带 `?t=` 的首个请求。
     let probe = Scripted::new(&[(true, true, Some(42)), (true, true, Some(7))]);
+    // `connect_with` may spawn a CLI internally; hold the exec guard's read
+    // half around the call so a fork can never overlap a fixture's write fd.
+    let _exec_guard = hreader_desktop::exec_guard::spawn_guard();
     let Err(error) = connect_with(
         &fixture.argv(),
         &fixture.options(),
@@ -132,6 +136,7 @@ fn navigation_is_refused_when_the_port_changes_hands_before_it() {
 fn navigation_happens_when_the_same_daemon_still_answers() {
     let fixture = Fixture::new("recheck-ok");
     let probe = Scripted::new(&[(true, true, Some(42))]);
+    let _exec_guard = hreader_desktop::exec_guard::spawn_guard();
     let session = connect_with(
         &fixture.argv(),
         &fixture.options(),
@@ -148,6 +153,7 @@ fn navigation_happens_when_the_same_daemon_still_answers() {
 fn navigation_is_refused_when_the_daemon_died_before_it() {
     let fixture = Fixture::new("recheck-gone");
     let probe = Scripted::new(&[(true, true, Some(42)), (false, false, None)]);
+    let _exec_guard = hreader_desktop::exec_guard::spawn_guard();
     let Err(error) = connect_with(
         &fixture.argv(),
         &fixture.options(),

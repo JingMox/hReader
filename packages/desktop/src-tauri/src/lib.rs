@@ -7,6 +7,11 @@ pub mod child_registry;
 pub mod cli_locate;
 pub mod daemon_file;
 pub mod doc_templates;
+/// Test-only guard for the exec-write/spawn ETXTBSY race; see the module for
+/// why it must be reachable from `tests/` binaries (hence not `#[cfg(test)]`).
+#[cfg(any(test, debug_assertions))]
+#[doc(hidden)]
+pub mod exec_guard;
 pub mod open_arg;
 pub mod options;
 pub mod redact;
