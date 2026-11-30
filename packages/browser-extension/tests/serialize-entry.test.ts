@@ -24,4 +24,26 @@ describe("serialize-entry", () => {
     // The wire shape keeps the canvases table as [id, dataUrl] pairs — JSON-safe.
     expect(result.canvases).toEqual([]);
   });
+
+  it("should emit generated canvas ids as [id, dataUrl] pairs in document order", async () => {
+    const win = new Window({ url: "https://a.example/" });
+    win.document.write(`<title>T</title><body><canvas></canvas><canvas></canvas></body>`);
+    const [c0, c1] = win.document.querySelectorAll("canvas");
+    if (c0 === undefined || c1 === undefined) {
+      throw new Error("test setup: expected two canvas elements");
+    }
+    Reflect.set(c0, "toDataURL", () => "data:image/png;base64,AAAA");
+    Reflect.set(c1, "toDataURL", () => "data:image/png;base64,BBBB");
+    vi.stubGlobal("document", win.document);
+    vi.resetModules();
+    await import("../src/serialize-entry.ts");
+    const result = (globalThis as { __hreaderSerializeResult?: unknown })
+      .__hreaderSerializeResult as { html?: string; canvases?: unknown };
+    expect(result.html).toContain('data-hr-canvas="c0"');
+    expect(result.html).toContain('data-hr-canvas="c1"');
+    expect(result.canvases).toEqual([
+      ["c0", "data:image/png;base64,AAAA"],
+      ["c1", "data:image/png;base64,BBBB"],
+    ]);
+  });
 });

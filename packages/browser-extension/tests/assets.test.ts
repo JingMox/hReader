@@ -657,9 +657,11 @@ describe("processResources · inline css", () => {
   });
 
   it("should never fetch fragment-only or empty @import urls", async () => {
-    const r = await run(doc(`<style>@import "#a";@import "";</style>`));
+    const r = await run(doc(`<style>@import "#a";@import "";@import " #b ";@import " ";</style>`));
     expect(r.calls.length).toBe(0);
-    expect(r.html).toBe(doc(`<style>@import url("#a");@import url("");</style>`));
+    expect(r.html).toBe(
+      doc(`<style>@import url("#a");@import url("");@import url(" #b ");@import url(" ");</style>`),
+    );
     expect(r.skipped).toEqual([]);
   });
 
@@ -667,7 +669,7 @@ describe("processResources · inline css", () => {
     const r = await run(doc(`<link rel="stylesheet" href="${A}/s.css">`), {
       [`${A}/s.css`]: {
         mime: "text/css",
-        bytes: CSS(`a{x:url(#a)}b{y:url()}@import "#b";`),
+        bytes: CSS(`a{x:url(#a)}b{y:url()}@import "#b";@import " #c ";`),
       },
     });
     // Only the stylesheet url itself is fetched — the in-sheet fragment and
@@ -675,7 +677,7 @@ describe("processResources · inline css", () => {
     expect(r.calls.map((c) => c.url)).toEqual([`${A}/s.css`]);
     const css = r.assets.find((a) => a.path.endsWith(".css"));
     expect(new TextDecoder().decode(css?.bytes)).toBe(
-      `a{x:url("#a")}b{y:url("")}@import url("#b");`,
+      `a{x:url("#a")}b{y:url("")}@import url("#b");@import url(" #c ");`,
     );
   });
 });
