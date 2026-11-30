@@ -610,7 +610,6 @@ mod tests {
     #[cfg(unix)]
     mod fake_cli {
         use super::*;
-        use std::os::unix::fs::PermissionsExt;
 
         struct Fixture {
             root: PathBuf,
@@ -629,9 +628,8 @@ mod tests {
                 std::fs::create_dir_all(&ws).expect("ws");
                 std::fs::create_dir_all(&home).expect("home");
                 let cli = root.join("fake-hr");
-                std::fs::write(&cli, format!("#!/bin/sh\n{script}")).expect("fake cli");
-                std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755))
-                    .expect("chmod");
+                crate::exec_guard::write_executable(&cli, format!("#!/bin/sh\n{script}"))
+                    .expect("fake cli");
                 Self {
                     root,
                     cli,
@@ -645,12 +643,14 @@ mod tests {
             /// may be exec'ing — the exact ETXTBSY race surface — without
             /// paying the first-exec penalty of a brand-new file.
             fn rewrite(&self, script: &str) {
-                std::fs::write(&self.cli, format!("#!/bin/sh\n{script}")).expect("rewrite fake cli");
-                std::fs::set_permissions(&self.cli, std::fs::Permissions::from_mode(0o755))
-                    .expect("chmod");
+                crate::exec_guard::write_executable(&self.cli, format!("#!/bin/sh\n{script}"))
+                    .expect("rewrite fake cli");
             }
 
             fn spawn(&self, envelope_ms: u64, ready_ms: u64) -> Result<Daemon, SuperviseError> {
+                // The fork lives inside `Daemon::spawn_inner`, so the fixture
+                // holds the read half of the exec guard around the whole call.
+                let _exec_guard = crate::exec_guard::spawn_guard();
                 Daemon::spawn_inner(
                     &self.cli,
                     "doc.html",
