@@ -91,7 +91,19 @@ const piece = fc.oneof(
   },
   {
     weight: 2,
-    arbitrary: fc.constantFrom("@import", "@\\69mport", "@import url", "@import url("),
+    arbitrary: fc.constantFrom(
+      "@import",
+      "@\\69mport",
+      "@\\69 mport",
+      "@\\000069mport",
+      "@IMPORT",
+      "@im\\70ort",
+      "@import url",
+      "@import url(",
+      "@namespace",
+      "@charset",
+      "@font-feature-values",
+    ),
   },
   { weight: 2, arbitrary: fc.constantFrom("/*c*/", "/* x */", "p{", "}", "{", "@media s{") },
   {
