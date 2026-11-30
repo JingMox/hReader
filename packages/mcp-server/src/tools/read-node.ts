@@ -21,7 +21,7 @@ export const readNodeShape = {
     .min(1)
     .optional()
     .describe(
-      "`hr_outline` 的 `blocks` 给的块地址（`css:…@指纹`，外来/未规范化文档用它）；与 `nodeId` 二选一",
+      "`hr_outline` 的 `blocks` 给的块地址（`css:…@指纹`，普通 HTML 页面/未规范化文档用它）；与 `nodeId` 二选一",
     ),
 };
 
