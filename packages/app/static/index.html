@@ -195,7 +195,10 @@
           <button id="hr-perm-scripts" type="button" class="perm-toggle"></button>
           <button id="hr-perm-network" type="button" class="perm-toggle"></button>
         </span>
-        <button id="hr-meta-btn" type="button"></button>
+        <!-- `disabled` is the pre-boot deferral (same rule as `#hr-note-btn`'s
+             `hidden`): the statusbar lifts it only when it binds the click —
+             a click landing before wiring would otherwise be silently dropped. -->
+        <button id="hr-meta-btn" type="button" disabled></button>
         <button id="hr-immersive-btn" type="button"></button>
         <span id="hr-shortcuts"></span>
         <span id="hr-hint" role="status"></span>

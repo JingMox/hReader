@@ -298,6 +298,13 @@ export const launchBrowser = async (): Promise<Browser> => {
         }
       });
       const session = await inner.createCDPSession();
+      // Flake-reproduction knob (off by default, never set in CI):
+      // HREADER_CHROME_THROTTLE=6 applies CDP CPU throttling to this page only,
+      // widening boot-time windows the way a loaded CI box does.
+      const throttle = Number(process.env["HREADER_CHROME_THROTTLE"] ?? "");
+      if (throttle > 1) {
+        await session.send("Emulation.setCPUThrottlingRate", { rate: throttle });
+      }
       const page: Page = {
         ...wrapPage(inner, session),
         consoleErrors: () => [...consoleErrors],
