@@ -1,7 +1,8 @@
-// Absolute CPU-time budgets for `toDocumentModel` on ~1MB documents. Coverage
-// instrumentation would false-red them, so they run only under `pnpm test:perf`
-// (see vitest.perf.config.ts); the instrumentation-invariant growth ratios and
-// the deep-nesting functional checks stay in packages/core/tests/model.test.ts.
+// Absolute CPU-time budgets and wall-clock growth ratios for `toDocumentModel`
+// on ~1MB documents. Any timing bound can false-red under coverage
+// instrumentation or parallel workers, so they run only under `pnpm test:perf`
+// (see vitest.perf.config.ts); the deterministic node-visit bounds and the
+// deep-nesting functional checks stay in packages/core/tests/model.test.ts.
 
 import { describe, expect, it } from "vitest";
 
@@ -98,5 +99,18 @@ describe("toDocumentModel · absolute budgets on ~1MB documents", () => {
 
     expect(html.length).toBeGreaterThan(1_000_000);
     expect(fastest(html, 2)).toBeLessThan(8_000);
+  }, 30_000);
+
+  // Moved here verbatim from packages/core/tests/model.test.ts: a wall-clock
+  // ratio can flake under parallel unit workers, so only the serial perf suite
+  // keeps it (the unit suite now bounds the deterministic node-visit count
+  // instead). Same threshold: `large < max(small * 8, 80)` — 2x the input is
+  // ~2x the cost when linear and ~4x when quadratic.
+  it("should stay close to linear in the number of blocks", () => {
+    fastest(wide(5_000), 1);
+    const small = fastest(wide(10_000), 2);
+    const large = fastest(wide(20_000), 1);
+
+    expect(large).toBeLessThan(Math.max(small * 8, 80));
   }, 30_000);
 });

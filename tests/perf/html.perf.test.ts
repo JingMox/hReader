@@ -1,7 +1,8 @@
-// Absolute CPU-time budgets for the HTML parse+inject pipeline. Coverage
-// instrumentation would false-red them, so they run only under `pnpm test:perf`
-// (see vitest.perf.config.ts); the instrumentation-invariant growth ratios and
-// the deep-nesting functional checks stay in packages/core/tests/html-perf.test.ts
+// Absolute CPU-time budgets and wall-clock growth ratios for the HTML
+// parse+inject pipeline. Any timing bound can false-red under coverage
+// instrumentation or parallel workers, so they run only under `pnpm test:perf`
+// (see vitest.perf.config.ts); the deterministic node-visit bounds and the
+// deep-nesting functional checks stay in packages/core/tests/html-perf.test.ts
 // and html-regression.test.ts.
 
 import { describe, expect, it } from "vitest";
@@ -63,6 +64,23 @@ const budgetFor = (html: string): { readonly cost: number; readonly budget: numb
   return { cost, budget: Math.max(BUDGET_MS, quarterCost * 8) };
 };
 
+// Moved here verbatim from packages/core/tests/html-perf.test.ts: a wall-clock
+// ratio can flake under parallel unit workers, so only the serial perf suite
+// keeps it (the unit suite now bounds the deterministic node-visit count
+// instead). Same threshold: `ratio < 8` — 4x the input is ~4x the cost when
+// linear and ~16x when quadratic.
+/** Interleaved sampling: adjacent windows measure each size once and divide, so both ends share the same machine conditions; returns the minimum ratio over 5 windows. */
+const growthRatio = (small: string, large: string): number => {
+  fastest(small, 2);
+  fastest(large, 2);
+  let ratio = Number.POSITIVE_INFINITY;
+  for (let window = 0; window < 5; window += 1) {
+    const smallCost = Math.max(fastest(small, 1), 0.5);
+    ratio = Math.min(ratio, fastest(large, 1) / smallCost);
+  }
+  return ratio;
+};
+
 describe("parse+inject · one megabyte document", () => {
   it(
     "should parse and inject a 1MB document within 300ms",
@@ -77,6 +95,16 @@ describe("parse+inject · one megabyte document", () => {
         cost,
         `parse+inject of ${String(html.length)} chars took ${cost.toFixed(1)}ms cpu, budget ${budget.toFixed(0)}ms`,
       ).toBeLessThanOrEqual(budget);
+    },
+    TIMEOUT_MS,
+  );
+
+  it(
+    "should scale sub-quadratically when the document grows 4x",
+    () => {
+      const ratio = growthRatio(buildDocument(750), buildDocument(3000));
+
+      expect(ratio, `best large/small ratio ${ratio.toFixed(2)}`).toBeLessThan(8);
     },
     TIMEOUT_MS,
   );
