@@ -218,6 +218,7 @@ export type HrdWindow = Window & {
   __hrDesktopToast?: (msg: string, isErr: boolean) => void;
   __hrTemplateResult?: (payload: unknown) => void;
   __hrDefaultTemplate?: (id: string | null) => void;
+  __hrBrowserHostStatus?: (payload: unknown) => void;
   /** Test injectable: position clock (bootstrap.js falls back to Date.now). */
   __hrdPosNow?: () => number;
   /** Test injectable: position save scheduler — (run, ms) => cancel. */

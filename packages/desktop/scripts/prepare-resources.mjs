@@ -10,6 +10,7 @@ const RES_ROOT = join(REPO, "packages/desktop/src-tauri/resources");
 const APP_DIST = join(REPO, "packages/app/dist");
 const CLI_DIST = join(REPO, "packages/cli/dist/cli.mjs");
 const STYLES_SRC = join(REPO, "packages/core/themes");
+const EXT_DIST = join(REPO, "packages/browser-extension/dist");
 const PNPM = "pnpm";
 const SHELL = process.platform === "win32";
 
@@ -27,16 +28,27 @@ if (!existsSync(CLI_DIST)) {
     shell: SHELL,
   });
 }
+if (!existsSync(join(EXT_DIST, "manifest.json"))) {
+  execFileSync(PNPM, ["-C", "packages/browser-extension", "build"], {
+    cwd: REPO,
+    stdio: "inherit",
+    shell: SHELL,
+  });
+}
 
 const outApp = join(RES_ROOT, "app");
 const outCli = join(RES_ROOT, "cli");
+const outExt = join(RES_ROOT, "browser-extension");
 rmSync(outApp, { recursive: true, force: true });
 rmSync(outCli, { recursive: true, force: true });
+rmSync(outExt, { recursive: true, force: true });
 mkdirSync(outApp, { recursive: true });
 mkdirSync(outCli, { recursive: true });
+mkdirSync(outExt, { recursive: true });
 
 cpSync(APP_DIST, outApp, { recursive: true });
 cpSync(CLI_DIST, join(outCli, "cli.mjs"));
 cpSync(STYLES_SRC, join(outCli, "styles"), { recursive: true });
+cpSync(EXT_DIST, outExt, { recursive: true });
 
 process.stdout.write("已同步桌面端打包资源到 packages/desktop/src-tauri/resources/\n");

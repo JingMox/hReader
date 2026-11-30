@@ -433,6 +433,12 @@ window.__hrTemplateResult = (payload) => {
   hrd.applyTemplateResult(payload);
 };
 
+// Rust pushes `hr install-browser-host --status --json` results through eval;
+// state owns them and only re-renders the settings section if it exists.
+window.__hrBrowserHostStatus = (payload) => {
+  hrd.applyBrowserHostStatus(payload);
+};
+
 window.__hrDefaultTemplate = (id) => {
   const next = { ...(hrd.state.ctx || {}), defaultTemplate: id || null };
   hrd.state.ctx = next;

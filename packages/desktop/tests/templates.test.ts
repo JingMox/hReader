@@ -228,7 +228,11 @@ describe("settings modal · document templates section", () => {
       new s.window.MouseEvent("click", { bubbles: true }),
     );
     // Delete is dispatched, then the reopened settings modal refreshes the list.
-    expect(navs).toEqual(["/template-delete?id=weekly-report", "/template-list"]);
+    expect(navs).toEqual([
+      "/template-delete?id=weekly-report",
+      "/template-list",
+      "/browser-host-status",
+    ]);
     s.dispose();
   });
 });

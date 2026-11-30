@@ -6,6 +6,7 @@ packages/cli/styles/
 skills/hreader/scripts/cli.mjs
 skills/hreader/scripts/styles/
 packages/desktop/src-tauri/resources/app/
+packages/desktop/src-tauri/resources/browser-extension/
 packages/desktop/src-tauri/resources/cli/
 release-artifacts/
 coverage/
