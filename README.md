@@ -22,18 +22,18 @@
 
 <p align="center"><sub>Select a sentence, leave a note → the agent patches just that block over MCP → the reader live-reloads and archives the note.</sub></p>
 
-A workspace is a plain folder of `.html` files — saved web pages, AI-generated pages, slide decks, and documents an agent writes for you all live side by side. Every file opens in the same sandboxed reader, and every file stays a normal file: double-click to open, readable and writable by any agent. Pages written in the hReader document format — semantic components, themes, stable `data-hr-id` blocks — get outline, sidenotes and presentation on top; plain pages are first-class entries, not imports-in-waiting.
+A workspace is a plain folder of `.html` files — saved web pages, AI-generated pages, slide decks, and documents an agent writes for you all live side by side. Every file opens in the same reader, and every file stays a normal file: double-click to open, readable and writable by any agent. Pages written in the hReader document format — semantic components, themes, stable `data-hr-id` blocks — get outline, sidenotes and presentation on top; plain pages are first-class entries, not imports-in-waiting.
 
 ## What you can do
 
 - **Keep** — drop `.html` files into a workspace folder (a page plus its own asset folder works too). The Chrome/Edge extension saves the current page — markup plus its assets — through a local native-messaging host (`hr install-browser-host`); the desktop app's settings can install and repair that host for you.
-- **View safely** — every page opens in a sandboxed iframe: scripts and network are off by default, per-document permissions and global modes in settings are yours alone, outbound navigation is blocked while the network permission is off, and hReader's credentials and your local files are never exposed to the page.
-- **Annotate** — select text and leave a note, on hReader documents and on saved pages alike; notes live next to the file under `.hreader/`, and agents read and resolve them over MCP (`hr_list_annotations`, `hr_resolve_annotation`).
+- **View safely** — pages that aren't hReader documents open in a sandboxed iframe: scripts and network are off by default, per-document permissions and global modes in settings are yours alone, outbound navigation is blocked while the network permission is off, and hReader's credentials and your local files are never exposed to the page.
+- **Annotate** — select text and leave a note, on hReader documents and on saved pages alike; notes live in the workspace's `.hreader/` store, and agents read and resolve them over MCP (`hr_list_annotations`, `hr_resolve_annotation`).
 - **Edit precisely** — agents patch one block, never regenerate the file: stable `data-hr-id`s on hReader documents, block addresses (`hr outline` → `blocks`, `--address` on the CLI, `address` over MCP) on any other HTML; every write is atomic and undoable (`hr undo`).
 - **Search your library** — full-text search across documents and annotations (`hr search`, or `/` in the reader), tags and a source URL per document (`hr meta`, `hr_get_meta`/`hr_set_meta`), thumbnails (`hr thumb`).
 - **Write in your templates** — let AI draft in your own style templates: `hr template …`, `hr new --template`, MCP `hr_list_templates`/`hr_get_template`/`hr_create_from_template`; 8 semantic components, visual themes, and write-time constraint checks (`hr check`) keep every draft in shape.
 - **Read & present** — outline and sidenotes on hReader documents, presentation mode (`p`), immersive mode (`i`), theme switching, print/PDF export (`hr pdf`).
-- **Convert only if you want** — `hr import` / `hr normalize` turn a plain page into an hReader document when you want outline, sidenotes and presentation; until then it stays a normal file in your library.
+- **Convert only if you want** — `hr import` turns a plain page into an hReader document (`hr normalize` only adds stable ids to a page that already has an `<article>`) when you want outline, sidenotes and presentation; until then it stays a normal file in your library.
 
 ## Try it in one minute
 
@@ -114,7 +114,7 @@ Built with **Tauri v2** + TypeScript/Rust, bundling the standalone CLI (`cli.mjs
 - **Clean Empty Workspace State**: Opening an empty folder (or launching without prior documents) opens a clean Empty State page with direct actions to **Create Starter Note**, **Open HTML File**, or **Switch Workspace Folder** instead of throwing errors or writing unsolicited files.
 - **Hover-to-Reveal Bottom Toolbar**: Hidden by default for zero-distraction reading and revealed when hovering the bottom edge — switchable in Settings between **Floating Frosted Pill** (`floating`) and **Full-Width Slide-Up Bar** (`bar`).
 - **Appearance & User Custom Themes**: Defaults to **Pure Native Light** (`ui:light`), with **Warm Paper** (`ui:paper`), **Pro Dark** (`ui:dark`), and user-defined `.json` themes loaded from `~/.hreader/themes/*.json` or `<workspace>/.hreader/themes/*.json`.
-- **Native Menus, Block Editing & Export**: Inline block editing, tag switching (`p` / `h1`–`h3` / `blockquote`), semantic component insertion, snapshot undo, source mode, focus mode, and one-click PDF / PNG / print HTML export.
+- **Native Menus, Block Editing & Export**: Inline block editing, tag switching (`p` / `h1`–`h3` / `blockquote`), an insert panel with 7 semantic components, snapshot undo, source mode, focus mode, and one-click PDF / PNG / print HTML export.
 - **Browser Extension Section in Settings**: Per-browser install state for the capture host, whether the current workspace is registered for capture, one-click install / repair / uninstall of the native components, and a button that reveals the bundled extension directory — see [Browser extension](#browser-extension).
 
 ### Keyboard Shortcuts
