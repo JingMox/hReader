@@ -200,7 +200,7 @@ const serialized = (over: Record<string, unknown> = {}) => ({
   html: `<img src="${A}/i.png">`,
   title: "T",
   url: PAGE_URL,
-  canvases: {},
+  canvases: [] as [string, string][],
   ...over,
 });
 

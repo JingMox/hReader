@@ -1,7 +1,7 @@
 // The shared adversarial corpora through the real serializer + worker
-// pipeline. Every payload crosses the same marker splices the regression
-// vectors do, and the finished bytes answer to two oracles: the fail-closed
-// parse5 audit (unsafeOutputReason) and the corpus checkers
+// pipeline. Every payload crosses the same parse5 tree rewrite the
+// regression vectors do, and the finished bytes answer to two oracles: the
+// fail-closed parse5 audit (unsafeOutputReason) and the corpus checkers
 // (assertNoElementsFromData, assertNoHostPaths).
 
 import * as fc from "fast-check";
@@ -52,7 +52,7 @@ const run = async (
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
-/** A fetch that lands everything as an image/png — used to force asset splices. */
+/** A fetch that lands everything as an image/png — used to make every fetchable url land an asset. */
 const landingFetch: FetchLike = () =>
   Promise.resolve({
     ok: true,

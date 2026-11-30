@@ -1,6 +1,6 @@
 // The fail-closed output audit: every forbidden shape below is one the
-// serializer never emits, so their presence in final bytes means a splice bug
-// or hostile input — the capture must refuse before the host is ever asked.
+// serializer never emits, so their presence in final bytes means a rewrite
+// bug or hostile input — the capture must refuse before the host is ever asked.
 
 import { describe, expect, it, vi } from "vitest";
 
@@ -103,7 +103,7 @@ describe("capturePage · unsafe_output refusal", () => {
           html: `<a href="data:text/html,<b>x</b>">x</a>`,
           title: "T",
           url: PAGE_URL,
-          canvases: {},
+          canvases: [],
         }),
     });
     const r = await capturePage(api, { fetch }, { tabId: 1, dir: "web", title: "T" });
@@ -124,7 +124,7 @@ describe("capturePage · unsafe_output refusal", () => {
           html: `<div onclick="x">ok</div><script>alert(1)</script>`,
           title: "T",
           url: PAGE_URL,
-          canvases: {},
+          canvases: [],
         }),
     });
     const r = await capturePage(api, { fetch }, { tabId: 1, dir: "web", title: "T" });

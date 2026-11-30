@@ -125,7 +125,7 @@ const serializeResultOf = (
   | {
       readonly html: string;
       readonly url: string;
-      readonly canvases: Record<string, string>;
+      readonly canvases: Map<string, string>;
     }
   | undefined => {
   const reply = record(value);
@@ -136,14 +136,23 @@ const serializeResultOf = (
   ) {
     return undefined;
   }
-  const canvases = record(reply["canvases"]);
-  if (canvases === undefined) return undefined;
-  const out: Record<string, string> = {};
-  for (const [id, dataUrl] of Object.entries(canvases)) {
-    if (typeof dataUrl !== "string") return undefined;
-    out[id] = dataUrl;
+  // The table crosses the wire as [id, dataUrl] pairs — JSON-compatible, and
+  // the rebuilt Map can never confuse an id with a prototype key.
+  const entries: unknown = reply["canvases"];
+  if (!Array.isArray(entries)) return undefined;
+  const canvases = new Map<string, string>();
+  for (const entry of entries) {
+    if (
+      !Array.isArray(entry) ||
+      entry.length !== 2 ||
+      typeof entry[0] !== "string" ||
+      typeof entry[1] !== "string"
+    ) {
+      return undefined;
+    }
+    canvases.set(entry[0], entry[1]);
   }
-  return { html: reply["html"], url: reply["url"], canvases: out };
+  return { html: reply["html"], url: reply["url"], canvases };
 };
 
 export interface CaptureInput {

@@ -149,9 +149,7 @@ describe("host round trip through the real serveHost", () => {
       html: `<html><body><p>正文</p><img data-hr-canvas="c0" alt=""></body></html>`,
       title: "标题",
       url: "https://example.com/page",
-      canvases: {
-        c0: "data:image/png;base64," + Buffer.from(PNG).toString("base64"),
-      },
+      canvases: [["c0", "data:image/png;base64," + Buffer.from(PNG).toString("base64")]],
     });
     const reply = await capturePage(
       api,
@@ -176,7 +174,7 @@ describe("host round trip through the real serveHost", () => {
       html: "<p>x</p>",
       title: "",
       url: "https://x/",
-      canvases: {},
+      canvases: [],
     });
     const reply = await capturePage(
       api,
