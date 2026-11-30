@@ -3,6 +3,7 @@
 //! 纯逻辑模块（`options`/`open_arg`/`cli_locate`/`daemon_file`/`spawn_decision`/`child_registry`/
 //! `shortcut`/`url_build`/`redact`）不碰 syscall，`supervisor`/`smoke`/`window` 才是副作用层。
 
+pub mod browser_host;
 pub mod child_registry;
 pub mod cli_locate;
 pub mod daemon_file;

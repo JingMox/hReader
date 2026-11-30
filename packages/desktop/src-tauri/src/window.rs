@@ -17,7 +17,7 @@ use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut,
 use crate::shortcut::{self, Accel, Modifier};
 use crate::signals;
 use crate::supervisor::{self, Daemon};
-use crate::{daemon_file, doc_templates, settings, url_build, workbench, Reaper};
+use crate::{browser_host, daemon_file, doc_templates, settings, url_build, workbench, Reaper};
 
 pub enum LaunchTarget {
     Session(crate::Session),
@@ -836,6 +836,12 @@ fn handle_bridge_navigation(app: &tauri::AppHandle, shared: &SharedState, url: &
             delete_template_async(app.clone(), Arc::clone(shared), query_param(url, "id"))
         }
         "/template-save" => save_template_async(app.clone(), Arc::clone(shared), url),
+        "/browser-host-status" => browser_host_status_async(app.clone(), Arc::clone(shared)),
+        "/browser-host-install" => browser_host_mutate_async(app.clone(), Arc::clone(shared), true),
+        "/browser-host-uninstall" => {
+            browser_host_mutate_async(app.clone(), Arc::clone(shared), false)
+        }
+        "/open-browser-extension-dir" => open_browser_extension_dir(app),
         "/export-pdf" => {
             export_async(
                 app.clone(),
@@ -1175,6 +1181,91 @@ fn refresh_templates(app: tauri::AppHandle, shared: SharedState) {
         let payload = template_list_payload(&cli, &workspace);
         push_template_result(&app, &payload);
     });
+}
+
+/// One `hr install-browser-host --status --json` run becomes the `__hrBrowserHostStatus`
+/// payload; CLI failures and parse failures both collapse to `{ok:false,message}` — the
+/// settings section renders this report verbatim and never trusts a page-supplied status.
+fn browser_host_status_payload(cli: &Path, workspace: &Path) -> serde_json::Value {
+    match supervisor::run_cli_task(cli, workspace, &browser_host::status_args()) {
+        Ok(stdout) => match browser_host::parse_host_status(&stdout) {
+            Ok(status) => browser_host::status_payload(
+                &status,
+                browser_host::workspace_registered(&status, workspace),
+            ),
+            Err(message) => serde_json::json!({ "ok": false, "message": message }),
+        },
+        Err(_) => serde_json::json!({ "ok": false, "message": "读取浏览器插件状态失败" }),
+    }
+}
+
+fn push_browser_host_status(app: &tauri::AppHandle, payload: &serde_json::Value) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.eval(format!(
+            "window.__hrBrowserHostStatus && window.__hrBrowserHostStatus({payload});"
+        ));
+    }
+}
+
+fn browser_host_status_async(app: tauri::AppHandle, shared: SharedState) {
+    thread::spawn(move || {
+        let (workspace, cli) = match shared.lock() {
+            Ok(guard) => (guard.workspace.clone(), guard.cli.clone()),
+            Err(_) => return,
+        };
+        push_browser_host_status(&app, &browser_host_status_payload(&cli, &workspace));
+    });
+}
+
+/// `/browser-host-install` and `/browser-host-uninstall` share one shape: run the
+/// mutating argv, toast the outcome (the JSON error `code` when the CLI gives one —
+/// raw CLI text is never echoed, it may carry paths), then push a fresh status so
+/// an open settings section re-renders in place.
+fn browser_host_mutate_async(app: tauri::AppHandle, shared: SharedState, install: bool) {
+    thread::spawn(move || {
+        let (workspace, cli) = match shared.lock() {
+            Ok(guard) => (guard.workspace.clone(), guard.cli.clone()),
+            Err(_) => return,
+        };
+        let argv: Vec<String> = if install {
+            browser_host::install_args(&workspace)
+        } else {
+            browser_host::uninstall_args()
+                .iter()
+                .map(|arg| arg.to_string())
+                .collect()
+        };
+        let (success, failure) = if install {
+            (
+                "已为当前工作区安装或修复浏览器插件",
+                "安装或修复浏览器插件失败",
+            )
+        } else {
+            ("已移除浏览器插件的本机组件", "移除本机组件失败")
+        };
+        match supervisor::run_cli_task(&cli, &workspace, &argv) {
+            Ok(_) => toast(&app, success, false),
+            Err(raw) => {
+                let message = match browser_host::cli_error_code(&raw) {
+                    Some(code) => format!("{failure}：{code}"),
+                    None => failure.to_string(),
+                };
+                toast(&app, &message, true);
+            }
+        }
+        // A status push follows every outcome — it is also what releases the
+        // section's in-flight button lock, so a failure must not skip it.
+        push_browser_host_status(&app, &browser_host_status_payload(&cli, &workspace));
+    });
+}
+
+/// `/open-browser-extension-dir`: reveal the bundled extension copy the user side-loads
+/// into the browser — the exact directory the desktop shipped, never one the host wrote.
+fn open_browser_extension_dir(app: &tauri::AppHandle) {
+    match browser_host::extension_dir() {
+        Some(dir) => reveal_path(&dir),
+        None => toast(app, "未找到内置浏览器插件目录", true),
+    }
 }
 
 /// `/new?template=<id>`: `hr template new` drafts the doc, then `ensure_daemon_and_open` as usual.
@@ -1986,6 +2077,10 @@ mod tests {
             "/template-clear-default",
             "/template-delete",
             "/template-save",
+            "/browser-host-status",
+            "/browser-host-install",
+            "/browser-host-uninstall",
+            "/open-browser-extension-dir",
             "/export-pdf",
             "/export-png",
             "/export-html",

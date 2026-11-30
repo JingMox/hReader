@@ -78,6 +78,8 @@ function buildSettingsBodyHtml(themeOpts) {
       </div>
     </div>
     <div id="hrd-tpl-section"><div style="font-size:12px;color:var(--hr-muted);padding:4px 0;">正在加载模板…</div></div>
+    <div class="hrd-menu-hdr" style="margin-top:14px;">浏览器插件</div>
+    <div id="hrd-bh-section"><div style="font-size:12px;color:var(--hr-muted);padding:4px 0;">正在读取浏览器插件状态…</div></div>
   `;
 }
 
@@ -222,6 +224,7 @@ function openSettingsModal() {
   });
   hydratePermissionSelects(m);
   hrd.requestTemplates();
+  hrd.requestBrowserHostStatus();
 }
 
 // The new-doc select and the settings section share one pushed list
@@ -340,6 +343,90 @@ function renderTemplateSection() {
 function renderTemplateUi() {
   renderNewDocTemplateFields();
   renderTemplateSection();
+}
+
+// The pushed payload only carries booleans — the wording decision lives here:
+// installed && launcherOk → installed; installed && !launcherOk → needs repair;
+// anything else → not installed.
+function browserHostLine(state) {
+  if (state && state.installed === true) {
+    return state.launcherOk === true ? "已安装" : "需要修复";
+  }
+  return "未安装";
+}
+
+function renderBrowserHostSection() {
+  const box = document.getElementById("hrd-bh-section");
+  if (!box) return;
+  const bh = hrd.state.browserHost;
+  const note = (text) =>
+    `<div style="font-size:12px;color:var(--hr-muted);padding:4px 0;">${text}</div>`;
+  if (bh.status === "error") {
+    box.innerHTML = note(`读取浏览器插件状态失败：${hrd.escapeHtmlText(bh.error)}`);
+    return;
+  }
+  if (bh.status !== "ready") {
+    box.innerHTML = note("正在读取浏览器插件状态…");
+    return;
+  }
+  const registryText =
+    bh.registry === "ok" ? "已配置" : bh.registry === "invalid" ? "配置损坏" : "未配置";
+  const captureText = bh.workspaceRegistered ? "已登记" : "未登记";
+  const busy = bh.busy ? "disabled" : "";
+  const installLabel = bh.busy === "install" ? "处理中…" : "为当前工作区安装或修复";
+  box.innerHTML = `
+    <div class="hrd-field" style="border-bottom:none;padding:6px 0;">
+      <div>
+        <div>Chrome：${browserHostLine(bh.browsers.chrome)}</div>
+        <div>Edge：${browserHostLine(bh.browsers.edge)}</div>
+        <div>当前工作区：${captureText}</div>
+        <div style="font-size:11px;color:var(--hr-muted);margin-top:2px;">本机组件${registryText}</div>
+        <div style="font-size:11px;color:var(--hr-muted);margin-top:4px;">启用步骤：1. 在 Chrome 或 Edge 打开扩展管理页（chrome://extensions 或 edge://extensions）；2. 打开右上角“开发者模式”；3. 点“加载已解压的扩展程序”，选择刚打开的插件文件夹。</div>
+      </div>
+      <div style="display:flex;gap:6px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end;">
+        <button type="button" class="hrd-btn" id="hrd-bh-open-dir">打开插件文件夹</button>
+        <button type="button" class="hrd-btn" id="hrd-bh-install" ${busy}>${installLabel}</button>
+        <button type="button" class="hrd-btn" id="hrd-bh-uninstall" style="color:#a3341a;" ${busy}>移除本机组件</button>
+      </div>
+    </div>`;
+  box.querySelector("#hrd-bh-open-dir").addEventListener("click", () => {
+    hrd.bridgeNavigate("/open-browser-extension-dir");
+  });
+  box.querySelector("#hrd-bh-install").addEventListener("click", () => {
+    hrd.state.browserHost.busy = "install";
+    renderBrowserHostSection();
+    hrd.bridgeNavigate("/browser-host-install");
+  });
+  box.querySelector("#hrd-bh-uninstall").addEventListener("click", () => {
+    openBrowserHostConfirmModal();
+  });
+}
+
+function renderBrowserHostUi() {
+  renderBrowserHostSection();
+}
+
+function openBrowserHostConfirmModal() {
+  const m = hrd.ensureModal(
+    "bh-uninstall",
+    "移除浏览器插件本机组件",
+    `<div style="font-size:13px;">确定移除浏览器插件的本机组件吗？已保存的网页不受影响。</div>`,
+    `
+      <button type="button" class="hrd-btn" id="hrd-bhun-cancel">取消</button>
+      <button type="button" class="hrd-btn" id="hrd-bhun-ok" style="color:#a3341a;">移除</button>
+    `,
+  );
+  const backToSettings = () => {
+    hrd.closeModal();
+    hrd.openSettingsModal();
+  };
+  m.querySelector("#hrd-bhun-cancel").addEventListener("click", backToSettings);
+  m.querySelector("#hrd-bhun-ok").addEventListener("click", () => {
+    hrd.state.browserHost.busy = "uninstall";
+    hrd.closeModal();
+    hrd.bridgeNavigate("/browser-host-uninstall");
+    hrd.openSettingsModal();
+  });
 }
 
 function openSaveAsTemplateModal() {
@@ -550,4 +637,5 @@ Object.assign(hrd, {
   openHelpModal,
   openSaveAsTemplateModal,
   renderTemplateUi,
+  renderBrowserHostUi,
 });

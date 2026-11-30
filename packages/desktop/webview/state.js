@@ -105,6 +105,17 @@ hrd.state = {
   themeHydrated: false,
   // Latest result pushed by `hr template list`: idle|loading|ready|error.
   templates: { status: "idle", list: [], diagnostics: [], error: "" },
+  // Latest result pushed by `hr install-browser-host --status`: idle|loading|ready|error.
+  browserHost: {
+    status: "idle",
+    browsers: {},
+    registry: "missing",
+    workspaceRegistered: false,
+    error: "",
+    // "install" | "uninstall" while a bridge mutation is in flight — the
+    // status push that follows is the only thing that clears it.
+    busy: null,
+  },
 };
 
 function currentDocId() {
@@ -205,6 +216,30 @@ function requestTemplates() {
   hrd.bridgeNavigate("/template-list");
 }
 
+function requestBrowserHostStatus() {
+  hrd.state.browserHost.status = "loading";
+  hrd.bridgeNavigate("/browser-host-status");
+}
+
+function applyBrowserHostStatus(payload) {
+  const bh = hrd.state.browserHost;
+  bh.busy = null;
+  if (payload && payload.ok === true && payload.browsers && typeof payload.browsers === "object") {
+    bh.status = "ready";
+    bh.browsers = payload.browsers;
+    bh.registry = typeof payload.registry === "string" ? payload.registry : "missing";
+    bh.workspaceRegistered = payload.workspaceRegistered === true;
+    bh.error = "";
+  } else {
+    bh.status = "error";
+    bh.browsers = {};
+    bh.registry = "missing";
+    bh.workspaceRegistered = false;
+    bh.error = (payload && payload.message) || "读取浏览器插件状态失败";
+  }
+  if (hrd.renderBrowserHostUi) hrd.renderBrowserHostUi();
+}
+
 function applyTemplateResult(payload) {
   const tpl = hrd.state.templates;
   if (payload && payload.ok === true && Array.isArray(payload.templates)) {
@@ -239,4 +274,6 @@ Object.assign(hrd, {
   bridgeNavigate,
   requestTemplates,
   applyTemplateResult,
+  requestBrowserHostStatus,
+  applyBrowserHostStatus,
 });
