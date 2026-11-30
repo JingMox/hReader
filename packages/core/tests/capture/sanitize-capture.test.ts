@@ -828,6 +828,19 @@ describe("capture preset · CSS scrub", () => {
   );
 
   it.each([
+    "@\\69mport url(javascript:x);",
+    "@\\69 mport url(javascript:x);",
+    "@\\000069mport url(javascript:x);",
+    "@IMPORT url(javascript:x);",
+    "@im\\70ort url(javascript:x);",
+    '@\\69mport "javascript:x";',
+  ])("should drop a dangerous @import whose name decodes from escapes or case: %s", (rule) => {
+    const out = scrubbed(`<style>p{color:red}${rule}q{color:blue}</style>`);
+    expect(styleTextOf(out)).toBe("p{color:red}q{color:blue}");
+    assertClean(out);
+  });
+
+  it.each([
     "behavior:url(x.htc)",
     "-moz-binding:url(x.xml)",
     "-\\6d oz-binding:url(x.xml)",
@@ -1090,6 +1103,31 @@ describe("capture preset · CSS scrub", () => {
     ["@import u\\72 l(data:text/css,a{b:c});p{x:y}", "p{x:y}"],
     ["@import u\\72 l(javascript:x) screen;p{x:y}", "p{x:y}"],
     ["@import U\\52 L(javascript:x);p{x:y}", "p{x:y}"],
+    // An at-keyword whose name starts with an escape or uses uppercase decodes
+    // to `import` — the dangerous rule drops exactly like the plain spelling.
+    ["@\\69mport url(javascript:x);p{a:b}", "p{a:b}"],
+    ["@\\69 mport url(javascript:x);p{a:b}", "p{a:b}"],
+    ["@\\000069mport url(javascript:x);p{a:b}", "p{a:b}"],
+    ["@IMPORT url(javascript:x);p{a:b}", "p{a:b}"],
+    ["@im\\70ort url(javascript:x);p{a:b}", "p{a:b}"],
+    ['@\\69mport "javascript:x";p{a:b}', "p{a:b}"],
+    ["@\\69mport url(data:text/css,a{b:c});p{x:y}", "p{x:y}"],
+    // A non-import at-keyword never takes the @import path: the dangerous
+    // string in its prelude rewrites in place and the rule itself stays.
+    ['@namespace "javascript:x";p{a:b}', '@namespace "#";p{a:b}'],
+    ['@charset "javascript:x";p{a:b}', '@charset "#";p{a:b}'],
+    [
+      '@font-feature-values "javascript:x" {@annotation{f:1}}p{x:y}',
+      '@font-feature-values "#" {@annotation{f:1}}p{x:y}',
+    ],
+    // An @import prelude that is not url()/string is not an import target —
+    // the dangerous string inside still rewrites but the rule stays.
+    ['@import image-set("javascript:x");p{a:b}', '@import image-set("#");p{a:b}'],
+    ['@import src("javascript:x");p{a:b}', '@import src("#");p{a:b}'],
+    // The prelude check compares decoded values only: an ident that happens to
+    // spell `url` or `import` is never a target.
+    ['@import url "javascript:x";p{a:b}', '@import url "#";p{a:b}'],
+    ['a{x:import "javascript:x";b:c}', 'a{x:import "#";b:c}'],
     // Every string token is a potential URL: dangerous content rewrites to "#"
     // wherever it sits — url() arguments, image-set() bare strings, content.
     ['p{a:url("javascript:x")}', 'p{a:url("#")}'],

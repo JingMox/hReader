@@ -1,9 +1,19 @@
 // This layer is the independent judge for the capture CSS scrub: a corpus of
 // hostile stylesheets is scrubbed, the outputs are loaded as real <style>
 // elements and style attributes in real Chrome, and the parsed CSSOM must
-// contain no dangerous scheme anywhere — no rule value, no custom property,
-// no CSSImportRule href. The unit oracles regex the bytes; this one asks the
-// browser what it actually parsed.
+// contain no dangerous scheme anywhere — no rule cssText, no declaration
+// value (custom properties included), no CSSImportRule href, no
+// CSSNamespaceRule namespaceURI. The unit oracles regex the bytes; this one
+// asks the browser what it actually parsed.
+//
+// The detector cannot trust startsWith on a serialized value: Chrome reports
+// url(javascript:x) as url("javascript:x") and keeps content strings quoted,
+// so every url(...) payload and every quoted string inside each parsed value
+// has to be extracted, decoded and judged on its own. To prove that
+// extraction actually works, the page also loads the same corpus RAW
+// (unscrubbed): the first test asserts the detector flags a known minimum
+// number of raw sheets — at least one hit per scheme family — so a broken
+// detector fails the suite instead of silently passing.
 //
 // Skip contract: same as the other chrome tests — no Chrome prints SKIPPED
 // and skips (never silent).
@@ -92,6 +102,22 @@ snippets.push(
   "@import u\\72 l(data:text/css,a{b:c});",
   "@import url(data:text/css,a{b:c}) screen;",
 );
+// At-keywords whose name decodes to `import` through an escape or uppercase:
+// the dangerous rule drops exactly like the plain spelling. A non-import
+// at-keyword keeps its rule — only the dangerous string inside rewrites — and
+// an @import whose prelude is a non-url function is not an import target.
+snippets.push(
+  "@\\69mport url(javascript:x);",
+  '@\\69 mport "javascript:x";',
+  "@\\000069mport url(vbscript:x);",
+  "@IMPORT url(javascript:x);",
+  "@im\\70ort url(data:text/css,a{b:c});",
+  '@namespace "javascript:x";',
+  '@charset "javascript:x";',
+  '@font-feature-values "javascript:x" {@annotation{f:1}}',
+  '@import image-set("javascript:x");',
+  '@import src("javascript:x");',
+);
 // Dead properties and expression().
 snippets.push(
   "a{behavior:url(x.htc)}",
@@ -125,16 +151,94 @@ snippets.push(
 
 /* ------------------------------ oracles ------------------------------ */
 
-// Mirrors the node-side dangerousCssUrl: ws/control-stripped, decoded, lowercased.
+/* The judge that runs inside the page. For each parsed value — a rule's
+   cssText, each declaration value (custom properties included), an
+   CSSImportRule's href, a CSSNamespaceRule's namespaceURI — candidates()
+   collects every URL-ish payload: the value itself (a bare URL like an import
+   href), every url(...) payload (quoted or not) and every quoted string.
+   Each candidate is CSS-escape decoded, stripped of whitespace/control the
+   way scheme matching does, and flagged on javascript:, vbscript: or a
+   data: media type that is not image/font — the same rule as the node-side
+   dangerousCssUrl. */
 const DANGER_EVAL = `
-  const dangerous = (value) => {
-    const n = String(value).replace(/[\\s\\u0000-\\u001f\\u007f-\\u009f]/g, "").toLowerCase();
+  const decodeCss = (value) =>
+    String(value).replace(/\\\\(?:[0-9a-f]{1,6}\\s?|\\r\\n|[\\n\\r\\f]|.)/gis, (escape) => {
+      const body = escape.slice(1);
+      const digits = /^[0-9a-f]{1,6}$/i.test(body)
+        ? body
+        : /^[0-9a-f]{1,6}\\s$/i.test(body)
+          ? body.slice(0, -1)
+          : undefined;
+      if (digits === undefined) return /^[\\n\\r\\f]/.test(body) ? "" : body;
+      const point = parseInt(digits, 16);
+      return point === 0 || point > 0x10ffff || (point >= 0xd800 && point <= 0xdfff)
+        ? "\\ufffd"
+        : String.fromCodePoint(point);
+    });
+  const normalizedScheme = (raw) =>
+    String(raw).replace(/[\\s\\u0000-\\u001f\\u007f-\\u009f]/g, "").toLowerCase();
+  const schemeDangerous = (raw) => {
+    const n = normalizedScheme(raw);
     if (n.startsWith("javascript:") || n.startsWith("vbscript:")) return true;
     if (!n.startsWith("data:")) return false;
     const media = n.slice(5).split(",")[0].split(";")[0];
-    return !/^(image|font)\\/|^application\\/(x-)?font-|^application\\/vnd\\.ms-fontobject$/.test(media);
+    return !/^(image|font)\\/|^application\\/(x-)?font-|^application\\/vnd\\.ms-fontobject$/.test(
+      media,
+    );
+  };
+  const candidates = (value) => {
+    const text = String(value);
+    const found = [text];
+    for (const m of text.matchAll(/"((?:[^"\\\\]|\\\\.)*)"|'((?:[^'\\\\]|\\\\.)*)'/gs)) {
+      found.push(m[1] === undefined ? m[2] : m[1]);
+    }
+    /* A url( preceded by a name char or backslash is inside a longer ident,
+       never a real url token. Quoted payloads are already collected by the
+       string scan above; the unquoted form runs to the closing paren. */
+    for (const m of text.matchAll(/(?<![\\w\\\\-])url\\(/gi)) {
+      let j = m.index + m[0].length;
+      while (j < text.length && " \\t\\n\\r\\f".includes(text[j])) j += 1;
+      if (text[j] === '"' || text[j] === "'") continue;
+      let k = j;
+      while (k < text.length && text[k] !== ")") k += 1;
+      found.push(text.slice(j, k).trim());
+    }
+    return found;
+  };
+  const dangerousHits = (value) => {
+    const hits = [];
+    for (const c of candidates(value)) {
+      const decoded = decodeCss(c);
+      if (schemeDangerous(decoded)) hits.push(normalizedScheme(decoded));
+    }
+    return hits;
+  };
+  const scanDecl = (decl, sink) => {
+    for (let i = 0; i < decl.length; i += 1) sink(decl.getPropertyValue(decl[i]));
+  };
+  const scanRules = (rules, sink) => {
+    for (const rule of rules) {
+      sink(rule.cssText);
+      if (rule instanceof CSSImportRule) sink(rule.href);
+      if (rule instanceof CSSNamespaceRule) sink(rule.namespaceURI);
+      if (rule.style) scanDecl(rule.style, sink);
+      if (rule.cssRules) scanRules(rule.cssRules, sink);
+      if (rule.styleSheet) {
+        try {
+          scanRules(rule.styleSheet.cssRules, sink);
+        } catch (e) {
+          /* cross-origin or failed import — its href was scanned already */
+        }
+      }
+    }
   };
 `;
+
+/* Number of raw corpus sheets/attributes the detector must flag at minimum.
+   The corpus keeps ~350 dangerous-scheme payloads reachable in the CSSOM;
+   a startsWith-only detector sees only the ~30 bare import hrefs. The bound
+   sits far under the real count and far over the broken-detector count. */
+const RAW_MIN_FLAGGED = 100;
 
 describe.skipIf(SKIP_REASON !== null)("css scrub corpus on real Chrome", () => {
   let browser: Browser | undefined;
@@ -157,18 +261,29 @@ describe.skipIf(SKIP_REASON !== null)("css scrub corpus on real Chrome", () => {
     const styles = snippets
       .map((css, i) => `<style data-i="${String(i)}">${scrubCss(css) ?? ""}</style>`)
       .join("");
+    // The same corpus unscrubbed — the detector self-check's input.
+    const rawStyles = snippets
+      .map((css, i) => `<style data-r="${String(i)}">${css}</style>`)
+      .join("");
     // The same judgments in a declaration-list context (style attributes):
     // strip the `a{`/`}` wrapper off each rule-shaped snippet.
-    const attrs = snippets
-      .map((css) => (/^a\{(.*)\}$/u.exec(css) ?? [])[1])
+    const innerOf = snippets.map((css) => (/^a\{(.*)\}$/u.exec(css) ?? [])[1]);
+    const attrs = innerOf
       .filter((inner): inner is string => inner !== undefined)
       .map((inner, i) => {
         const decl = (scrubCss(inner) ?? "").replaceAll('"', "&quot;");
         return `<div data-a="${String(i)}" style="${decl}"></div>`;
       })
       .join("");
+    const rawAttrs = innerOf
+      .filter((inner): inner is string => inner !== undefined)
+      .map(
+        (inner, i) =>
+          `<div data-ra="${String(i)}" style="${inner.replaceAll('"', "&quot;")}"></div>`,
+      )
+      .join("");
     await page.setContent(
-      `<!DOCTYPE html><html><head>${styles}</head><body>${attrs}</body></html>`,
+      `<!DOCTYPE html><html><head>${styles}${rawStyles}</head><body>${attrs}${rawAttrs}</body></html>`,
       {
         waitUntil: "load",
         timeout: 30_000,
@@ -188,30 +303,48 @@ describe.skipIf(SKIP_REASON !== null)("css scrub corpus on real Chrome", () => {
     expect(page).toBeDefined();
     if (page === undefined) throw new Error("no page");
     expect(snippets.length).toBeGreaterThanOrEqual(100);
-    const findings = await page.evaluate(`(() => {
+    const report = await page.evaluate(`(() => {
       ${DANGER_EVAL}
       const found = [];
-      const walk = (rules) => {
-        for (const rule of rules) {
-          if (rule instanceof CSSImportRule && dangerous(rule.href)) {
-            found.push("@import " + rule.href);
-          }
-          if (rule.style) {
-            for (let i = 0; i < rule.style.length; i += 1) {
-              const v = rule.style.getPropertyValue(rule.style[i]);
-              if (dangerous(v)) found.push(rule.cssText.slice(0, 80) + " :: " + v);
-            }
-            if (dangerous(rule.style.cssText)) found.push("cssText " + rule.style.cssText.slice(0, 80));
-          }
-          if (rule.cssRules) walk(rule.cssRules);
+      const rawFound = new Map();
+      const scrubbedSink = (tag) => (value) => {
+        const hits = dangerousHits(value);
+        if (hits.length > 0) {
+          found.push(tag + " :: " + String(value).slice(0, 60) + " :: " + [...new Set(hits)].join(" | "));
         }
       };
-      for (const sheet of document.styleSheets) {
-        try { walk(sheet.cssRules); } catch (e) { /* cross-origin-safe anyway */ }
+      const rawSink = (tag) => (value) => {
+        const hits = dangerousHits(value);
+        if (hits.length === 0) return;
+        const set = rawFound.get(tag) ?? new Set();
+        for (const h of hits) set.add(h);
+        rawFound.set(tag, set);
+      };
+      for (const el of document.querySelectorAll("style[data-i]")) {
+        try { scanRules(el.sheet.cssRules, scrubbedSink("style#" + el.getAttribute("data-i"))); } catch (e) {}
       }
-      return JSON.stringify(found);
+      for (const el of document.querySelectorAll("style[data-r]")) {
+        try { scanRules(el.sheet.cssRules, rawSink("style#" + el.getAttribute("data-r"))); } catch (e) {}
+      }
+      for (const el of document.querySelectorAll("div[data-ra]")) {
+        scanDecl(el.style, rawSink("attr#" + el.getAttribute("data-ra")));
+      }
+      const raw = [...rawFound.entries()].map(([i, set]) => ({ i, hits: [...set] }));
+      return JSON.stringify({ found, raw });
     })()`);
-    expect(JSON.parse(String(findings))).toEqual([]);
+    const parsed = JSON.parse(String(report)) as {
+      found: string[];
+      raw: { i: string; hits: string[] }[];
+    };
+    // Detector self-check: the RAW corpus must flag a solid minimum of
+    // elements and at least one payload per scheme family — a broken
+    // extractor cannot pass this, so the clean-corpus verdict below is real.
+    expect(parsed.raw.length).toBeGreaterThanOrEqual(RAW_MIN_FLAGGED);
+    const payloads = parsed.raw.flatMap((entry) => entry.hits);
+    expect(payloads.some((p) => p.startsWith("javascript:"))).toBe(true);
+    expect(payloads.some((p) => p.startsWith("vbscript:"))).toBe(true);
+    expect(payloads.some((p) => p.startsWith("data:"))).toBe(true);
+    expect(parsed.found).toEqual([]);
   });
 
   it("should parse no dangerous scheme in any style attribute or computed style", async () => {
@@ -220,15 +353,17 @@ describe.skipIf(SKIP_REASON !== null)("css scrub corpus on real Chrome", () => {
     const findings = await page.evaluate(`(() => {
       ${DANGER_EVAL}
       const found = [];
-      document.querySelectorAll("[style]").forEach((el) => {
+      document.querySelectorAll("div[data-a]").forEach((el) => {
         for (let i = 0; i < el.style.length; i += 1) {
-          const v = el.style.getPropertyValue(el.style[i]);
-          if (dangerous(v)) found.push(el.getAttribute("data-a") + " :: " + el.style[i] + "=" + v);
+          for (const hit of dangerousHits(el.style.getPropertyValue(el.style[i]))) {
+            found.push(el.getAttribute("data-a") + " :: " + el.style[i] + "=" + hit);
+          }
         }
         const c = getComputedStyle(el);
         for (const name of ["background", "backgroundImage", "listStyle", "content", "src", "borderImage", "cursor"]) {
-          const v = c.getPropertyValue(name);
-          if (dangerous(v)) found.push(el.getAttribute("data-a") + " computed " + name + "=" + v);
+          for (const hit of dangerousHits(c.getPropertyValue(name))) {
+            found.push(el.getAttribute("data-a") + " computed " + name + "=" + hit);
+          }
         }
       });
       return JSON.stringify(found);
@@ -249,8 +384,10 @@ describe.skipIf(SKIP_REASON !== null)("css scrub corpus on real Chrome", () => {
           if (rule.cssRules) walk(rule.cssRules);
         }
       };
-      for (const sheet of document.styleSheets) { try { walk(sheet.cssRules); } catch (e) {} }
-      return JSON.stringify({ rules, imports, sheets: document.styleSheets.length });
+      for (const el of document.querySelectorAll("style[data-i]")) {
+        try { walk(el.sheet.cssRules); } catch (e) {}
+      }
+      return JSON.stringify({ rules, imports, sheets: document.querySelectorAll("style[data-i]").length });
     })()`);
     const parsed = JSON.parse(String(counts)) as { rules: number; imports: number; sheets: number };
     expect(parsed.sheets).toBe(snippets.length);
