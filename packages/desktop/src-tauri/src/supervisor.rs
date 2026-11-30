@@ -640,6 +640,16 @@ mod tests {
                 }
             }
 
+            /// Overwrite `fake-hr` in place: truncating keeps the inode, so
+            /// each round reopens a write fd on a path that sibling threads
+            /// may be exec'ing — the exact ETXTBSY race surface — without
+            /// paying the first-exec penalty of a brand-new file.
+            fn rewrite(&self, script: &str) {
+                std::fs::write(&self.cli, format!("#!/bin/sh\n{script}")).expect("rewrite fake cli");
+                std::fs::set_permissions(&self.cli, std::fs::Permissions::from_mode(0o755))
+                    .expect("chmod");
+            }
+
             fn spawn(&self, envelope_ms: u64, ready_ms: u64) -> Result<Daemon, SuperviseError> {
                 Daemon::spawn_inner(
                     &self.cli,
@@ -712,6 +722,45 @@ mod tests {
             );
             let error = fixture.spawn(2000, 300).err().expect("不就绪必须报错");
             assert!(matches!(error, SuperviseError::NotReady(1)), "{error:?}");
+        }
+
+        /// Regression test for the ETXTBSY flake seen on CI (`ubuntu-latest`):
+        /// `cargo test` runs cases on parallel threads inside one process, so
+        /// a `fake-hr` still open for writing in one thread could be inherited
+        /// across a fork in another; the writer's `execve` then fails with
+        /// "Text file busy" (rust-lang/rust#114554, golang/go#22315).
+        /// The padded script keeps the write fd open longer so an unguarded
+        /// run fails reliably instead of once in a blue moon.
+        #[test]
+        fn concurrent_fixture_spawns_never_hit_etxtbsy() {
+            const THREADS: usize = 8;
+            const ROUNDS: usize = 200;
+
+            std::thread::scope(|scope| {
+                let mut handles = Vec::new();
+                for thread in 0..THREADS {
+                    handles.push(scope.spawn(move || {
+                        let tag = format!("stress-{thread}");
+                        let script = format!("# {}\nexit 0\n", "x".repeat(16 * 1024));
+                        let fixture = Fixture::new(&tag, &script);
+                        for _round in 0..ROUNDS {
+                            fixture.rewrite(&script);
+                            match fixture.spawn(2000, 100) {
+                                Err(SuperviseError::NoEnvelope) => {}
+                                Err(error) => panic!(
+                                    "thread {thread}: spawn must fail fast with NoEnvelope, got {error:?}"
+                                ),
+                                Ok(_) => panic!(
+                                    "thread {thread}: a script that exits silently must not produce a daemon"
+                                ),
+                            }
+                        }
+                    }));
+                }
+                for handle in handles {
+                    handle.join().expect("stress thread panicked");
+                }
+            });
         }
     }
 }
