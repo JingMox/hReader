@@ -1,7 +1,7 @@
 <div align="center">
   <img src="packages/desktop/src-tauri/icons/icon.png" width="92" height="92" alt="hReader Logo" />
   <h1>hReader</h1>
-  <p><strong>The document layer for AI agents: notes, reports, minutes, briefs, and slides in one tidy, reviewable, surgically editable HTML format.</strong></p>
+  <p><strong>hReader — a local-first library for your HTML. Keep, view, and annotate any HTML safely; let AI write in your own templates.</strong></p>
   <p>
     <a href="https://github.com/JingMox/hReader/releases"><img src="https://img.shields.io/github/v/release/JingMox/hReader?display_name=tag&style=flat-square" alt="Release" /></a>
     <a href="https://github.com/JingMox/hReader/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/JingMox/hReader/ci.yml?branch=main&label=CI&style=flat-square" alt="CI" /></a>
@@ -22,21 +22,24 @@
 
 <p align="center"><sub>Select a sentence, leave a note → the agent patches just that block over MCP → the reader live-reloads and archives the note.</sub></p>
 
-Emitting HTML costs an AI no more than emitting Markdown — but AI layout is too free, and it changes every time. hReader constrains it with **8 semantic components and a theme**, **checks those constraints at write time**, and gives every block a **stable id** so an agent edits only the part you annotated. Every document is a plain `.html` file on your disk: double-click to open, readable and writable by any agent.
+A workspace is a plain folder of `.html` files — saved web pages, AI-generated pages, slide decks, and documents an agent writes for you all live side by side. Every file opens in the same sandboxed reader, and every file stays a normal file: double-click to open, readable and writable by any agent. Pages written in the hReader document format — semantic components, themes, stable `data-hr-id` blocks — get outline, sidenotes and presentation on top; plain pages are first-class entries, not imports-in-waiting.
 
-It is not just a note-taking tool. Anything an agent hands to a human — a weekly report, a research write-up, meeting minutes, a decision brief, a slide deck — can be the same format:
+## What you can do
 
-| Kind    | One command to start                | Skeleton                                                                                        |
-| ------- | ----------------------------------- | ----------------------------------------------------------------------------------------------- |
-| Note    | `hr new note.html`                  | Free-form                                                                                       |
-| Report  | `hr new q4.html --kind report`      | Conclusion → key numbers → analysis → options → risks → next steps                              |
-| Minutes | `hr new weekly.html --kind minutes` | Decisions → discussion → action items → recording & transcript                                  |
-| Brief   | `hr new brief.html --kind brief`    | Recommendation → evidence → cost & risk → next steps                                            |
-| Slides  | `hr new deck.html --kind slides`    | One `<section>` per slide; scroll to advance, prints landscape one slide per page, zero scripts |
+- **Keep** — drop `.html` files into a workspace folder (a page plus its own asset folder works too). The Chrome/Edge extension saves the current page — markup plus its assets — through a local native-messaging host (`hr install-browser-host`); the desktop app's settings can install and repair that host for you.
+- **View safely** — every page opens in a sandboxed iframe: scripts and network are off by default, per-document permissions and global modes in settings are yours alone, outbound navigation is blocked while the network permission is off, and hReader's credentials and your local files are never exposed to the page.
+- **Annotate** — select text and leave a note, on hReader documents and on saved pages alike; notes live next to the file under `.hreader/`, and agents read and resolve them over MCP (`hr_list_annotations`, `hr_resolve_annotation`).
+- **Edit precisely** — agents patch one block, never regenerate the file: stable `data-hr-id`s on hReader documents, block addresses (`hr outline` → `blocks`, `--address` on the CLI, `address` over MCP) on any other HTML; every write is atomic and undoable (`hr undo`).
+- **Search your library** — full-text search across documents and annotations (`hr search`, or `/` in the reader), tags and a source URL per document (`hr meta`, `hr_get_meta`/`hr_set_meta`), thumbnails (`hr thumb`).
+- **Write in your templates** — let AI draft in your own style templates: `hr template …`, `hr new --template`, MCP `hr_list_templates`/`hr_get_template`/`hr_create_from_template`; 8 semantic components, visual themes, and write-time constraint checks (`hr check`) keep every draft in shape.
+- **Read & present** — outline and sidenotes on hReader documents, presentation mode (`p`), immersive mode (`i`), theme switching, print/PDF export (`hr pdf`).
+- **Convert only if you want** — `hr import` / `hr normalize` turn a plain page into an hReader document when you want outline, sidenotes and presentation; until then it stays a normal file in your library.
 
 ## Try it in one minute
 
-Start with MCP or the Agent Skill (Node.js 22+ required).
+**Desktop app** — the simplest entry if you just want a library: download the installer for your platform from [Releases](https://github.com/JingMox/hReader/releases) and point it at a folder of `.html` files. The bundled daemon needs **Node.js 22+** on `PATH` (nvm / fnm / Volta / Homebrew installs are all found).
+
+**Browser extension** — once the desktop app is running, open its settings to install the capture host, or run `hr install-browser-host --workspace <dir>` yourself; details in [Browser extension](#browser-extension).
 
 **MCP** (Claude Desktop, Cursor, …): download `hreader-mcp-server.tar.gz` from [Releases](https://github.com/JingMox/hReader/releases), extract it, and add:
 
@@ -72,14 +75,14 @@ Left: Markdown — audio is a bare link or a naked player. Middle: free-form AI 
 - **Markdown won by not letting you do layout.** Humans paid the cost of layout, so we chose the least expressive, cheapest format.
 - **AI just paid that cost.** For a model, HTML is as cheap as Markdown — cards, comparisons, disclosures, audio, video, and charts come for free.
 - **But AI layout is too free.** Ten documents, ten looks; a library of them is messier than Markdown. So constrain it: components declare meaning only (`data-hr-component="callout-warning"`), the theme decides the look, and re-theming never touches prose.
-- **Patch, don't regenerate.** Every block has a stable `data-hr-id`. Agents read the outline (`hr_outline`), read one block (`hr_read_node`), and patch one block (`hr_patch_node`) with atomic writes and undo (`hr_undo`).
+- **Patch, don't regenerate.** On an hReader document every block has a stable `data-hr-id`; on any other page a block `address` locates it instead. Agents read the outline (`hr_outline`), read one block (`hr_read_node`), and patch one block (`hr_patch_node`) with atomic writes and undo (`hr_undo`).
 - **The file is yours.** Local `.html`, no vendor lock-in; works with Claude Code, Cursor, Codex, DeepSeek, or any agent that speaks MCP or Skills.
 
 Full argument: [In the AI era, your notes should be HTML, not Markdown](https://jingmox.github.io/hReader/examples/why-html.html) (Chinese page).
 
 ## Status
 
-v1.0 was just open-sourced and it's early: 8 components and 1 theme so far; layout constraints are now checked at write time (`hr check`, and `warnings` in every `hr patch` receipt) but only warn, never reject; the slides kind is a standalone-file experience in the browser for now — an in-reader presentation mode and landscape `hr pdf` export are not done yet; the desktop app needs Node 22 locally and installers aren't signed yet. Next on the roadmap: more themes, Markdown import, and controlled interactive components. Tell me what you'd want to embed in [Issues](https://github.com/JingMox/hReader/issues).
+hReader is early. Everything in "What you can do" exists today; the honest limits are: 8 semantic components and 2 built-in document themes so far; write-time layout checks (`hr check`, and `warnings` in every `hr patch` receipt) only warn, they never reject; the desktop app needs Node.js 22+ on `PATH` and its installers aren't Apple-notarized or EV-signed yet; the reader and desktop UI is Chinese-only for now; and the browser extension installs in developer mode — it isn't on any store. Tell me what you'd want to keep in [Issues](https://github.com/JingMox/hReader/issues).
 
 ---
 
@@ -112,6 +115,7 @@ Built with **Tauri v2** + TypeScript/Rust, bundling the standalone CLI (`cli.mjs
 - **Hover-to-Reveal Bottom Toolbar**: Hidden by default for zero-distraction reading and revealed when hovering the bottom edge — switchable in Settings between **Floating Frosted Pill** (`floating`) and **Full-Width Slide-Up Bar** (`bar`).
 - **Appearance & User Custom Themes**: Defaults to **Pure Native Light** (`ui:light`), with **Warm Paper** (`ui:paper`), **Pro Dark** (`ui:dark`), and user-defined `.json` themes loaded from `~/.hreader/themes/*.json` or `<workspace>/.hreader/themes/*.json`.
 - **Native Menus, Block Editing & Export**: Inline block editing, tag switching (`p` / `h1`–`h3` / `blockquote`), semantic component insertion, snapshot undo, source mode, focus mode, and one-click PDF / PNG / print HTML export.
+- **Browser Extension Section in Settings**: Per-browser install state for the capture host, whether the current workspace is registered for capture, one-click install / repair / uninstall of the native components, and a button that reveals the bundled extension directory — see [Browser extension](#browser-extension).
 
 ### Keyboard Shortcuts
 
@@ -176,23 +180,27 @@ pnpm desktop:build
 `@hreader/cli` builds into a standalone single-file executable bundle (`packages/cli/dist/cli.mjs` + `styles/`, also published as `hreader-cli.tar.gz` in GitHub Releases).
 
 ```bash
-# Start a document from a kind skeleton (ids in place, themed, components pre-placed)
-hr new report.html [--kind note|report|minutes|brief|slides] [--title <title>] [--force]
+# Start a document from a kind skeleton or your own template
+hr new report.html [--kind note|report|minutes|brief|slides] [--title <title>] [--visual <id>] [--force]
+hr new draft.html --template <id>
 
-# Inspect structure & pending annotations
-hr outline report.html [--json]
-
-# Inject deterministic data-hr-id anchors (if missing)
+# Turn a plain page into an hReader document (optional); or only inject stable ids
+hr import page.html [--kind <kind>] [--title <title>] [--out <path>] [--force]
 hr normalize report.html --write [--json]
 
-# Read a node by CSS selector or data-hr-id
-hr read report.html s2-p1 [--json] [--max-bytes 65536]
+# Inspect structure & pending annotations (plain pages list block addresses)
+hr outline report.html [--json]
 
-# Surgical node patch (replace | insert_before | insert_after | append | delete)
+# Read a node by CSS selector / data-hr-id, or a block by --address on any HTML
+hr read report.html s2-p1 [--json] [--max-bytes 65536]
+hr read page.html --address 'css:body > p@ab12cd34' [--json]
+
+# Surgical patch (replace | insert_before | insert_after | append | delete); --address has no append
 hr patch report.html s2-p1 --action replace --html-file patch.html [--json]
+hr patch page.html --address 'css:body > p@ab12cd34' --action replace --html-file patch.html
 
 # Check layout constraints: component structure, inline styles, document diagnostics (read-only)
-hr check report.html [--json]
+hr check report.html [--json] [--strict[=error|warning]]
 
 # Apply visual theme, inspect tone prompt, lint forbidden phrases, or extract style.yaml
 hr style report.html --visual atelier-editorial
@@ -203,6 +211,18 @@ hr style extract sample1.md sample2.md --id my-voice --out .hreader/style.yaml [
 # Undo last write snapshot
 hr undo report.html [--json]
 
+# Templates across builtin / user / workspace tiers
+hr template list [--json]
+hr template show <id> [--json]
+hr template new <file> --template <id> [--title <title>]
+hr template save <file> --id <id> [--global] [--name <name>] [--description <text>]
+
+# Annotations, per-document metadata, library-wide search
+hr annotations list report.html [--status pending|resolved|all]
+hr annotations migrate report.html
+hr meta report.html [--tag <t>]... [--untag <t>]... [--source-url <u> | --clear-source-url]
+hr search <query> [--limit <n>]
+
 # Export & Render
 hr export report.html --visual atelier-editorial --out print.html [--force]
 hr pdf report.html --out report.pdf [--page-size a4|letter|a5] [--visual <id>] [--force]
@@ -211,6 +231,9 @@ hr thumb report.html [--out thumb.png] [--visual <id>]   # 600×400 first-screen
 
 # Launch local reader server with live SSE reload
 hr serve report.html [--workspace <dir>] [--port <n>]
+
+# Install the browser extension's native host and register a workspace (see below)
+hr install-browser-host [--browser chrome|edge|all] [--workspace <dir>] [--status]
 ```
 
 Exit codes: `0` success, `1` domain/validation error, `2` usage/needs-normalize error, `3` I/O or workspace-boundary error, `70` internal error.
@@ -225,8 +248,8 @@ See [Plugin & Integration Guide](./docs/06-plugins-and-integrations.md) for deta
 
 Bundled into `packages/mcp-server/dist/main.js` + `styles/` (published as `hreader-mcp-server.tar.gz` in GitHub Releases — runs directly with `node`, no `npm install` required).
 
-- **7 Tools**: `hr_outline`, `hr_read_node`, `hr_create_doc`, `hr_patch_node`, `hr_apply_style`, `hr_resolve_annotation`, `hr_undo`
-- **Prompt**: `use-hreader-style`
+- **16 Tools**: `hr_outline`, `hr_read_node`, `hr_create_doc`, `hr_import_doc`, `hr_search`, `hr_patch_node`, `hr_apply_style`, `hr_list_annotations`, `hr_resolve_annotation`, `hr_get_meta`, `hr_set_meta`, `hr_list_templates`, `hr_get_template`, `hr_create_from_template`, `hr_save_template`, `hr_undo`
+- **2 Prompts**: `use-hreader-style`, `extract-template`
 - **Transports**:
   - `stdio` _(Claude Desktop, Cursor, Antigravity, etc.)_: `node /path/to/hreader-mcp-server/dist/main.js --workspace /path/to/your/docs`
   - `Streamable HTTP`: `node /path/to/hreader-mcp-server/dist/main.js --http 3000 --workspace /path/to/your/docs`
@@ -265,19 +288,42 @@ Cordis plugin [`packages/dsh-bundle/src/index.ts`](packages/dsh-bundle/src/index
 
 ---
 
+## Browser extension
+
+The Chrome/Edge extension (Manifest V3, `packages/browser-extension`) saves the current page — markup plus its images, fonts and stylesheets — into a workspace through a local native-messaging host (`hr native-host`, spawned by the browser). Each capture lands as `<slug>/index.html` + `assets/` — an ordinary entry in your library, opened like any other page.
+
+```bash
+# 1. Build the extension bundle → packages/browser-extension/dist/
+pnpm -F @hreader/browser-extension build
+
+# 2. Install the native-messaging host and register a workspace
+hr install-browser-host --workspace <dir>
+#    (the desktop app's settings → browser extension section does this for you,
+#    shows per-browser install state, and can uninstall the native components)
+
+# 3. Load packages/browser-extension/dist unpacked at chrome://extensions or
+#    edge://extensions (Developer mode — not on any store yet), then use the
+#    toolbar action on any normal page.
+```
+
+`chrome://`, Web Store, and `file://` pages (without file access) cannot be captured. See [`packages/browser-extension/README.md`](packages/browser-extension/README.md) for details.
+
+---
+
 ## Architecture & Monorepo Packages
 
-| Package                  | Role                                                                                      |
-| ------------------------ | ----------------------------------------------------------------------------------------- |
-| `@hreader/core`          | Semantic HTML parser, `data-hr-id` tree, outline, surgical patch, style & HTTP/SSE server |
-| `@hreader/renderer-html` | Print/PDF/PNG HTML renderer via headless Chromium                                         |
-| `@hreader/app`           | Browser/webview reader application bundle (`dist/`)                                       |
-| `@hreader/cli`           | Standalone `hr` CLI & local server daemon                                                 |
-| `@hreader/desktop`       | Tauri v2 desktop workbench shell (`Rust` + embedded workbench UI)                         |
-| `@hreader/mcp-server`    | Standalone MCP server (`stdio` & Streamable HTTP)                                         |
-| `@hreader/pi-extension`  | Pi Coding Agent extension                                                                 |
-| `@hreader/dsh-bundle`    | DeepSeek Harness (Cordis) plugin                                                          |
-| `skills/hreader`         | Portable Agent Skill (`SKILL.md` + bundled CLI wrapper)                                   |
+| Package                      | Role                                                                                          |
+| ---------------------------- | --------------------------------------------------------------------------------------------- |
+| `@hreader/core`              | Semantic HTML parser, `data-hr-id` tree, outline, surgical patch, style & HTTP/SSE server     |
+| `@hreader/renderer-html`     | Print/PDF/PNG HTML renderer via headless Chromium                                             |
+| `@hreader/app`               | Browser/webview reader application bundle (`dist/`)                                           |
+| `@hreader/cli`               | Standalone `hr` CLI & local server daemon                                                     |
+| `@hreader/desktop`           | Tauri v2 desktop workbench shell (`Rust` + embedded workbench UI)                             |
+| `@hreader/mcp-server`        | Standalone MCP server (`stdio` & Streamable HTTP)                                             |
+| `@hreader/browser-extension` | Chrome/Edge MV3 extension that captures the current page into a workspace via the native host |
+| `@hreader/pi-extension`      | Pi Coding Agent extension                                                                     |
+| `@hreader/dsh-bundle`        | DeepSeek Harness (Cordis) plugin                                                              |
+| `skills/hreader`             | Portable Agent Skill (`SKILL.md` + bundled CLI wrapper)                                       |
 
 ---
 

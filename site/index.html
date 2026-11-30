@@ -3,10 +3,10 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>hReader 示例库</title>
+    <title>hReader — 本地 HTML 文件库</title>
     <meta
       name="description"
-      content="hReader：让 AI 写出的笔记和文档既有 HTML 的表现力，又始终整齐统一。本地文件，任何 Agent 都能读写。"
+      content="hReader——本地 HTML 文件库。安全地收存、浏览、批注任何 HTML，让 AI 按你自己的模板来写。"
     />
     <style>
       :root {
@@ -170,18 +170,50 @@
     <div class="wrap">
       <header>
         <p class="eyebrow">hReader · 开源 · MIT</p>
-        <h1>让 AI 写出的笔记，<br />既有 HTML 的表现力，又像 Markdown 一样整齐。</h1>
+        <h1>本地 HTML 文件库</h1>
         <p class="lede">
-          AI 写 HTML 和写 Markdown 一样便宜，但它排版太自由，每次都不一样。hReader 用 7
-          个语义组件和一套主题约束 AI 的排版，用稳定的块 id 让 Agent
-          只改你批注的那一段。文档就是你硬盘上的一个
-          <code>.html</code> 文件，任何 Agent 都能读写。
+          hReader——本地 HTML 文件库。安全地收存、浏览、批注任何 HTML，让 AI
+          按你自己的模板来写。模板是一个装着组件、主题和写作规范的目录，AI
+          照着它写，而不是每次自由发挥。
         </p>
         <div class="actions">
           <a class="btn primary" href="https://github.com/JingMox/hReader">GitHub</a>
           <a class="btn" href="examples/why-html.html">为什么是 HTML</a>
         </div>
       </header>
+
+      <section>
+        <h2>能做什么</h2>
+        <p class="sub">
+          一个工作区就是一个普通的 <code>.html</code> 文件夹，页面怎么进来、怎么被用，都发生在本地。
+        </p>
+        <div class="grid">
+          <div class="card">
+            <span class="kind">收存</span>
+            <h3>一个文件夹就是库</h3>
+            <p>
+              任何
+              <code>.html</code>
+              文件放进工作区就是一条馆藏；浏览器扩展一键把当前页面连同资源存进来。
+            </p>
+          </div>
+          <div class="card">
+            <span class="kind">安全浏览</span>
+            <h3>沙箱里打开任何页面</h3>
+            <p>脚本和联网默认关闭；逐文档授权只归你管，页面跳不出去，也碰不到本地凭据和文件。</p>
+          </div>
+          <div class="card">
+            <span class="kind">批注与精确修改</span>
+            <h3>选中、批注、只改一块</h3>
+            <p>划词留批注，Agent 按块地址只改那一段——不重写整个文件，原子写入，可撤销。</p>
+          </div>
+          <div class="card">
+            <span class="kind">按你的模板写</span>
+            <h3>AI 照你的模板起稿</h3>
+            <p>模板装着你定的组件、主题和写作规范；8 个语义组件加写入时检查，让每份稿子不走样。</p>
+          </div>
+        </div>
+      </section>
 
       <section class="compare">
         <h2>指哪改哪</h2>
@@ -264,9 +296,9 @@ unzip hreader-skill.zip -d ~/.claude/skills/
       </section>
 
       <footer>
-        hReader v1.0 刚刚开源，还很早期：组件只有 8 个、主题只有 1 套。欢迎在
+        hReader 刚刚开源，还很早期：组件只有 8 个、内置主题只有 2 套。欢迎在
         <a href="https://github.com/JingMox/hReader/issues">GitHub Issues</a>
-        告诉我你想往文档里插什么。
+        告诉我你想往库里收什么。
       </footer>
     </div>
   </body>
