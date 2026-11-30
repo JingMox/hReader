@@ -97,6 +97,12 @@ mod tests {
         // ETXTBSY needs the file to be executable at all, or EACCES wins.
         std::fs::set_permissions(&victim, std::fs::Permissions::from_mode(0o755))
             .expect("chmod victim");
+        // Both forks below must hold the read half like every other spawn in
+        // tests, or one could inherit a sibling's open write fd and reintroduce
+        // the race. The victim fd travels via the explicit `Stdio::from`
+        // handoff, which the lock does not affect, so ETXTBSY stays
+        // deterministic.
+        let _exec_guard = spawn_guard();
         let mut holder = Command::new("sleep")
             .arg("60")
             .stdin(Stdio::from(file))
