@@ -32,7 +32,7 @@ const registerReadingTools = (server: McpServer): void => {
     {
       title: "读文档大纲",
       description:
-        "写稿前先看结构：返回标题层级、每节字数与未处理的批注；外来/未规范化文档另给 blocks 块地址列表（配 hr_read_node/hr_patch_node 的 address 用）。不知道文档里有什么、或要挑一个节点改时先调它",
+        "写稿前先看结构：返回标题层级、每节字数与未处理的批注；普通 HTML 页面/未规范化文档另给 blocks 块地址列表（配 hr_read_node/hr_patch_node 的 address 用）。不知道文档里有什么、或要挑一个节点改时先调它",
       inputSchema: outlineShape,
     },
     outlineCall,
@@ -42,7 +42,7 @@ const registerReadingTools = (server: McpServer): void => {
     {
       title: "读单个节点",
       description:
-        "按 `hr_outline` 给的 nodeId 取那一块的真实 HTML（含批注）；外来文档传 blocks 里的 address 也一样读（与 nodeId 二选一）。要改某段正文前先用它看清现状，别凭大纲猜",
+        "按 `hr_outline` 给的 nodeId 取那一块的真实 HTML（含批注）；普通 HTML 页面传 blocks 里的 address 也一样读（与 nodeId 二选一）。要改某段正文前先用它看清现状，别凭大纲猜",
       inputSchema: readNodeShape,
     },
     readNodeCall,
@@ -60,9 +60,9 @@ const registerReadingTools = (server: McpServer): void => {
   server.registerTool(
     "hr_import_doc",
     {
-      title: "导入外来 HTML",
+      title: "把普通 HTML 转换为 hReader 文档",
       description:
-        "把外来 HTML（网页另存、带脚本的演示稿）转成托管文档并落盘：剥脚本/事件/内联样式，按标题分节并补齐 data-hr-id。想让一份外来文档能被按块编辑、批注、换主题时用它；返回的 report 说明哪些内容被丢弃及原因",
+        "把普通 HTML 页面（网页另存、带脚本的演示稿）转换为 hReader 文档并落盘：剥脚本/事件/内联样式，按标题分节并补齐 data-hr-id。可选——普通页面本身就能批注，也能经 address 按块修改；想要目录、旁注、演示和组件检查时用它。返回的 report 说明哪些内容被丢弃及原因",
       inputSchema: importDocShape,
     },
     importDocCall,
@@ -85,7 +85,7 @@ const registerEditingTools = (server: McpServer): void => {
     {
       title: "改一个节点",
       description:
-        "对某个节点做 replace/insert_before/insert_after/append/delete；外来文档可用 blocks 的 address 定位（与 nodeId 二选一，address 不支持 append）。要动正文时用它，别整篇重写；写盘走原子替换并留 undo 快照。返回里的 warnings 含排版约束问题（组件结构不对、内联 style），看到就再 patch 一次改掉",
+        "对某个节点做 replace/insert_before/insert_after/append/delete；普通 HTML 页面可用 blocks 的 address 定位（与 nodeId 二选一，address 不支持 append）。要动正文时用它，别整篇重写；写盘走原子替换并留 undo 快照。返回里的 warnings 含排版约束问题（组件结构不对、内联 style），看到就再 patch 一次改掉",
       inputSchema: patchNodeShape,
     },
     patchNodeCall,

@@ -19,7 +19,7 @@ import {
 } from "./target";
 
 export const importDocShape = {
-  filePath: z.string().min(1).describe(`${FILE_PATH_HINT}；指向外来 HTML 源文件`),
+  filePath: z.string().min(1).describe(`${FILE_PATH_HINT}；指向要转换的 HTML 源文件`),
   kind: z
     .enum(DOC_KINDS)
     .optional()

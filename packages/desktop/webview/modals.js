@@ -57,7 +57,7 @@ function buildSettingsBodyHtml(themeOpts) {
       <button type="button" class="hrd-btn" id="hrd-set-pick-ws">更改根目录…</button>
     </div>
     <div style="font-size:11.5px;color:var(--hr-muted);word-break:break-all;">${hrd.escapeHtmlText(ctx.workspace || "")}</div>
-    <div class="hrd-menu-hdr" style="margin-top:14px;">外来 HTML 权限（对所有文档生效）</div>
+    <div class="hrd-menu-hdr" style="margin-top:14px;">HTML 页面权限（对所有页面生效）</div>
     <div class="hrd-field">
       <span>运行脚本</span>
       <select id="hrd-set-perm-scripts" disabled>${buildModeOptionsHtml("per-doc")}</select>
@@ -125,7 +125,7 @@ async function hydratePermissionSelects(m) {
     network.disabled = false;
   } catch (err) {
     // 读不到就锁死在禁用态：宁可这一栏不可用，也不能把"逐个文档"假值写回去。
-    hrd.showToast("读取外来文档权限设置失败：" + (err && err.message ? err.message : err), true);
+    hrd.showToast("读取页面权限设置失败：" + (err && err.message ? err.message : err), true);
   }
 }
 
@@ -153,7 +153,7 @@ async function applySettingsFromModal(m) {
         network: permNetwork.value,
       });
     } catch (err) {
-      hrd.showToast("外来文档权限保存失败：" + err.message, true);
+      hrd.showToast("页面权限保存失败：" + err.message, true);
     }
   }
   hrd.applyPrefs();

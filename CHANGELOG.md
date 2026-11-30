@@ -33,6 +33,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - **CLI**: `hr install-browser-host --status [--json]` is a read-only probe reporting each browser's manifest state (`installed` requires the manifest to parse and to allow the extension origin; `launcherOk` additionally requires the host launcher to exist as a real executable file on POSIX) plus the registry config (`ok` / `missing` / `invalid`) — the report carries ids and labels only, never host paths. `--status` cannot be combined with `--browser`, `--workspace`, `--remove-workspace` or `--uninstall`.
   - **Desktop bridge**: four token-gated bridge routes — `/browser-host-status`, `/browser-host-install` (runs `install-browser-host --workspace <current workspace> --browser all --json`), `/browser-host-uninstall`, and `/open-browser-extension-dir`. No new HTTP routes; mutation failures surface only the CLI's JSON error `code`, never raw output.
 
+### Changed
+
+- **Plain HTML pages are described neutrally**: the reader banner, desktop settings, `hr` notes/help and the MCP tool descriptions no longer call non-managed pages "外来" — they are "普通 HTML 页面" — and the outdated "read-only / not block-editable / not annotatable" notes are gone (plain pages can be annotated in the reader and block-edited by agents through `hr outline` block addresses / the MCP `address` argument). The normalizable banner/action now say "convert to an hReader document (optional)". Error codes, exit codes, HTTP shapes and `--json` fields are unchanged.
+
 ### Fixed
 
 - `hr pdf` / `hr png` no longer stall for the full render deadline when `HOME` points at an empty or unwritable directory: the spawned Chrome now receives the passwd home — an empty `HOME` left its network stack stuck before the first request could even reach the export gate.

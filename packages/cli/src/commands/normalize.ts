@@ -6,7 +6,7 @@ import { HintedError } from "../errors";
 import { dataNormalize, humanNormalizeWritten, jsonOk } from "../output";
 
 /** Next-step guidance for foreign documents: error code and message are a frozen contract — the only addition allowed is this stderr line. */
-const FOREIGN_HINT = "提示：这份文件可以直接在 hReader 阅读器里以只读方式打开\n";
+const FOREIGN_HINT = "提示：这份文件可以直接在 hReader 阅读器里打开浏览和批注\n";
 
 export interface NormalizeInput {
   /** Workspace-relative path (same convention as patch). */

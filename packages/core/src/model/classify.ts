@@ -46,8 +46,8 @@ export const classifyDocument = (parsed: ParsedHtml): Classification => {
       articles: articles.length,
       reason:
         articles.length === 0
-          ? `文档里没有 <${ARTICLE_TAG}>：按外来 HTML 原样展示，不能按块编辑`
-          : `文档里有 ${String(articles.length)} 个 <${ARTICLE_TAG}>：按外来 HTML 原样展示，不能按块编辑`,
+          ? `文档里没有 <${ARTICLE_TAG}>：按普通 HTML 原样展示，按块修改用块地址（blocks）`
+          : `文档里有 ${String(articles.length)} 个 <${ARTICLE_TAG}>：按普通 HTML 原样展示，按块修改用块地址（blocks）`,
     };
   }
   return validIdOf(single) === ""
