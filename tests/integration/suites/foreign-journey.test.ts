@@ -1,5 +1,5 @@
 // Journey 2 (foreign HTML end-to-end): a JS-driven animated deck lands in the
-// workspace → reader read-only banner → click "allow scripts" → the grant is
+// workspace → reader plain-page banner → click "allow scripts" → the grant is
 // persisted under a path key (scripts dimension only) → iframe allow-scripts,
 // the scripts really run (opaque origin, liveness via a postMessage probe) →
 // the reader switches theme (in-page, 0-token) + /api/style writes to disk →
@@ -101,7 +101,7 @@ describe.skipIf(skip !== undefined)("foreign-journey", () => {
     home.cleanup();
   });
 
-  test("should pin trust=off, both permissions off, a read-only banner and a fully restricted sandbox on a foreign doc, with scripts not running", async () => {
+  test("should pin trust=off, both permissions off, a plain-page banner and a fully restricted sandbox on a foreign doc, with scripts not running", async () => {
     const info = await docInfo();
     assertEq(info.trust, "off", "foreign doc initial trust");
     assertEq(info.cls, "foreign", "foreign doc classification");
@@ -109,10 +109,10 @@ describe.skipIf(skip !== undefined)("foreign-journey", () => {
     assertEq(info.permissions?.network, false, "foreign doc initial network");
     assertEq(info.permissions?.scriptsSource, "doc", "initial scripts source");
     const banner = await page.wait(
-      `(() => { const el = document.querySelector('#hr-foreign'); return el && !el.hidden && el.textContent.includes('只读'); })()`,
+      `(() => { const el = document.querySelector('#hr-foreign'); return el && !el.hidden && el.textContent.includes('普通 HTML 页面'); })()`,
       25_000,
     );
-    assert(banner === true, "the read-only banner did not appear");
+    assert(banner === true, "the plain-page banner did not appear");
     const sandboxAttr = await page.eval(
       `(() => { const f = document.querySelector('#hr-foreign-frame'); return f ? f.getAttribute('sandbox') : 'no-frame'; })()`,
     );
