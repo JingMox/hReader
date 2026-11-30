@@ -24,7 +24,15 @@ const skip = chromeSkipReason();
 const DOC = "meta-panel-doc.html";
 const BODY = `<!doctype html><html><head><title>手册</title></head><body><p>发动机 保养</p></body></html>`;
 
-const READY = `document.querySelector('#hr-meta-btn') && document.querySelector('#hr-meta-panel')`;
+// Ready means the statusbar has wired the click — the template ships
+// `#hr-meta-btn` `disabled` and mountStatusbar lifts it when it binds the
+// intent. Element existence alone passed during boot, and a click landing in
+// that window was silently dropped (the issue-#101 flake).
+const READY = `(() => {
+  const b = document.querySelector('#hr-meta-btn');
+  const p = document.querySelector('#hr-meta-panel');
+  return b && b.disabled === false && p;
+})()`;
 const PANEL_OPEN = `(() => {
   const p = document.querySelector('#hr-meta-panel');
   return p && !p.hidden && document.activeElement === document.querySelector('#hr-meta-tag-input');
@@ -89,6 +97,21 @@ describe.skipIf(skip !== undefined)("meta-panel-journey", () => {
     const opened = await page.wait(PANEL_OPEN);
     assert(opened === true, "the meta button did not open the meta panel with a focused input");
   };
+
+  test("should ship the meta button disabled in the served shell", async () => {
+    // The served template is the deterministic half of the deferral contract:
+    // `disabled` must be on the element at parse time — on base it wasn't, so
+    // the button was live through the whole boot window and a click landing
+    // there was silently dropped (the issue-#101 flake). The other half —
+    // mountStatusbar lifts `disabled` when it binds the click — is pinned by
+    // the unit tests in packages/app/tests/widgets.test.ts and by every
+    // journey below, whose READY gate only passes once the button is enabled.
+    const html = await (await api.get(`/?doc=${encodeURIComponent(DOC)}`)).text();
+    assert(
+      /<button id="hr-meta-btn"[^>]*disabled/.test(html),
+      "the served shell did not ship the meta button disabled",
+    );
+  });
 
   test("should open on the meta button, show the empty state, and close on Esc", async () => {
     await startOn();
