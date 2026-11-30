@@ -23,7 +23,16 @@ import { describe, expect, it } from "vitest";
 
 import { assertNoHostPaths } from "../../../tests/adversarial/no-host-paths.ts";
 import { EXTENSION_ORIGIN } from "../src/native-host/extension-id";
-import { fieldOf, listOf, MAIN, parseJsonLine, runCli, TIMEOUT_MS, withTempDir } from "./harness";
+import {
+  fieldOf,
+  keysOf,
+  listOf,
+  MAIN,
+  parseJsonLine,
+  runCli,
+  TIMEOUT_MS,
+  withTempDir,
+} from "./harness";
 
 const bytes = (text: string): Uint8Array => new TextEncoder().encode(text);
 
@@ -262,6 +271,70 @@ describe("hr install-browser-host", () => {
         env: { HREADER_HOME: home },
       });
       expect(out.code).not.toBe(0);
+    });
+  });
+
+  it("should flip --status --json from all-absent to installed after a real install", async () => {
+    await withTempDir(async (workspace) => {
+      await withTempDir(async (home) => {
+        const before = await runCli(["install-browser-host", "--status", "--json"], {
+          env: { HREADER_HOME: home },
+        });
+        expect(before.code).toBe(0);
+        const empty = fieldOf(parseJsonLine(before.stdout), "data");
+        expect(fieldOf(fieldOf(empty, "browsers"), "chrome")).toEqual({
+          installed: false,
+          launcherOk: false,
+        });
+        expect(fieldOf(empty, "registry")).toBe("missing");
+
+        await runCli(["install-browser-host", "--workspace", workspace], {
+          env: { HREADER_HOME: home },
+        });
+        const after = await runCli(["install-browser-host", "--status", "--json"], {
+          env: { HREADER_HOME: home },
+        });
+        expect(after.code).toBe(0);
+        const data = fieldOf(parseJsonLine(after.stdout), "data");
+        expect(keysOf(data)).toEqual(["browsers", "workspaces", "defaultWorkspaceId", "registry"]);
+        expect(fieldOf(fieldOf(data, "browsers"), "chrome")).toEqual({
+          installed: true,
+          launcherOk: true,
+        });
+        expect(fieldOf(fieldOf(data, "browsers"), "edge")).toEqual({
+          installed: true,
+          launcherOk: true,
+        });
+        const workspaces = listOf(fieldOf(data, "workspaces"));
+        expect(workspaces.length).toBe(1);
+        // Labels must be bare names — a path in here is exactly the leak the checker guards.
+        expect(String(fieldOf(workspaces[0], "label"))).not.toContain("/");
+        expect(fieldOf(data, "registry")).toBe("ok");
+        assertNoHostPaths(after.stdout, [workspace, home]);
+        assertNoHostPaths(after.stderr, [workspace, home]);
+      });
+    });
+  });
+
+  it("should print the human --status lines", async () => {
+    await withTempDir(async (home) => {
+      const out = await runCli(["install-browser-host", "--status"], {
+        env: { HREADER_HOME: home },
+      });
+      expect(out.code).toBe(0);
+      expect(out.stdout).toBe("Chrome：未安装\nEdge：未安装\n宿主配置：未配置\n");
+      assertNoHostPaths(out.stdout + out.stderr, [home]);
+    });
+  });
+
+  it("should refuse --status combined with mutating flags as a usage error", async () => {
+    await withTempDir(async (home) => {
+      const out = await runCli(["install-browser-host", "--status", "--workspace", home], {
+        env: { HREADER_HOME: home },
+      });
+      expect(out.code).toBe(2);
+      expect(out.stderr).toContain("--status 不能与");
+      assertNoHostPaths(out.stdout, [home]);
     });
   });
 });

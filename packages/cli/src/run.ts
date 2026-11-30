@@ -471,6 +471,7 @@ const runInstallBrowserHost = (
   installBrowserHostCommand({
     browser: intent.browser,
     uninstall: intent.uninstall,
+    status: intent.status,
     addWorkspace:
       intent.addWorkspace === undefined ? undefined : realpathThroughAncestors(intent.addWorkspace),
     removeWorkspace: intent.removeWorkspace,

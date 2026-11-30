@@ -76,11 +76,13 @@ const SPECS = new Map<string, ParseArgsOptionDescriptor>(Object.entries(OPTION_S
 
 /**
  * Options that exist only under one subcommand, keyed by the first two positionals:
- * `--status` belongs to `hr annotations list` — everywhere else it must stay `未知参数`,
+ * `--status` takes a value under `hr annotations list` but is a switch under
+ * `hr install-browser-host` — everywhere else it must stay `未知参数`,
  * exactly like before the option existed.
  */
 const COMMAND_SPECS: Readonly<Record<string, Record<string, ParseArgsOptionDescriptor>>> = {
   "annotations list": { status: { type: "string" } },
+  "install-browser-host": { status: { type: "boolean" } },
 };
 
 const nodeArgs = (argv: readonly string[], options: typeof OPTION_SPECS) =>

@@ -103,6 +103,7 @@ const installDepsOf = (
         regs.push([...argv]);
         return Promise.resolve();
       },
+      regQuery: () => Promise.resolve(""),
     },
   };
 };
@@ -110,6 +111,7 @@ const installDepsOf = (
 const installInput = (over: Partial<InstallBrowserHostInput> = {}): InstallBrowserHostInput => ({
   browser: "all",
   uninstall: false,
+  status: false,
   addWorkspace: undefined,
   removeWorkspace: undefined,
   home: HOME,

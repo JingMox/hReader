@@ -34,6 +34,7 @@ const INSTALL_FLAGS = [
   "--uninstall",
   "--remove-workspace",
   "--home",
+  "--status",
 ];
 
 const BROWSERS = new Set(["chrome", "edge", "all"]);
@@ -58,6 +59,17 @@ export const installBrowserHostIntent = (
   ) {
     message = "--uninstall 不能与 --workspace / --remove-workspace 同用";
   }
+  const status = raw.switches.has("--status");
+  if (
+    message === undefined &&
+    status &&
+    (uninstall ||
+      raw.values.has("--browser") ||
+      raw.values.has("--workspace") ||
+      raw.values.has("--remove-workspace"))
+  ) {
+    message = "--status 不能与 --browser / --workspace / --remove-workspace / --uninstall 同用";
+  }
   if (message !== undefined) return failure(message, "install-browser-host");
   const browser = raw.values.get("--browser") ?? "all";
   if (!BROWSERS.has(browser)) {
@@ -73,6 +85,7 @@ export const installBrowserHostIntent = (
       kind: "installBrowserHost",
       browser,
       uninstall,
+      status,
       addWorkspace: workspace === undefined ? undefined : absoluteOf(workspace, cwd),
       removeWorkspace: raw.values.get("--remove-workspace"),
       json: raw.switches.has("--json"),

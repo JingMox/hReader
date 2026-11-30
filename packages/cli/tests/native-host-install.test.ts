@@ -34,9 +34,15 @@ const HOME = "/home/test";
 const depsOf = (
   fake: FakeFs,
   over: Partial<InstallDeps> = {},
-): { readonly deps: InstallDeps; readonly chmods: string[]; readonly regs: string[][] } => {
+): {
+  readonly deps: InstallDeps;
+  readonly chmods: string[];
+  readonly regs: string[][];
+  readonly queries: string[][];
+} => {
   const chmods: string[] = [];
   const regs: string[][] = [];
+  const queries: string[][] = [];
   return {
     deps: {
       fs: fake.port,
@@ -52,10 +58,15 @@ const depsOf = (
         regs.push(["delete", ...argv]);
         return Promise.resolve();
       },
+      regQuery: (argv) => {
+        queries.push([...argv]);
+        return Promise.resolve("");
+      },
       ...over,
     },
     chmods,
     regs,
+    queries,
   };
 };
 
@@ -339,6 +350,7 @@ describe("nodeInstallDeps", () => {
       await deps.chmod(file, 0o640);
       if (process.platform !== "win32") {
         await expect(deps.regAdd(["add", "HKCU\\k", "/f"])).rejects.toThrow();
+        await expect(deps.regQuery(["query", "HKCU\\k", "/ve"])).rejects.toThrow();
       }
     } finally {
       await rmAt(dir);
