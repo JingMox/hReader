@@ -215,7 +215,7 @@ mod tests {
         let script = init_script(&ctx);
         assert!(
             !script.contains("s3cr3t-bridge-token"),
-            "init 脚本泄漏了桥令牌：外来 iframe 也能读到它"
+            "init 脚本泄漏了桥令牌：沙箱 iframe 也能读到它"
         );
         assert!(
             script.contains("\"bridgeToken\":\"\""),
