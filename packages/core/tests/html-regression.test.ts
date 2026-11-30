@@ -1,9 +1,29 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { DIAGNOSTIC_SEVERITY, RAW_TEXT_TAGS } from "../src/html/constants";
 import { stableHex8 } from "../src/html/hash";
+import type { drainStack } from "../src/html/stack";
 import { injectNodeIds, parseHtml, serializeHtml } from "../src/index";
 import { codesOf, findElement, messagesOf } from "./html-support";
+
+// Counts every task drained through the shared traversal boundary (html/stack):
+// parse and inject both schedule their per-node work through `drainStack`, so
+// the drained-task count is the pipeline's node-visit count — deterministic
+// under any CPU load, unlike a wall-clock or CPU-time ratio.
+const probe = vi.hoisted(() => ({ visits: 0 }));
+
+vi.mock("../src/html/stack", async (importOriginal) => {
+  const actual = await importOriginal<{ drainStack: typeof drainStack }>();
+  return {
+    ...actual,
+    drainStack: function* <T>(stack: T[]): Generator<T> {
+      for (const item of actual.drainStack(stack)) {
+        probe.visits += 1;
+        yield item;
+      }
+    },
+  };
+});
 
 // 这层管：html 解析/注入修复项的回归闸——每块对应一处修过的缺陷，且都是"修前必红"的形状。
 
@@ -56,76 +76,29 @@ describe("hash · 代理对不再共享同一段哈希", () => {
 
 const nestedDocument = (depth: number): string =>
   ARTICLE(`${"<div>".repeat(depth)}x${"</div>".repeat(depth)}`);
-const PERF_ITERATIONS = 16;
-const PERF_WINDOWS = 5;
 
-/**
- * Milliseconds of CPU time burned by this process (user+system). Unlike wall
- * time it is not inflated by scheduling stalls, so a bound on it holds under
- * CPU contention; same-machine slowness (coverage, weak cores) lifts the
- * shallow and deep costs together, leaving the growth ratio intact.
- */
-const cpuMs = (): number => {
-  const { user, system } = process.cpuUsage();
-  return (user + system) / 1000;
+/** Node visits of one parse + inject run, via the shared traversal boundary. */
+const injectVisits = (html: string): number => {
+  const before = probe.visits;
+  injectNodeIds(parseHtml(html));
+  return probe.visits - before;
 };
 
-/**
- * One "window" = 16 iterations of `injectNodeIds(parseHtml(...))` averaged;
- * the per-window average flattens 1~3ms GC jitter.
- * The key is **interleaving**: shallow/deep are measured in adjacent windows
- * and divided, so both ends share the same machine conditions — the ratio is
- * noise-resistant. Take the smallest ratio over 5 windows (interference only
- * ever raises a sample; the minimum is closest to the true ratio).
- */
-const injectionWindowMs = (depth: number): number => {
-  const html = nestedDocument(depth);
-  const started = cpuMs();
-  for (let index = 0; index < PERF_ITERATIONS; index += 1) {
-    injectNodeIds(parseHtml(html));
-  }
-  return (cpuMs() - started) / PERF_ITERATIONS;
-};
-
-/** Interleave 5 (shallow, deep) pairs; return the smallest single-pair ratio and each depth's minimum cost. */
-const growthPair = (
-  shallowDepth: number,
-  deepDepth: number,
-): {
-  readonly growth: number;
-  readonly shallow: number;
-  readonly deep: number;
-} => {
-  injectionWindowMs(shallowDepth);
-  injectionWindowMs(deepDepth);
-  let growth = Number.POSITIVE_INFINITY;
-  let shallow = Number.POSITIVE_INFINITY;
-  let deep = Number.POSITIVE_INFINITY;
-  for (let window = 0; window < PERF_WINDOWS; window += 1) {
-    const shallowCost = injectionWindowMs(shallowDepth);
-    const deepCost = injectionWindowMs(deepDepth);
-    shallow = Math.min(shallow, shallowCost);
-    deep = Math.min(deep, deepCost);
-    growth = Math.min(growth, deepCost / shallowCost);
-  }
-  return { growth, shallow, deep };
-};
-
-// 线性度判据的形态与实测依据（模块级：注释也算函数行数，放进 describe 会撞 max-lines-per-function）。
-// 判据 = 深度放大 4 倍时的单次注入耗时比：线性 ≈4.0，O(n²) ≈16.0；阈值 6.0 落在两者之间。
-// 为什么用 4 倍而不是翻倍：t(4000) 本身很稳（实测 3.75~4.41ms，±8%），而 t(1000)≈1ms 会被干扰
-// 单向抬高（实测 0.91~1.93ms），比值因此只会**偏低**；4 倍跨度让"偏低"仍安全通过（实测 1.95~4.21 < 6），
-// 而真退化成 O(n²) 时 t(4000) 会涨到 ≈16ms，比值 ≥8 必红。
-// 交错窗口（见 injectionWindowMs）：同一次争用同时抬高分子分母，min-of-5 再剔掉尖峰。
-// 不用 t(4000)/t(500)：分母 0.3~1.5ms，与分子不在同一时间窗，实测比值 2.7~7.3 乱跳，曾 16.35/16 假红。
+// Linearity criterion: node visits of one parse+inject pass when depth grows 4x —
+// linear is ~4x, O(n²) ~16x; the bound sits between the two. A counted bound needs
+// no sampling windows: the visit count is a pure function of input and code, so
+// contention cannot flake it the way the old timing ratio did. The wall-clock
+// version of this case and the absolute `deep < 200ms` budget live in
+// tests/perf/html.perf.test.ts.
 describe("inject · 深嵌套耗时近似线性", () => {
-  it("should grow linearly (not quadratically) with nesting depth", () => {
-    const { growth } = growthPair(1000, 4000);
+  it("should grow traversal work linearly (not quadratically) with nesting depth", () => {
+    const shallow = injectVisits(nestedDocument(1000));
+    const deep = injectVisits(nestedDocument(4000));
 
-    // The absolute `deep < 200ms` half of this case moved to
-    // tests/perf/html.perf.test.ts: an absolute budget false-reds under v8
-    // coverage instrumentation. The ratio stays — it is instrumentation-invariant.
-    expect(growth, `t(4000)/t(1000) = ${growth.toFixed(2)}`).toBeLessThan(6);
+    expect(
+      deep / shallow,
+      `v(4000)/v(1000) node visits = ${(deep / shallow).toFixed(2)}`,
+    ).toBeLessThanOrEqual(4.8);
   }, 120_000);
 
   it("should inject an id into every nested <div> regardless of depth", () => {
