@@ -549,7 +549,7 @@ export const importForeign = (html: string, options: ImportOptions = {}): Import
   if (classifyDocument(parsed).cls === "managed") {
     throw new HrError(
       "invalid_input",
-      "文档已是托管文档（<article> 已带合法 data-hr-id），hr import 只用于外来 HTML",
+      "文档已是托管文档（<article> 已带合法 data-hr-id），hr import 只用于普通 HTML",
     );
   }
   const counters: Counters = { removedElements: 0, strippedAttributes: 0, discarded: new Map() };

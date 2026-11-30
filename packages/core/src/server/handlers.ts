@@ -640,7 +640,7 @@ const foreignDocOf = async (
     // "文档状态不适用此操作"的 409 语义（其余 409 全是锁/快照/端口类）。
     throw new HrError(
       "needs_normalize",
-      `${action}只对外来文档开放：该文档归作 ${classification.cls}，不执行脚本`,
+      `${action}只对普通 HTML 页面开放：该文档归作 ${classification.cls}，不执行脚本`,
     );
   }
   return { target, bytes };

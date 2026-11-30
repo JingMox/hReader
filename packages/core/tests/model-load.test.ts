@@ -25,7 +25,7 @@ describe("loadDocument", () => {
       classification: {
         cls: "foreign",
         articles: 0,
-        reason: "文档里没有 <article>：按外来 HTML 原样展示，不能按块编辑",
+        reason: "文档里没有 <article>：按普通 HTML 原样展示，按块修改用块地址（blocks）",
       },
     });
   });
