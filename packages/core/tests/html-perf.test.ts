@@ -1,19 +1,28 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
+import type { drainStack } from "../src/html/stack";
 import { injectNodeIds, parseHtml, serializeHtml } from "../src/index";
 
 const TIMEOUT_MS = 120_000;
 
-/**
- * Milliseconds of CPU time burned by this process (user+system). Unlike wall
- * time it is not inflated by scheduling stalls, so a bound on it holds under
- * CPU contention; same-machine slowness (coverage instrumentation, weak
- * cores) is absorbed by the same-pipeline reference below.
- */
-const cpuMs = (): number => {
-  const { user, system } = process.cpuUsage();
-  return (user + system) / 1000;
-};
+// Counts every task drained through the shared traversal boundary (html/stack):
+// parse and inject both schedule their per-node work through `drainStack`, so
+// the drained-task count is the pipeline's node-visit count — deterministic
+// under any CPU load, unlike a wall-clock or CPU-time ratio.
+const probe = vi.hoisted(() => ({ visits: 0 }));
+
+vi.mock("../src/html/stack", async (importOriginal) => {
+  const actual = await importOriginal<{ drainStack: typeof drainStack }>();
+  return {
+    ...actual,
+    drainStack: function* <T>(stack: T[]): Generator<T> {
+      for (const item of actual.drainStack(stack)) {
+        probe.visits += 1;
+        yield item;
+      }
+    },
+  };
+});
 
 const paragraph = (index: number): string =>
   `第 ${String(index)} 段：` +
@@ -31,45 +40,27 @@ const buildDocument = (sections: number): string => {
   return parts.join("");
 };
 
-/** parse + inject cost in milliseconds of this process's own CPU time. */
-const measure = (html: string): number => {
-  const start = cpuMs();
+/** Node visits of one parse + inject run, via the shared traversal boundary. */
+const visitsFor = (html: string): number => {
+  const before = probe.visits;
   injectNodeIds(parseHtml(html));
-  return cpuMs() - start;
-};
-
-const fastest = (html: string, runs: number): number => {
-  let best = Number.POSITIVE_INFINITY;
-  for (let index = 0; index < runs; index += 1) {
-    best = Math.min(best, measure(html));
-  }
-  return best;
-};
-
-// The absolute 300ms gate of this scenario moved to tests/perf/html.perf.test.ts:
-// v8 coverage instrumentation slows `src/**` as a whole (~4x measured), so a
-// bare absolute bound false-reds here. The large/small ratio below is
-// instrumentation-invariant and stays — a real O(n^2) regression trips both.
-/** Interleaved sampling: adjacent windows measure each size once and divide, so both ends share the same machine conditions; returns the minimum ratio over 5 windows. */
-const growthRatio = (small: string, large: string): number => {
-  fastest(small, 2);
-  fastest(large, 2);
-  let ratio = Number.POSITIVE_INFINITY;
-  for (let window = 0; window < 5; window += 1) {
-    const smallCost = Math.max(fastest(small, 1), 0.5);
-    ratio = Math.min(ratio, fastest(large, 1) / smallCost);
-  }
-  return ratio;
+  return probe.visits - before;
 };
 
 describe("性能 · 1MB 文档", () => {
   it(
-    "should scale sub-quadratically when the document grows 4x",
+    "should scale traversal work sub-quadratically when the document grows 4x",
     () => {
-      // 线性应为 ~4x，平方 ~16x；取 8x 作分界（非交错时全量并发下实测 9.0，假红）。
-      const ratio = growthRatio(buildDocument(750), buildDocument(3000));
+      // The wall-clock version of this check and the absolute 300ms budget both
+      // live in tests/perf/html.perf.test.ts; here the bound counts node visits
+      // instead — deterministic, no timing. Linear is ~4x, quadratic ~16x.
+      const small = visitsFor(buildDocument(750));
+      const large = visitsFor(buildDocument(3000));
 
-      expect(ratio, `best large/small ratio ${ratio.toFixed(2)}`).toBeLessThan(8);
+      expect(
+        large / small,
+        `large/small node visits ${(large / small).toFixed(2)}`,
+      ).toBeLessThanOrEqual(4.8);
     },
     TIMEOUT_MS,
   );

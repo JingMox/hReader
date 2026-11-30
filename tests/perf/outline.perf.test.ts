@@ -1,7 +1,8 @@
-// Absolute CPU-time budget for `hr_outline` on a ~1MB document ("1MB ≤150ms").
-// Coverage instrumentation would false-red it, so it runs only under
+// Absolute CPU-time budget and wall-clock growth ratio for `hr_outline` on a
+// ~1MB document ("1MB ≤150ms"). Any timing bound can false-red under coverage
+// instrumentation or parallel workers, so they run only under
 // `pnpm test:perf` (see vitest.perf.config.ts); the scale/determinism cases and
-// the instrumentation-invariant growth ratio stay in
+// the deterministic node-visit bound stay in
 // packages/core/tests/outline-perf.test.ts.
 
 import { describe, expect, it } from "vitest";

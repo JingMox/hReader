@@ -1,7 +1,27 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
+import type { drainStack } from "../src/html/stack";
 import { injectNodeIds, parseHtml, toDocumentModel } from "../src/index";
 import type { DocumentModel } from "../src/index";
+
+// Counts every task drained through the shared traversal boundary (html/stack):
+// parse, inject and the model build all schedule their per-node work through
+// `drainStack`, so the drained-task count is the pipeline's node-visit count —
+// deterministic under any CPU load, unlike a wall-clock or CPU-time ratio.
+const probe = vi.hoisted(() => ({ visits: 0 }));
+
+vi.mock("../src/html/stack", async (importOriginal) => {
+  const actual = await importOriginal<{ drainStack: typeof drainStack }>();
+  return {
+    ...actual,
+    drainStack: function* <T>(stack: T[]): Generator<T> {
+      for (const item of actual.drainStack(stack)) {
+        probe.visits += 1;
+        yield item;
+      }
+    },
+  };
+});
 
 // 模型契约：文本归属只认节点树（词边界含 <br>，与 CSS display 无关）、
 // 空白只压 ASCII；深度与 1MB 性能有硬上限。
@@ -49,32 +69,11 @@ const buildDocument = (sections: number): string => {
 const wide = (paragraphs: number): string =>
   `<article>${Array.from({ length: paragraphs }, (_, index) => `<p>第 ${String(index)} 段</p>`).join("\n")}</article>`;
 
-/**
- * Milliseconds of CPU time burned by this process (user+system). Unlike wall
- * time it is not inflated by scheduling stalls, so a bound on it holds under
- * CPU contention; same-machine slowness is absorbed by the slowdown factor
- * and the same-run reference ratio below.
- */
-const cpuMs = (): number => {
-  const { user, system } = process.cpuUsage();
-  return (user + system) / 1000;
-};
-
-const measure = (html: string): number => {
-  const started = cpuMs();
-  const parsed = parseHtml(html);
-  const injected = injectNodeIds(parsed);
-  toDocumentModel(injected.parsed);
-  return cpuMs() - started;
-};
-
-/** Take the fastest run: noise only slows a sample, so the minimum is closest to the true cost (same convention as html-perf). */
-const fastest = (html: string, runs: number): number => {
-  let best = Number.POSITIVE_INFINITY;
-  for (let index = 0; index < runs; index += 1) {
-    best = Math.min(best, measure(html));
-  }
-  return best;
+/** Node visits of one full derive pipeline run (parse + inject + model build). */
+const visitsFor = (html: string): number => {
+  const before = probe.visits;
+  derive(html);
+  return probe.visits - before;
 };
 
 describe("toDocumentModel · 文本归属", () => {
@@ -173,37 +172,36 @@ describe("toDocumentModel · 深度与性能", () => {
     expect(model.children.length).toBe(1);
   });
 
-  // 抗噪形态：**交错取样**。每一轮先测 1/10 参考、紧接着测 1MB 大文档，两端在相邻时间窗里
-  // 吃同一份 CPU 争用，因此 `big/ref` 的比值稳定（线性 ≈10）；GC 成本按分配量增长，做比值时同比例抵消。
-  // The absolute `200ms` half of this case moved to tests/perf/model.perf.test.ts:
-  // an absolute budget false-reds under v8 coverage instrumentation. The ratio
-  // stays — it is instrumentation-invariant.
-  it("should grow linearly against a 1/10 reference on a 1MB document", () => {
+  // Work is counted, not timed: `visitsFor` returns the number of tasks the
+  // pipeline drains through `drainStack`, i.e. the node-visit count — a pure
+  // function of input and code, immune to CPU contention. The wall-clock ratio
+  // and the absolute 200ms budget of this scenario both live in
+  // tests/perf/model.perf.test.ts.
+  it("should grow traversal work linearly against a 1/10 reference on a 1MB document", () => {
     const referenceHtml = buildDocument(300);
     const bigHtml = buildDocument(3000);
 
     expect(bigHtml.length).toBeGreaterThan(1_000_000);
-    measure(bigHtml);
-    measure(referenceHtml);
-    let ratio = Number.POSITIVE_INFINITY;
-    for (let window = 0; window < 5; window += 1) {
-      const reference = measure(referenceHtml);
-      const big = measure(bigHtml);
-      ratio = Math.min(ratio, big / reference);
-    }
+    const referenceVisits = visitsFor(referenceHtml);
+    const bigVisits = visitsFor(bigHtml);
 
-    // 体量 10 倍：线性 ≈10，平方 ≈100。
-    expect(ratio, `best big/reference ratio ${ratio.toFixed(1)}`).toBeLessThan(14);
-  }, 120_000);
+    // 10x the input: linear is ~10x the visits, quadratic would be ~100x.
+    expect(
+      bigVisits / referenceVisits,
+      `big/reference node visits ${(bigVisits / referenceVisits).toFixed(2)}`,
+    ).toBeLessThanOrEqual(12);
+  });
 });
 
 describe("toDocumentModel · 深度与性能 · 续", () => {
-  it("should stay close to linear in the number of blocks", () => {
-    fastest(wide(5_000), 1);
-    const small = fastest(wide(10_000), 2);
-    const large = fastest(wide(20_000), 1);
+  it("should keep traversal work close to linear in the number of blocks", () => {
+    const small = visitsFor(wide(10_000));
+    const large = visitsFor(wide(20_000));
 
-    // 4 倍输入换成平方会到 ~16 倍；线性只该是 ~4 倍。
-    expect(large).toBeLessThan(Math.max(small * 8, 80));
+    // 2x the input: linear is ~2x the visits, quadratic would be ~4x.
+    expect(
+      large / small,
+      `large/small node visits ${(large / small).toFixed(2)}`,
+    ).toBeLessThanOrEqual(2.4);
   });
 });
