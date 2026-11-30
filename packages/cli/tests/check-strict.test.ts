@@ -62,7 +62,7 @@ describe("hr check · foreign HTML grading", () => {
     });
   });
 
-  it("should append the read-only note after the report for a foreign document", async () => {
+  it("should append the plain-page note after the report for a foreign document", async () => {
     await withTempDir(async (dir) => {
       write(dir, "f.html", FOREIGN);
       const result = await runIn(dir, ["check", "f.html"]);
@@ -71,7 +71,7 @@ describe("hr check · foreign HTML grading", () => {
       expect(result.stdout).toBe(
         "error: missing_article — 文档里没有 <article>\n" +
           "f.html：1 条问题\n" +
-          "外来 HTML 文档：hReader 会以只读方式打开，不支持按块编辑\n",
+          "普通 HTML 页面：可以浏览和批注，按块修改请用 hr outline 给出的块地址（--address）\n",
       );
     });
   });
@@ -83,7 +83,7 @@ describe("hr check · foreign HTML grading", () => {
 
       for (const name of ["m.html", "n.html"]) {
         const result = await runIn(dir, ["check", name]);
-        expect(result.stdout).not.toContain("外来");
+        expect(result.stdout).not.toContain("普通 HTML 页面：可以浏览和批注");
       }
     });
   });
@@ -242,7 +242,7 @@ describe("hr style · --lint --strict", () => {
 });
 
 describe("hr normalize · guidance for foreign documents", () => {
-  it("should append the read-only hint to stderr after the frozen error", async () => {
+  it("should append the reader hint to stderr after the frozen error", async () => {
     await withTempDir(async (dir) => {
       write(dir, "f.html", FOREIGN);
       const result = await runIn(dir, ["normalize", "f.html"]);
@@ -251,7 +251,7 @@ describe("hr normalize · guidance for foreign documents", () => {
       expect(result.stdout).toBe("");
       expect(result.stderr).toBe(
         "文档里没有 <article>：这不是可规范化的文档\n" +
-          "提示：这份文件可以直接在 hReader 阅读器里以只读方式打开\n",
+          "提示：这份文件可以直接在 hReader 阅读器里打开浏览和批注\n",
       );
     });
   });

@@ -49,7 +49,7 @@ describe("hr check · human output", () => {
 
       expect((await runIn(dir, ["check", "plain.html"])).stdout).toBe(
         "error: missing_article — 文档里没有 <article>\nplain.html：1 条问题\n" +
-          "外来 HTML 文档：hReader 会以只读方式打开，不支持按块编辑\n",
+          "普通 HTML 页面：可以浏览和批注，按块修改请用 hr outline 给出的块地址（--address）\n",
       );
     });
   });
@@ -70,6 +70,20 @@ describe("hr check · JSON and errors", () => {
       expect(fieldOf(data, "count")).toBe(1);
       expect(keysOf(first)).toEqual(["code", "severity", "message", "path"]);
       expect(fieldOf(first, "path")).toBeNull();
+    });
+  });
+
+  it("should keep the --json envelope identical for a foreign page (no note, no new field)", async () => {
+    await withTempDir(async (dir) => {
+      writeFileSync(join(dir, "plain.html"), "<p>不是文档</p>");
+      const result = await runIn(dir, ["check", "plain.html", "--json"]);
+
+      expect(result.stdout).toBe(
+        '{"ok":true,"data":{"issues":[{"code":"missing_article","severity":"error",' +
+          '"message":"文档里没有 <article>","path":null}],"count":1,"cls":"foreign",' +
+          '"reason":"文档里没有 <article>：按普通 HTML 原样展示，按块修改用块地址（blocks）"}}\n',
+      );
+      expect(result.stderr).toBe("");
     });
   });
 

@@ -458,8 +458,9 @@ const issueLine = (issue: IssueShape): string =>
     `${issue.severity}: ${issue.code} — ${issue.message}${issue.path === undefined ? "" : ` @ ${issue.path}`}\n`,
   );
 
-/** Explanatory line for foreign documents: follows the diagnostics, telling the user "readable, but not block-editable". */
-const FOREIGN_NOTE = "外来 HTML 文档：hReader 会以只读方式打开，不支持按块编辑\n";
+/** Explanatory line for plain HTML pages: follows the diagnostics — browsable and annotatable, block edits go through `hr outline` block addresses. */
+const FOREIGN_NOTE =
+  "普通 HTML 页面：可以浏览和批注，按块修改请用 hr outline 给出的块地址（--address）\n";
 
 /** Even a clean result needs a line: 0-byte stdout reads like "never ran". */
 export const humanCheck = (issues: readonly IssueShape[], path: string, foreign = false): string =>
