@@ -17,7 +17,8 @@ const DIR_SEGMENT = /^[\p{L}\p{N}\p{M}_-]+(?: [\p{L}\p{N}\p{M}_-]+)*$/u;
 /**
  * Windows device names a segment may never spell. Win32 routes a bare
  * `CON`/`PRN`/`AUX`/`NUL`/`COM1..9`/`LPT1..9` (and `COM0`/`LPT0`) name to a
- * device rather than a directory — `mkdir` fails there — and Windows folds the
+ * device rather than a directory — `mkdir` fails there — the console's input
+ * and output buffers are the literal `CONIN$`/`CONOUT$`, and Windows folds the
  * superscript digits `¹²³` into the device number, so `COM¹` is `COM1`. A
  * workspace can be synced to Windows, so the refusal applies on EVERY
  * platform. The match is the whole segment, ASCII case-insensitive:
@@ -55,6 +56,8 @@ const WINDOWS_RESERVED: ReadonlySet<string> = new Set([
   "lpt¹",
   "lpt²",
   "lpt³",
+  "conin$",
+  "conout$",
 ]);
 
 /**

@@ -72,14 +72,23 @@ const invalidAssetPath = (path: string): HrError =>
   );
 
 /**
+ * Characters Windows names may never carry, all POSIX-legal: `<>:"|?*` (the
+ * `:` names an NTFS alternate data stream), the C0 controls and DEL. A synced
+ * workspace must not hold them either, so the refusal is unconditional.
+ */
+const WINDOWS_ILLEGAL_ASSET_CHAR = /[<>:"|?*\u0000-\u001f\u007f]/u;
+
+/**
  * An asset path is relative to the page's `assets/` dir: normalized segments
  * only — no `.`/`..`, no empties, no leading `/`, no NUL, no backslash. With
  * those gates the lexical join below is provably inside `assets/` (there is no
  * `..` left to climb out, and every parent inside the fresh slug dir was
- * created by this call, so no pre-existing symlink can be hit either). Two
+ * created by this call, so no pre-existing symlink can be hit either). Three
  * Windows collisions are refused on every platform, same as `dir` (a synced
- * workspace must not hold them): a segment whose stem — the part before the
- * FIRST `.` — is a reserved device name, and a segment ending in `.` or ` `
+ * workspace must not hold them): a segment carrying a Windows-illegal
+ * character; a segment whose stem — the part before the FIRST `.`, trimmed of
+ * trailing spaces and dots — is a reserved device name (`con .txt` and
+ * `aux. .css` still fold to the device); and a segment ending in `.` or ` `
  * (Windows strips the trailer, so `a.png.` and `a.png ` both name `a.png`).
  */
 const assetSegmentsOf = (path: string): readonly string[] | undefined => {
@@ -88,10 +97,10 @@ const assetSegmentsOf = (path: string): readonly string[] | undefined => {
   const segments = path.split("/");
   for (const segment of segments) {
     if (segment === "" || segment === "." || segment === "..") return undefined;
+    if (WINDOWS_ILLEGAL_ASSET_CHAR.test(segment)) return undefined;
     const stemEnd = segment.indexOf(".");
-    if (isReservedDirSegment(stemEnd === -1 ? segment : segment.slice(0, stemEnd))) {
-      return undefined;
-    }
+    const stem = stemEnd === -1 ? segment : segment.slice(0, stemEnd);
+    if (isReservedDirSegment(stem.replace(/[. ]+$/u, ""))) return undefined;
     if (segment.endsWith(".") || segment.endsWith(" ")) return undefined;
   }
   return segments;
