@@ -90,7 +90,9 @@ export const intentOf = (event: KeyLike, state: ReaderState): ReaderIntent | und
   // invisible inside it, so "close panel" is meaningless there.
   if (event.key === "Escape")
     return state.immersive ? { kind: "immersiveToggled" } : { kind: "panelClosed" };
-  if (event.key === "i") return { kind: "immersiveToggled" };
+  // Only a bare lowercase "i" toggles: a synthetic event can carry key "i" with shiftKey set,
+  // and that must not toggle. Real Shift+I and CapsLock both deliver "I", which is already dead.
+  if (event.key === "i" && event.shiftKey !== true) return { kind: "immersiveToggled" };
   if (event.key === "p" || event.key === "F5") return { kind: "presentEntered" };
   return isPrintableShortcut(event, state);
 };

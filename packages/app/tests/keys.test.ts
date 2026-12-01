@@ -76,10 +76,19 @@ describe("intentOf · immersive mode", () => {
   it("should suppress i with modifiers and inside editable targets", () => {
     expect(intentOf(key("i", { metaKey: true }), stateOf())).toBeUndefined();
     expect(intentOf(key("i", { ctrlKey: true }), stateOf())).toBeUndefined();
+    expect(intentOf(key("i", { altKey: true }), stateOf())).toBeUndefined();
     expect(intentOf(key("i", { target: { tagName: "INPUT" } }), stateOf())).toBeUndefined();
     expect(
       intentOf(key("i", { target: { tagName: "DIV", isContentEditable: true } }), stateOf()),
     ).toBeUndefined();
+  });
+
+  it("should ignore a shift-flagged i (synthetic events and CapsLock emit it)", () => {
+    // A real Shift+I arrives as key "I" — already dead because only "i" maps;
+    // a synthetic event can instead carry key "i" with shiftKey set, and must not toggle either.
+    expect(intentOf(key("i", { shiftKey: true }), stateOf())).toBeUndefined();
+    expect(intentOf(key("I", { shiftKey: true }), stateOf())).toBeUndefined();
+    expect(intentOf(key("i", { shiftKey: true }), immersed())).toBeUndefined();
   });
 });
 

@@ -501,6 +501,12 @@ describe("present · speaker notes", () => {
   it("should hide deep-dive components while presenting", () => {
     expect(styles).toContain('#hr-root[data-hr-present] [data-hr-component="deep-dive"]');
   });
+
+  it("should keep the present controls painted while immersive is on", () => {
+    // Immersive+present must not hide #hr-present: the page counter and the exit
+    // button are the only painted way out of the stacked modes.
+    expect(styles).toContain("#hr-root[data-hr-immersive][data-hr-present] #hr-present");
+  });
 });
 
 describe("present · boot wiring", () => {
