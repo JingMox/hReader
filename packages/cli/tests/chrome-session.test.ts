@@ -101,6 +101,64 @@ describe("renderPdfOf · system Chrome candidates", () => {
   });
 });
 
+describe("renderPdfOf · Edge candidates", () => {
+  /** The binary path `spawn` receives is the probe's verdict: record it through the injected deps. */
+  const spawnedFileOf = async (exists: (path: string) => boolean): Promise<string> => {
+    const fake = fakeChromeOf();
+    const spawned: string[] = [];
+    const base = depsWithOf({
+      chrome: fake.chrome,
+      dirs: [],
+      connect: connectToPageOf(),
+      env: {},
+      exists,
+    });
+    const deps = {
+      ...base,
+      spawn: (file: string, args: readonly string[], options: SpawnOptions) => {
+        spawned.push(file);
+        return base.spawn(file, args, options);
+      },
+    };
+    const pending = renderPdfOf(inputOf(deps));
+    fake.stderr(DEVTOOLS_LINE);
+    await pending;
+    return spawned[0] ?? "";
+  };
+
+  it.each([
+    "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+    "/usr/bin/microsoft-edge",
+    "/usr/bin/microsoft-edge-stable",
+  ])("should spawn Edge at %s when it is the only browser installed", async (edgePath) => {
+    expect(await spawnedFileOf((candidate) => candidate === edgePath)).toBe(edgePath);
+  });
+
+  it("should keep Chrome ahead of Edge when both are installed", async () => {
+    // `/usr/bin/chromium` is the last Chrome candidate and `/usr/bin/microsoft-edge` an Edge one:
+    // picking chromium here proves every Edge path is probed only after every Chrome path misses.
+    const installed = new Set(["/usr/bin/chromium", "/usr/bin/microsoft-edge"]);
+    expect(await spawnedFileOf((path) => installed.has(path))).toBe("/usr/bin/chromium");
+  });
+
+  it("should report the unchanged chrome_missing error when no browser is installed", async () => {
+    const deps = depsWithOf({
+      chrome: fakeChromeOf().chrome,
+      dirs: [],
+      connect: connectToPageOf(),
+      env: {},
+      exists: () => false,
+    });
+    const error = await failureOf(renderPdfOf(inputOf(deps)));
+    expect(error.code).toBe("chrome_missing");
+    expect(error.message).toContain("未设置 HREADER_CHROME");
+    // The message enumerates the probed candidates: Edge entries must be listed after Chrome's.
+    expect(error.message.indexOf("/usr/bin/google-chrome")).toBeLessThan(
+      error.message.indexOf("/usr/bin/microsoft-edge"),
+    );
+  });
+});
+
 describe("renderPdfOf · startup failure", () => {
   it("should not fall back to an installed Chrome when HREADER_CHROME is wrong", async () => {
     const fake = fakeChromeOf();
