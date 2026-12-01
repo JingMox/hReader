@@ -346,6 +346,32 @@ describe("usage · literal inventory", () => {
   });
 });
 
+describe("usage · --home on template commands", () => {
+  const TEMPLATE_LINES = [
+    "hr template list [--home <dir>] [--json]",
+    "hr template show <id> [--home <dir>] [--json]",
+    "hr template new <file> --template <id> [--title <标题>] [--home <dir>] [--json]",
+    "hr template save <file> --id <id> [--global] [--name <名字>] [--description <说明>] [--home <dir>] [--json]",
+  ];
+
+  it("should show [--home <dir>] on every template subcommand synopsis", () => {
+    for (const line of TEMPLATE_LINES) {
+      expect(usageText(undefined)).toContain(line);
+      expect(usageText("template")).toContain(line);
+    }
+  });
+
+  it("should show [--home <dir>] on the hr new --template alias but not the skeleton synopsis", () => {
+    const alias = "hr new <file> --template <id> [--title <标题>] [--home <dir>] [--json]";
+    expect(usageText(undefined)).toContain(alias);
+    expect(usageText("new")).toContain(alias);
+    // The plain skeleton path rejects --home (args-template.test.ts pins it): its synopsis must not gain the flag.
+    expect(usageText("new")).toContain(
+      "hr new <file> [--kind <形态>] [--title <标题>] [--visual <id>] [--force] [--json]",
+    );
+  });
+});
+
 describe("exit-codes · frozen table", () => {
   it("should expose the five constants", () => {
     expect([EXIT_OK, EXIT_FAILURE, EXIT_USAGE, EXIT_IO]).toEqual([0, 1, 2, 3]);
