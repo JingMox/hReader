@@ -150,4 +150,21 @@ describe("MCP tool payloads · path fields stay workspace-relative", () => {
     expect(payloadOf(result)["path"]).toBe("foreign.hr.html");
     assertNoHostPaths(textOf(result), await roots());
   });
+
+  it("should keep apply-style's visual.path workspace-relative POSIX", async () => {
+    const session = await sessionOf();
+    const result = await callOf(session, "hr_apply_style", {
+      filePath: "doc.html",
+      visualId: "atelier-editorial",
+    });
+    await session.close();
+
+    const payload = payloadOf(result);
+    const visual = payload["visual"];
+    expect(typeof visual).toBe("object");
+    const path = (visual as Record<string, unknown>)["path"];
+    expect(path).toBe("doc.html");
+    expect(textOf(result)).not.toContain(workspace);
+    assertNoHostPaths(textOf(result), await roots());
+  });
 });

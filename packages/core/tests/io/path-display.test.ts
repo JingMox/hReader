@@ -112,4 +112,48 @@ describe("substituteErrorPaths", () => {
     // The first declaration wins the embedded spelling; one pass rewrites every occurrence of it.
     expect(text).toBe("</first> 然后 </first>");
   });
+
+  it("should not splice a declared path into a longer undeclared one", () => {
+    const text = substituteErrorPaths(
+      "root=/w stray=/w2/doc",
+      [{ resolved: "/w" }],
+      (resolved) => `<${resolved}>`,
+    );
+    expect(text).toBe("root=</w> stray=/w2/doc");
+  });
+
+  it("should not splice a declared path that is a directory prefix of an undeclared one", () => {
+    const text = substituteErrorPaths(
+      "root=/w stray=/w/doc",
+      [{ resolved: "/w" }],
+      (resolved) => `<${resolved}>`,
+    );
+    expect(text).toBe("root=</w> stray=/w/doc");
+  });
+
+  it("should not splice a declared path into the middle of a longer name either", () => {
+    const text = substituteErrorPaths("doc=a/w 与 b=/w/x", [{ resolved: "/w" }], (r) => `<${r}>`);
+    expect(text).toBe("doc=a/w 与 b=/w/x");
+  });
+
+  it("should still replace at message punctuation boundaries", () => {
+    const text = substituteErrorPaths(
+      "目标不存在：/w，再看 /w）",
+      [{ resolved: "/w" }],
+      (resolved) => `<${resolved}>`,
+    );
+    expect(text).toBe("目标不存在：</w>，再看 </w>）");
+  });
+
+  it("should match the embedded spelling across Unicode normalization forms", () => {
+    const nfd = "/ws/café"; // macOS fs answers decomposed (NFD); argv/configs are NFC.
+    const nfc = "/ws/café";
+    expect(nfd).not.toBe(nfc);
+    expect(
+      substituteErrorPaths(`读取失败：${nfc}`, [{ resolved: nfd }], (resolved) => `<${resolved}>`),
+    ).toBe(`读取失败：<${nfd}>`);
+    expect(
+      substituteErrorPaths(`读取失败：${nfd}`, [{ resolved: nfc }], (resolved) => `<${resolved}>`),
+    ).toBe(`读取失败：<${nfc}>`);
+  });
 });
