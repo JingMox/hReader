@@ -478,10 +478,7 @@ describe("writeCapture · hostile asset paths", () => {
       if (segment === "" || segment === "." || segment === "..") return false;
       if (JUDGE_ILLEGAL.test(segment)) return false;
       const stemEnd = segment.indexOf(".");
-      const stem = (stemEnd === -1 ? segment : segment.slice(0, stemEnd)).replace(
-        /[. ]+$/u,
-        "",
-      );
+      const stem = (stemEnd === -1 ? segment : segment.slice(0, stemEnd)).replace(/[. ]+$/u, "");
       if (JUDGE_RESERVED.has(stem.toLowerCase())) return false;
       if (segment.endsWith(".") || segment.endsWith(" ")) return false;
     }
