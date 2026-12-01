@@ -12,14 +12,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { assertNoHostPaths } from "../../../tests/adversarial/no-host-paths";
 import { HOSTILE_PATHS } from "../../../tests/adversarial/paths";
-import {
-  ANNOTATED_DOC,
-  codeOf,
-  leaveWorkspace,
-  sessionOf,
-  textOf,
-  workspaceIn,
-} from "./harness";
+import { ANNOTATED_DOC, codeOf, leaveWorkspace, sessionOf, textOf, workspaceIn } from "./harness";
 
 let workspace = "";
 let outside = "";

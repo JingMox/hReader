@@ -39,9 +39,7 @@ const callOf = async (
   arguments_: Record<string, unknown>,
 ): Promise<unknown> => session.client.callTool({ name, arguments: arguments_ });
 
-const patchDoc = async (
-  session: Awaited<ReturnType<typeof sessionOf>>,
-): Promise<unknown> =>
+const patchDoc = async (session: Awaited<ReturnType<typeof sessionOf>>): Promise<unknown> =>
   callOf(session, "hr_patch_node", {
     filePath: "doc.html",
     nodeId: "p-1",
@@ -115,7 +113,10 @@ describe("MCP tool payloads · path fields stay workspace-relative", () => {
 
   it("should keep create-doc's path relative", async () => {
     const session = await sessionOf();
-    const result = await callOf(session, "hr_create_doc", { filePath: "new-doc.html", title: "标题" });
+    const result = await callOf(session, "hr_create_doc", {
+      filePath: "new-doc.html",
+      title: "标题",
+    });
     await session.close();
 
     expect(payloadOf(result)["path"]).toBe("new-doc.html");

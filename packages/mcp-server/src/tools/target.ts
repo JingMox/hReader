@@ -131,11 +131,16 @@ const failureOfFsCall = (error: unknown, target: DocumentTarget, verb: string): 
   if (errno === "ENOENT")
     return new HrError("not_found", `文档不存在：${target.input}`, { cause: error, paths: shown });
   if (errno === "EISDIR")
-    return new HrError("not_a_file", `不是普通文件：${target.input}`, { cause: error, paths: shown });
+    return new HrError("not_a_file", `不是普通文件：${target.input}`, {
+      cause: error,
+      paths: shown,
+    });
   if (errno === "ENAMETOOLONG") {
     return new HrError("invalid_input", tooLongMessageOf(target.input), {
       cause: error,
-      paths: [{ resolved: target.absolute, embedded: cutAtCodePoint(target.input, PATH_MESSAGE_CHARS) }],
+      paths: [
+        { resolved: target.absolute, embedded: cutAtCodePoint(target.input, PATH_MESSAGE_CHARS) },
+      ],
     });
   }
   return new HrError("io_failure", `${verb}：${target.input}`, { cause: error, paths: shown });

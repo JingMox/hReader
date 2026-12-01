@@ -136,10 +136,7 @@ describe("CLI errors · the display spelling follows the decided rule", () => {
     const fixture = symlinkEscapeFixture();
     fixtures.push(fixture.base);
     const { io, all } = ioAt(fixture.workspace);
-    const code = await run(
-      ["patch", "escape/escaped.html", "hr-a", "--action", "delete"],
-      io,
-    );
+    const code = await run(["patch", "escape/escaped.html", "hr-a", "--action", "delete"], io);
 
     expect(code).not.toBe(0);
     expect(all()).not.toContain(fixture.outside);

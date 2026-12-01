@@ -105,11 +105,9 @@ const assertTargetNotLink = async (deps: PatchDeps, path: string): Promise<void>
   try {
     const stat = await deps.fs.lstat(path);
     if (stat.isSymbolicLink()) {
-      throw new HrError(
-        "path_outside_workspace",
-        `rename 目标已变成符号链接，拒绝写入：${path}`,
-        { paths: [path] },
-      );
+      throw new HrError("path_outside_workspace", `rename 目标已变成符号链接，拒绝写入：${path}`, {
+        paths: [path],
+      });
     }
   } catch (error: unknown) {
     if (error instanceof HrError) throw error;
