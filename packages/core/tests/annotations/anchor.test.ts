@@ -32,7 +32,7 @@ const noteOf = (anchor: TextAnchor, nodeId = "hr-a"): Annotation => ({
 
 /** Assert success and return [start, end]; on failure print the reason too, so it is not "just undefined". */
 const offsetsOf = (result: ReturnType<typeof resolveAnchor>): [number, number] => {
-  if (!result.ok) throw new Error(`预期解析成功，实际 anchor_lost：${result.reason}`);
+  if (!result.ok) throw new Error(`expected a successful parse, got anchor_lost: ${result.reason}`);
   return [result.start, result.end];
 };
 

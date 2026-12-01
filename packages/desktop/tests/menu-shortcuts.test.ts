@@ -38,7 +38,7 @@ function make(): Sandbox {
 
 function menuAction(s: Sandbox, action: string): void {
   const dispatch = s.window.__hrMenuAction;
-  if (!dispatch) throw new Error("__hrMenuAction 未注册");
+  if (!dispatch) throw new Error("__hrMenuAction not registered");
   dispatch(action);
 }
 

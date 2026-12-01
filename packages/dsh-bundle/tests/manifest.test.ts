@@ -30,7 +30,7 @@ const fieldOf = (root: unknown, ...path: string[]): unknown =>
 
 const textOf = (root: unknown, ...path: string[]): string => {
   const value = fieldOf(root, ...path);
-  if (typeof value !== "string") throw new Error(`期望字符串字段：${path.join(".")}`);
+  if (typeof value !== "string") throw new Error(`expected a string field: ${path.join(".")}`);
   return value;
 };
 

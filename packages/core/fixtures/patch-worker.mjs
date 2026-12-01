@@ -7,7 +7,7 @@ const { nodePatchDeps, patchFile } = await loadSrc("../src/io/index.ts");
 
 const [workspace, file, html, timeoutMs] = process.argv.slice(2);
 if (workspace === undefined || file === undefined || html === undefined) {
-  throw new Error("patch-worker 需要 <workspace> <file> <html> [timeoutMs]");
+  throw new Error("patch-worker needs <workspace> <file> <html> [timeoutMs]");
 }
 
 process.send?.({ ready: true });

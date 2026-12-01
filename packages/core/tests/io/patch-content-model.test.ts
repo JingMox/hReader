@@ -20,7 +20,7 @@ const codeOf = (run: () => unknown): string => {
     if (error instanceof HrError) return error.code;
     throw error;
   }
-  throw new Error("没有被拒");
+  throw new Error("was not rejected");
 };
 
 const containerDoc = (tag: string): string =>
@@ -134,7 +134,7 @@ const fitsErrorOf = (containerTag: string, fragmentTag: string): HrError => {
     if (error instanceof HrError) return error;
     throw error;
   }
-  throw new Error(`<${containerTag}> 装下了 <${fragmentTag}>：本应被拒`);
+  throw new Error(`<${containerTag}> accepted <${fragmentTag}>: should have been rejected`);
 };
 
 /**

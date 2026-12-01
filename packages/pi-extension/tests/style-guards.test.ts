@@ -63,7 +63,8 @@ const sleepOf = (ms: number): Promise<void> =>
 const untilCalls = async (harness: Harness, urlPart: string, min: number): Promise<void> => {
   const deadline = Date.now() + 3_000;
   while (harness.calls.filter((call) => call.url.includes(urlPart)).length < min) {
-    if (Date.now() > deadline) throw new Error(`等 ${urlPart} 第 ${String(min)} 次请求超时`);
+    if (Date.now() > deadline)
+      throw new Error(`timed out waiting for request #${String(min)} to ${urlPart}`);
     await sleepOf(1);
   }
 };

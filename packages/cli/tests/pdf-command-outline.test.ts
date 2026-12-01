@@ -155,8 +155,7 @@ describe("pdfCommand · flag exclusivity", () => {
           inputOf(dir, {
             outlineConflict: true,
             // Really rendering would end in this error: move the exclusivity check after rendering and this line goes red differently.
-            render: () =>
-              Promise.reject(new Error("--outline and --no-outline cannot be used together")),
+            render: () => Promise.reject(new Error("--outline 与 --no-outline 不能同时使用")),
           }),
         ),
       );

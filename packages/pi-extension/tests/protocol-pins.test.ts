@@ -120,7 +120,7 @@ describe("endpoint table ↔ routes.ts", () => {
     const endpoints: readonly (readonly [string, Endpoint])[] = Object.entries(ENDPOINTS);
     expect(endpoints.length).toBeGreaterThanOrEqual(5);
     for (const [name, endpoint] of endpoints) {
-      expect(keys, `端点 ${name} 在 core 里不存在`).toContain(routeKeyOf(endpoint));
+      expect(keys, `endpoint ${name} does not exist in core`).toContain(routeKeyOf(endpoint));
     }
   });
 
@@ -166,7 +166,7 @@ describe("event names ↔ publish() literals", () => {
     const names = await eventNamesOf();
     expect(BUSINESS_EVENT_TYPES.size).toBeGreaterThanOrEqual(4);
     for (const type of BUSINESS_EVENT_TYPES) {
-      expect(names, `事件 ${type} 在 core 里没有发布点`).toContain(type);
+      expect(names, `event ${type} has no publish site in core`).toContain(type);
     }
   });
 });
@@ -222,7 +222,9 @@ describe("directory-scan sentinel", () => {
     const source = await readFile(new URL("../pi-hreader.ts", import.meta.url), "utf8");
     expect(source.length).toBeGreaterThan(1000);
     for (const scanner of SCANNERS) {
-      expect(source, `扩展里出现了目录扫描：${scanner}`).not.toContain(scanner);
+      expect(source, `a directory scanner appeared in the extension: ${scanner}`).not.toContain(
+        scanner,
+      );
     }
     // The endpoint table is the only place holding path literals (and the drift pins target it), so this checks the value it builds.
     expect(pathOf(ENDPOINTS.themes)).toBe("/api/theme");

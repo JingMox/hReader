@@ -56,7 +56,7 @@ const errorIn = (text: string): HrError => {
     if (error instanceof HrError) return error;
     throw error;
   }
-  throw new Error("应该抛错但没有抛");
+  throw new Error("expected a throw, but the call succeeded");
 };
 
 const MINIMAL = (extra: string): string =>

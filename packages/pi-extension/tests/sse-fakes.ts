@@ -19,7 +19,7 @@ export const chunksAt = (text: string, cuts: readonly number[]): readonly Uint8A
 /** The cut lands **inside `needle`'s first char** — the only split that proves multi-byte protection. */
 export const cutInsideCharOf = (text: string, needle: string): number => {
   const at = text.indexOf(needle);
-  if (at === -1) throw new Error(`刀口找不到锚：${needle}`);
+  if (at === -1) throw new Error(`cut anchor not found: ${needle}`);
   return byteOfIndex(text, at) + 1;
 };
 
@@ -49,7 +49,7 @@ const bodyOf = (reply: ScriptedReply): ReadableStream<Uint8Array> =>
     },
     cancel: () => {
       reply.onCancel?.();
-      if (reply.cancelThrows === true) throw new Error("底层 cancel 失败");
+      if (reply.cancelThrows === true) throw new Error("underlying cancel failed");
     },
   });
 

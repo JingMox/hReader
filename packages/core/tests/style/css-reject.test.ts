@@ -13,7 +13,7 @@ const errorFor = (css: string): HrError => {
     if (error instanceof HrError) return error;
     throw error;
   }
-  throw new Error("期望 invalid_theme 但没有抛");
+  throw new Error("expected invalid_theme but nothing was thrown");
 };
 
 describe("assertThemeSafe · @import and escapes", () => {

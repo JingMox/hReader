@@ -52,7 +52,7 @@ const RULE_CASES: readonly RuleCase[] = [
 const declarationsOf = (selector: string): string => {
   const start = flat.indexOf(selector);
   if (start === -1) {
-    throw new Error(`PRINT_CSS 里没有选择器：${selector}`);
+    throw new Error(`no selector in PRINT_CSS: ${selector}`);
   }
   const open = flat.indexOf("{", start);
   return flat.slice(open, flat.indexOf("}", open));
@@ -128,10 +128,11 @@ describe("printCssOf paper guard", () => {
     } catch (error: unknown) {
       return error;
     }
-    throw new Error(`预期抛出 HrError：${paper}`);
+    throw new Error(`expected an HrError to be thrown: ${paper}`);
   };
 
-  const codeOf = (error: unknown): string => (error instanceof HrError ? error.code : "非 HrError");
+  const codeOf = (error: unknown): string =>
+    error instanceof HrError ? error.code : "not an HrError";
 
   it("should throw invalid_input for an off-dictionary paper and carry the original value in the message", () => {
     const error = failureOf("b5");

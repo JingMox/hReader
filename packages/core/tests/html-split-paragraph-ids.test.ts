@@ -55,7 +55,8 @@ const idOf = (element: HtmlElementNode): string | undefined => attributeValue(el
 
 const twoPiecesOf = (parsed: ParsedHtml): readonly [HtmlElementNode, HtmlElementNode] => {
   const [first, second] = paragraphsOf(parsed);
-  if (first === undefined || second === undefined) throw new Error("没有拆成两段 <p>");
+  if (first === undefined || second === undefined)
+    throw new Error("did not split into two <p> elements");
   return [first, second];
 };
 

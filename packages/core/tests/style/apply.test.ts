@@ -25,7 +25,7 @@ const errorOf = (run: () => unknown): HrError => {
     if (error instanceof HrError) return error;
     throw error;
   }
-  throw new Error("期望抛 HrError 但没有抛");
+  throw new Error("expected an HrError but nothing was thrown");
 };
 
 describe("replaceTheme · injection (document has no theme block)", () => {

@@ -465,11 +465,11 @@ describe("import preset · end-to-end stripping", () => {
     ).root;
     const article = findElement(root, "article");
     if (article === undefined) {
-      throw new Error("fixture 里必须有 <article>");
+      throw new Error("the fixture must contain <article>");
     }
     const kept = cleaned(article);
     if (kept === undefined) {
-      throw new Error("<article> 不该被删");
+      throw new Error("<article> must not be removed");
     }
     const html = serializeHtml({ root: { kind: "document", children: [kept] }, diagnostics: [] });
     for (const gone of [

@@ -153,7 +153,7 @@ describe("error messages · readability", () => {
       if (error instanceof HrError) return error;
       throw error;
     }
-    throw new Error("期望 HrError 但没有抛");
+    throw new Error("expected an HrError but nothing was thrown");
   };
 
   it("should name the workspace in a non-absolute-workspace rejection", async () => {

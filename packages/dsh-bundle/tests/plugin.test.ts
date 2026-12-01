@@ -119,7 +119,8 @@ describe("apply: unknown styleId", () => {
     );
 
     expect(failure).toBeInstanceOf(HrError);
-    if (!(failure instanceof HrError)) throw new Error("上面的断言已保证是 HrError");
+    if (!(failure instanceof HrError))
+      throw new Error("the assertion above already guarantees an HrError");
     expect(failure.code).toBe("unknown_style");
     expect(failure.message).toContain("no-such-style");
     for (const style of BUILTIN_STYLES) expect(failure.message).toContain(style.id);
@@ -141,7 +142,7 @@ describe("apply: unknown styleId", () => {
       (error: unknown) => error,
     );
 
-    if (!(failure instanceof HrError)) throw new Error("预期 unknown_style 的 HrError");
+    if (!(failure instanceof HrError)) throw new Error("expected an unknown_style HrError");
     const listed = failure.message.split(NON_DEFAULT_ID).length - 1;
     expect(listed).toBe(1);
   });
@@ -236,7 +237,8 @@ describe("apply: non-string workspace (config comes from hand-written YAML, runt
       );
 
       expect(failure).toBeInstanceOf(HrError);
-      if (!(failure instanceof HrError)) throw new Error("上面的断言已保证是 HrError");
+      if (!(failure instanceof HrError))
+        throw new Error("the assertion above already guarantees an HrError");
       expect(failure.code).toBe("invalid_input");
       expect(failure.message).toContain("config.workspace");
       expect(failure.message).toContain(kind);

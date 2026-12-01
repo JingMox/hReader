@@ -111,9 +111,9 @@ describe("KD registry · cap", () => {
   it("should give every entry a KD-nn shaped id and a one-line English summary", () => {
     const offences: Offence[] = KNOWN_DEFECTS.flatMap((defect) => {
       const problems: string[] = [];
-      if (!/^KD-\d{2}$/u.test(defect.id)) problems.push(`id 形状不对：${defect.id}`);
+      if (!/^KD-\d{2}$/u.test(defect.id)) problems.push(`id is not KD-nn shaped: ${defect.id}`);
       if (defect.summary.trim().length === 0 || defect.summary.includes("\n"))
-        problems.push("summary 必须是单行非空英文概述");
+        problems.push("summary must be a single non-empty English line");
       return problems.map((problem) => ({ where: defect.id, problem }));
     });
 

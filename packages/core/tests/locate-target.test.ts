@@ -61,7 +61,7 @@ const failureOf = (target: string): HrError => {
     if (error instanceof HrError) return error;
     throw error;
   }
-  throw new Error("期望定位失败，但成功了");
+  throw new Error("expected locate to fail, but it succeeded");
 };
 
 beforeEach(() => {

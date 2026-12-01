@@ -29,7 +29,8 @@ export const fakeHostOf = (): FakeHost => {
   const ctx: HostContext = {
     systemPrompt: {
       section: (section) => {
-        if (sections.has(section.name)) throw new Error(`同名 section 重复注册：${section.name}`);
+        if (sections.has(section.name))
+          throw new Error(`section registered twice under the same name: ${section.name}`);
         sections.set(section.name, section);
         return () => {
           sections.delete(section.name);

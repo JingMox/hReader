@@ -27,7 +27,7 @@ const ROOT_ATTRS = [
 const onlyNewId = (outcome: PatchOutcome): string => {
   const [id] = outcome.newIds;
   if (id === undefined || outcome.newIds.length !== 1) {
-    throw new Error(`期望恰好一个新 ID，实际 ${JSON.stringify(outcome.newIds)}`);
+    throw new Error(`expected exactly one new ID, got ${JSON.stringify(outcome.newIds)}`);
   }
   return id;
 };

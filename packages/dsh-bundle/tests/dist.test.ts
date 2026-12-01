@@ -32,7 +32,8 @@ const specifiersOf = (text: string): string[] =>
 
 /** Reads an export by name (dynamic import yields `any`; everything is narrowed to `unknown` before asserting). */
 const exportOf = (module: unknown, name: string): unknown => {
-  if (typeof module !== "object" || module === null) throw new Error("dist 没有导出命名空间");
+  if (typeof module !== "object" || module === null)
+    throw new Error("dist did not export a namespace");
   return Object.entries(module).find(([key]) => key === name)?.[1];
 };
 

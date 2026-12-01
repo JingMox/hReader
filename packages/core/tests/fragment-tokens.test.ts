@@ -46,7 +46,7 @@ const chainToTag = (root: HtmlNode, tag: string): readonly HtmlElementNode[] => 
     if (node.kind === "element") path.pop();
     return false;
   };
-  if (!walk(root)) throw new Error(`测试装置：树里没有 <${tag}>`);
+  if (!walk(root)) throw new Error(`test fixture: no <${tag}> in the tree`);
   return path;
 };
 

@@ -74,7 +74,9 @@ export const spawnFixture = (name: string, args: readonly string[]): FixtureWork
       try {
         return await next();
       } catch (error) {
-        throw new Error(`子进程 ${name} 未按时回话：${stderr}`, { cause: error });
+        throw new Error(`child process ${name} did not answer in time: ${stderr}`, {
+          cause: error,
+        });
       }
     },
     exit,

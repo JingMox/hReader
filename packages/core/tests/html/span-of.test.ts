@@ -33,7 +33,7 @@ const articleOf = (locations = true): HtmlElementNode => {
   const [article] = elementsOf(parseHtml(HTML, { locations }).root).filter(
     (element) => element.tag === "article",
   );
-  if (article === undefined) throw new Error("解析树里没有 <article>");
+  if (article === undefined) throw new Error("no <article> in the parse tree");
   return article;
 };
 
