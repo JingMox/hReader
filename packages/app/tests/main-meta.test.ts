@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { TargetLike } from "../src/dom.ts";
 import type { DocMetaReply } from "../src/guard.ts";
+import { bootWith, createHttpIo } from "../src/main.ts";
 import {
   ARTICLE,
   CSS,
@@ -69,7 +70,6 @@ interface Rig {
 const bootedPanel = async (meta: Partial<DocMetaReply>): Promise<Rig> => {
   install("doc.html", "http://x/?doc=doc.html", respondOf(meta));
   const fake = createFakeHost();
-  const { bootWith, createHttpIo } = await import("../src/main.ts");
   bootWith({
     docId: "doc.html",
     themes: { themes: ["atelier-editorial"], default: "atelier-editorial" },
@@ -146,7 +146,6 @@ describe("main-meta · openExternal (desktop bridge)", () => {
     const assign = vi.fn();
     winOf().location.assign = assign;
     const fake = createFakeHost();
-    const { bootWith, createHttpIo } = await import("../src/main.ts");
     const respond = respondOf({ sourceUrl });
     vi.stubGlobal("fetch", (url: string) => {
       stubs.fetched.push(url);

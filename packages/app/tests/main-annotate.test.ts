@@ -6,8 +6,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AppIo } from "../src/main.ts";
+import { bootDocumentWith } from "../src/main.ts";
 import { REQUIRED_ANCHORS } from "../src/anchors.ts";
 import { fakeElement, type FakeElement } from "./support/fake-dom.ts";
+import { createFakeHost } from "./support/fake-host.ts";
 import { flush, happy, install, jsonOf, load, stubs } from "./support/main-stubs.ts";
 
 const ROOT = "#hr-root";
@@ -282,8 +284,7 @@ describe("main · annotate mode e2e", () => {
   it("should report the missing write channel when io has no post", async () => {
     install("doc.html", "http://x/", annotateRespond());
     installForeignDom();
-    const { bootDocumentWith } = await import("../src/main.ts");
-    const fake = (await import("./support/fake-host.ts")).createFakeHost();
+    const fake = createFakeHost();
     const io: AppIo = {
       text: () => Promise.resolve(""),
       json: (path, guard) => {

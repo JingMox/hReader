@@ -8,6 +8,14 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { Host } from "../src/dom.ts";
 import type { AppIo } from "../src/main.ts";
+import {
+  bootWith,
+  createHttpIo,
+  isModelResponse,
+  isThemeList,
+  main,
+  reportFailure,
+} from "../src/main.ts";
 import { fakeElement, withBlocks } from "./support/fake-dom.ts";
 import {
   ARTICLE,
@@ -134,8 +142,6 @@ describe("main · injectable surface (@internal bootWith / main) · entry and gu
     installGlobals("doc.html", "http://x/");
     const { texts, host } = recordingHostOf();
 
-    const { main } = await import("../src/main.ts");
-
     await main({ host, io: ioOf(CSS), docIdSource: { attr: null, href: "http://x/" } });
 
     expect(texts).toEqual([["#hr-doc", "没有指定文档：用 /?doc=<docId> 打开"]]);
@@ -144,8 +150,6 @@ describe("main · injectable surface (@internal bootWith / main) · entry and gu
   it("should reject when an injected insight payload fails its guard", async () => {
     installGlobals("doc.html", "http://x/?doc=doc.html");
     const { host } = recordingHostOf();
-
-    const { main } = await import("../src/main.ts");
 
     await expect(
       main({
@@ -164,8 +168,6 @@ describe("main · injectable surface (@internal bootWith / main) · theme wiring
   it("should write the picked theme's CSS into #hr-theme exactly once", async () => {
     installGlobals("doc.html", "http://x/?doc=doc.html");
     const { texts, host, fireChange } = recordingHostOf();
-
-    const { bootWith } = await import("../src/main.ts");
 
     const booted = bootWith({
       docId: "doc.html",
@@ -191,7 +193,6 @@ describe("main · injectable surface (@internal bootWith / main) · theme wiring
     vi.stubGlobal("document", { ...stubs.doc, createElement: () => box });
     const asked: string[] = [];
 
-    const { main } = await import("../src/main.ts");
     await main({ io: ioOf(CSS, asked), docIdSource: { attr: "doc.html", href: "http://x/" } });
     await flush();
     stubs.keyHandlers[0]?.({ key: "c" });
@@ -202,9 +203,7 @@ describe("main · injectable surface (@internal bootWith / main) · theme wiring
 });
 
 describe("main · remaining guard and fallback branches", () => {
-  it("should reject a non-record theme list before touching its fields", async () => {
-    const { isThemeList } = await import("../src/main.ts");
-
+  it("should reject a non-record theme list before touching its fields", () => {
     expect(isThemeList(null)).toBe(false);
     expect(isThemeList("themes")).toBe(false);
     expect(isThemeList([themes])).toBe(false);
@@ -217,15 +216,12 @@ describe("main · remaining guard and fallback branches", () => {
         new Response("{}", { status: 200, headers: { "content-type": "application/json" } }),
       ),
     );
-    const { createHttpIo, isModelResponse } = await import("../src/main.ts");
-
     await expect(createHttpIo().json("/api/doc/doc.html/model", isModelResponse)).rejects.toThrow(
       "/api/doc/doc.html/model → 响应形状不符",
     );
   });
 
-  it("should render a non-Error rejection as text instead of crashing", async () => {
-    const { reportFailure } = await import("../src/main.ts");
+  it("should render a non-Error rejection as text instead of crashing", () => {
     const { texts, host } = recordingHostOf();
 
     reportFailure(host, "boom");
@@ -243,7 +239,6 @@ describe("main · end-to-end wiring (entry → host event → dispatchIntent →
     const asked: string[] = [];
     const io = ioOf(CSS, asked);
 
-    const { main } = await import("../src/main.ts");
     await main({ host, io, docIdSource: { attr: "doc.html", href: "http://x/" } });
     await flush();
 
@@ -263,7 +258,6 @@ describe("main · end-to-end wiring (entry → host event → dispatchIntent →
     const { texts, host, fireChange } = recordingHostOf();
     const failing = failingIoOf("/api/theme/broken");
 
-    const { main } = await import("../src/main.ts");
     await main({ host, io: failing, docIdSource: { attr: "doc.html", href: "http://x/" } });
     await flush();
 
