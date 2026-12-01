@@ -470,6 +470,7 @@ describe("writeCapture · hostile asset paths", () => {
     "lpt²",
     "lpt³",
   ]);
+  /* eslint-disable-next-line no-control-regex -- the judge deliberately matches C0/DEL. */
   const JUDGE_ILLEGAL = /[<>:"|?*\u0000-\u001f\u007f]/u;
   const judgeAssetOk = (path: string): boolean => {
     if (path.includes("\0") || path.includes("\\") || path.startsWith("/")) return false;

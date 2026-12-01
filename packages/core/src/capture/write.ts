@@ -76,6 +76,7 @@ const invalidAssetPath = (path: string): HrError =>
  * `:` names an NTFS alternate data stream), the C0 controls and DEL. A synced
  * workspace must not hold them either, so the refusal is unconditional.
  */
+/* eslint-disable-next-line no-control-regex -- the C0/DEL match is the whole point of the check. */
 const WINDOWS_ILLEGAL_ASSET_CHAR = /[<>:"|?*\u0000-\u001f\u007f]/u;
 
 /**
