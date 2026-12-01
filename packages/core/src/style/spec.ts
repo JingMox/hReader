@@ -32,7 +32,7 @@ const mapping = <Shape extends z.ZodRawShape>(shape: Shape) =>
     })
     .strict();
 
-/** The whole block may be omitted): `sentence_rhythm:` (empty value) equals not writing it — both take the builtin default. */
+/** The whole block may be omitted: `sentence_rhythm:` (empty value) equals not writing it — both take the builtin default. */
 const optionalMapping = <Schema extends z.ZodTypeAny>(schema: Schema) =>
   z.preprocess((value) => value ?? {}, schema);
 

@@ -9,7 +9,7 @@ export interface TextChunk {
 }
 
 /** Cell-count cap for character-level comparison: `(n+1)*(m+1) <= 8_000_000` (4 bytes per cell, ≈32 MB).
- * Why not a character count: a `20 000 × 20 000` table is 1.5 GB (clipping #10); capping cells stops it before allocation. */
+ * Why not a character count: a `20 000 × 20 000` table is 1.5 GB (audit item #10: text clipping); capping cells stops it before allocation. */
 const DIFF_CELL_LIMIT = 8_000_000;
 
 /** Character cap: checked before the cell-count gate; a single block longer than it degrades immediately. */

@@ -9,8 +9,9 @@ const diagnosticOf = (code: DiagnosticCode, message: string): Diagnostic => ({
 });
 
 /**
- * Keep only parse diagnostics inside the target subtree: `path` equals the target or starts with
- * `<target path>`. Document-level diagnostics (no `path`) belong to no subtree and are naturally excluded.
+ * Keep only parse diagnostics inside the target subtree: `path` equals the target or starts with the
+ * target path followed by `>` (so `p[1]` can't match `p[12]`). Document-level diagnostics (no `path`)
+ * belong to no subtree and are naturally excluded.
  */
 export const withinSubtree = (
   diagnostics: readonly Diagnostic[],

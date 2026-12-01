@@ -1,6 +1,7 @@
 // This layer: the judgments that cut untrusted HTML down to safe semantic content (wholesale-dropped elements,
 // stripped attributes, pseudo-protocol and external-link accounting), plus probing "does the document have
 // an executable surface"; the `print` (print output) and `import` (foreign-document onboarding) presets share
+// the same judgments and the same two rule tables; this module does not mutate the tree, parse, or serialize.
 
 import type { HtmlAttribute, HtmlElementNode, HtmlNode } from "./constants";
 import { decodeCssEscapes, scrubCss } from "../css/scrub";
