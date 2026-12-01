@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SEARCH_LIMITS, serializeSidecarFile } from "@hreader/core";
 
 import {
+  codeOf,
   isErrorResultOf,
   isRecord,
   leaveWorkspace,
@@ -179,6 +180,8 @@ describe("hr_search", () => {
     await rm(workspace, { recursive: true, force: true });
     const result = await client.callTool({ name: "hr_search", arguments: { query: "摩托" } });
     expect(isErrorResultOf(result)).toBe(true);
+    // The folded core error, not a swallowed-rejection TypeError → internal.
+    expect(codeOf(result)).toBe("not_a_file");
   });
 
   it("should report a clean answer for an empty workspace", async () => {
