@@ -1,7 +1,7 @@
 // This layer: `cli.ts`'s argument parsing, exit codes and transport startup (all io injected, no real processes);
 // the two-line shell of `main.ts` is also evaluated once here (the real-subprocess check lives in `stdio.test.ts`, the shape the host sees).
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tmpdir } from "node:os";
 
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -237,13 +237,25 @@ describe("startHttp", () => {
 });
 
 describe("main.ts · process shell", () => {
+  // main.ts runs `process.exitCode = await runMain(...)` at import time: the cache must be
+  // reset so a module instance already evaluated by an earlier test cannot make the import
+  // below a silent no-op.
+  beforeEach(() => {
+    vi.resetModules();
+  });
+
   it("should hand argv to runMain and set the exit code", async () => {
     const lines = stderrLines();
-    process.argv = [process.execPath, "main.ts", "--help"];
+    const argv = process.argv;
+    try {
+      process.argv = [process.execPath, "main.ts", "--help"];
 
-    await import("../src/main");
+      await import("../src/main");
 
-    expect(process.exitCode).toBe(0);
-    expect(lines.join("")).toContain(USAGE);
+      expect(process.exitCode).toBe(0);
+      expect(lines.join("")).toContain(USAGE);
+    } finally {
+      process.argv = argv;
+    }
   });
 });
