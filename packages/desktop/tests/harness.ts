@@ -130,6 +130,7 @@ export interface Hrd {
   applyPrefs: () => void;
   ensureDefaultThemeLoaded: () => void;
   buildUiThemeOptionsHtml: () => string;
+  assetToggleKey: (path: string) => string;
   saveExpandedDirs: (set: Set<string>) => void;
   renderFilesPanel: (filter: string) => void;
   filterToc: (filter: string) => void;

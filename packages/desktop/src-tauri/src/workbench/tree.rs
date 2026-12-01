@@ -179,14 +179,95 @@ fn find_ascii_ci(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
         .map(|pos| pos + from)
 }
 
+/// Parse `&#[0-9]+;` or `&#[xX][0-9a-fA-F]+;` at `start` (the `&`), returning
+/// the decoded character and the index right after the `;`. Malformed
+/// references, digit overflow and non-scalar values (surrogates, above
+/// U+10FFFF) fail — the caller then keeps the raw text, the same treatment
+/// invalid decimal references get. NUL decodes to U+FFFD as in HTML itself.
+fn parse_numeric_entity(bytes: &[u8], start: usize) -> Option<(char, usize)> {
+    // The caller only checks bytes[start] == '&'; the '#' is required here.
+    if bytes.get(start + 1) != Some(&b'#') {
+        return None;
+    }
+    let mut i = start + 2;
+    let radix = match bytes.get(i) {
+        Some(b'x') | Some(b'X') => {
+            i += 1;
+            16
+        }
+        _ => 10,
+    };
+    let digit_start = i;
+    while bytes.get(i).is_some_and(|b| {
+        if radix == 16 {
+            b.is_ascii_hexdigit()
+        } else {
+            b.is_ascii_digit()
+        }
+    }) {
+        i += 1;
+    }
+    if i == digit_start || bytes.get(i) != Some(&b';') {
+        return None;
+    }
+    let digits = std::str::from_utf8(&bytes[digit_start..i]).ok()?;
+    let value = u32::from_str_radix(digits, radix).ok()?;
+    let ch = if value == 0 {
+        '\u{FFFD}'
+    } else {
+        char::from_u32(value)?
+    };
+    Some((ch, i + 1))
+}
+
+/// Parse `&name;` at `start` (the `&`) for the small named set the reader
+/// decodes, returning the decoded character and the index right after `;`.
+/// The `;` is required, matching the strictness numeric references get.
+fn parse_named_entity(bytes: &[u8], start: usize) -> Option<(char, usize)> {
+    const NAMED: [(&[u8], char); 6] = [
+        (b"nbsp", ' '),
+        (b"amp", '&'),
+        (b"lt", '<'),
+        (b"gt", '>'),
+        (b"quot", '"'),
+        (b"apos", '\''),
+    ];
+    for (name, ch) in NAMED {
+        let end = start + 1 + name.len();
+        if bytes.get(start + 1..end) == Some(name) && bytes.get(end) == Some(&b';') {
+            return Some((ch, end + 1));
+        }
+    }
+    None
+}
+
+/// Decode the entities a `<title>` may carry in one left-to-right pass: at
+/// each `&`, try a numeric reference, then the named set; a match emits the
+/// decoded character and scanning resumes after the `;`, so the output is
+/// never rescanned — `&#38;lt;` stays `&lt;` (HTML semantics) rather than
+/// collapsing to `<`, and `&amp;lt;` stays `&lt;` too. A reference without
+/// its `;` (`&#65`, `&amp`) or a malformed/non-scalar numeric stays literal
+/// on purpose — the same strictness the named entities have always had.
 fn decode_title_entities(raw: &str) -> String {
-    raw.replace("&nbsp;", " ")
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&apos;", "'")
+    let bytes = raw.as_bytes();
+    let mut out = String::with_capacity(raw.len());
+    let mut copied = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'&' {
+            let parsed = parse_numeric_entity(bytes, i).or_else(|| parse_named_entity(bytes, i));
+            if let Some((ch, end)) = parsed {
+                out.push_str(&raw[copied..i]);
+                out.push(ch);
+                copied = end;
+                i = end;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    out.push_str(&raw[copied..]);
+    out
 }
 
 /// Best-effort `<title>` extraction for a folded page directory: bounded read,
@@ -272,6 +353,15 @@ fn scan_dir(dir: &Path, rel: &str, depth: usize, budget: &mut ScanBudget) -> Dir
             .then_with(|| a.0.cmp(&b.0))
     });
 
+    let html_count = html_files.len();
+    // A sole HTML file claims its node before ANY resource — subdirectory or
+    // loose file — can take budget: claimed entries are the page's assets, so
+    // an asset flood truncates the listing, it must not evict the document.
+    let page_fits = html_count == 1 && budget.remaining > 0;
+    if page_fits {
+        budget.remaining -= 1;
+    }
+
     // Each subdirectory is scanned exactly once; the emitted node is then
     // either kept as a child or moved into a page's asset list.
     let mut scanned: Vec<DirScan> = Vec::with_capacity(subdirs.len());
@@ -289,10 +379,10 @@ fn scan_dir(dir: &Path, rel: &str, depth: usize, budget: &mut ScanBudget) -> Dir
     let all_subs_clean = scanned.iter().all(|s| s.clean);
 
     let mut children: Vec<TreeNode> = Vec::new();
-    let html_count = html_files.len();
     if html_count == 1 {
         // D10 rule 2: the sole HTML file claims every other entry, provided a
         // claimed subdirectory is `clean` (no HTML of its own, fully scanned).
+        // Its node budget was already claimed before the subdirectory scans.
         let (name, path, entry_rel) = html_files.swap_remove(0);
         let mut page_assets: Vec<TreeNode> = Vec::new();
         for scan in scanned {
@@ -311,27 +401,25 @@ fn scan_dir(dir: &Path, rel: &str, depth: usize, budget: &mut ScanBudget) -> Dir
             page_assets.push(file_node(fname, frel, true, Vec::new()));
         }
         page_assets.sort_by(compare_tree_nodes);
-        if budget.remaining == 0 {
+        if !page_fits {
             complete = false;
+        } else if is_index_page(&name) && children.is_empty() {
+            // The whole directory is one page plus its resources: collapse it.
+            let page = file_node(name, entry_rel.clone(), false, Vec::new());
+            return DirScan {
+                node: Some(TreeNode {
+                    name: dir_name_of(dir, rel),
+                    path: rel.to_string(),
+                    kind: TreeEntryKind::PageFolder,
+                    children: vec![page],
+                    assets: page_assets,
+                    title: html_page_title(&path),
+                    entry: Some(entry_rel),
+                    hidden: false,
+                }),
+                clean: false,
+            };
         } else {
-            budget.remaining -= 1;
-            if is_index_page(&name) && children.is_empty() {
-                // The whole directory is one page plus its resources: collapse it.
-                let page = file_node(name, entry_rel.clone(), false, Vec::new());
-                return DirScan {
-                    node: Some(TreeNode {
-                        name: dir_name_of(dir, rel),
-                        path: rel.to_string(),
-                        kind: TreeEntryKind::PageFolder,
-                        children: vec![page],
-                        assets: page_assets,
-                        title: html_page_title(&path),
-                        entry: Some(entry_rel),
-                        hidden: false,
-                    }),
-                    clean: false,
-                };
-            }
             children.push(file_node(name, entry_rel, false, page_assets));
         }
     } else {
@@ -773,6 +861,113 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// The node budget truncates a page's asset listing, never the page
+    /// itself: a single-HTML directory with more non-HTML entries than the
+    /// budget allows must still emit its document.
+    #[test]
+    fn index_page_survives_when_assets_exceed_node_budget() {
+        let dir = temp_ws("page-budget");
+        let site = dir.join("big");
+        fs::create_dir_all(&site).expect("site dir");
+        fs::write(site.join("index.html"), "<title>T</title>").expect("index");
+        for i in 0..2001 {
+            fs::write(site.join(format!("res{i:04}.dat")), "x").expect("dat");
+        }
+
+        let tree = scan_workspace_tree(&dir);
+        assert_eq!(tree.len(), 1);
+        let node = &tree[0];
+        assert_eq!(node.kind, TreeEntryKind::PageFolder);
+        assert_eq!(node.entry.as_deref(), Some("big/index.html"));
+        // Budget: 1 for the dir, 1 for the page, the rest on asset leaves.
+        assert_eq!(node.assets.len(), MAX_TREE_NODES - 2);
+        assert_eq!(list_html_files(&dir), vec!["big/index.html"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Same budget rule for a non-index page: the file node stays a visible
+    /// child of its directory with a truncated asset list underneath.
+    #[test]
+    fn single_page_survives_when_assets_exceed_node_budget() {
+        let dir = temp_ws("page-budget-nonindex");
+        let site = dir.join("big");
+        fs::create_dir_all(&site).expect("site dir");
+        write(&site.join("note.html"));
+        for i in 0..2001 {
+            fs::write(site.join(format!("res{i:04}.dat")), "x").expect("dat");
+        }
+
+        let tree = scan_workspace_tree(&dir);
+        assert_eq!(tree.len(), 1);
+        let node = &tree[0];
+        assert_eq!(node.kind, TreeEntryKind::Dir);
+        assert_eq!(node.children.len(), 1);
+        let page = &node.children[0];
+        assert_eq!(page.kind, TreeEntryKind::File);
+        assert!(!page.hidden);
+        assert_eq!(page.path, "big/note.html");
+        assert_eq!(page.assets.len(), MAX_TREE_NODES - 2);
+        assert_eq!(list_html_files(&dir), vec!["big/note.html"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A claimed subdirectory is part of the page's assets too: its scan must
+    /// not drain the node budget before the page claims its own node, or the
+    /// document would drop out of the tree while its assets remain.
+    #[test]
+    fn page_survives_when_asset_subdir_drains_node_budget() {
+        let dir = temp_ws("page-budget-subdir");
+        let site = dir.join("big");
+        let flood = site.join("flood");
+        fs::create_dir_all(&flood).expect("flood dir");
+        write(&site.join("note.html"));
+        for i in 0..MAX_TREE_NODES {
+            fs::write(flood.join(format!("res{i:04}.dat")), "x").expect("dat");
+        }
+
+        let tree = scan_workspace_tree(&dir);
+        assert_eq!(tree.len(), 1);
+        let node = &tree[0];
+        assert_eq!(node.kind, TreeEntryKind::Dir);
+        // The flood listing truncates, but the page must still be emitted.
+        assert_eq!(tree_names(&node.children), vec!["flood", "note.html"]);
+        let page = &node.children[1];
+        assert_eq!(page.kind, TreeEntryKind::File);
+        assert!(!page.hidden);
+        assert_eq!(page.path, "big/note.html");
+        assert_eq!(list_html_files(&dir), vec!["big/note.html"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Same rule one level down: a page nested inside another page's
+    /// directory still claims budget before the flood subdirectory beside it.
+    #[test]
+    fn nested_page_survives_when_asset_subdir_drains_node_budget() {
+        let dir = temp_ws("page-budget-nested");
+        let outer = dir.join("outer");
+        let mid = outer.join("mid");
+        let flood = mid.join("flood");
+        fs::create_dir_all(&flood).expect("flood dir");
+        write(&outer.join("outer.html"));
+        write(&mid.join("mid.html"));
+        for i in 0..MAX_TREE_NODES {
+            fs::write(flood.join(format!("res{i:04}.dat")), "x").expect("dat");
+        }
+
+        let tree = scan_workspace_tree(&dir);
+        assert_eq!(tree.len(), 1);
+        let outer_node = &tree[0];
+        assert_eq!(tree_names(&outer_node.children), vec!["mid", "outer.html"]);
+        let mid_node = &outer_node.children[0];
+        assert_eq!(tree_names(&mid_node.children), vec!["flood", "mid.html"]);
+        assert_eq!(mid_node.children[1].path, "outer/mid/mid.html");
+        assert_eq!(
+            list_html_files(&dir),
+            vec!["outer/mid/mid.html", "outer/outer.html"]
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     /// Symlinks are never followed (watcher parity: `followSymlinks: false`):
     /// a link pointing outside the workspace becomes a hidden leaf, never a
     /// directory the scan descends into.
@@ -839,6 +1034,31 @@ mod tests {
         assert_eq!(alias.kind, TreeEntryKind::File);
         assert!(alias.hidden);
         assert!(alias.children.is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A directory literally named `assets:<path>` is legal on Unix
+    /// filesystems (Windows forbids `:` in names, so this is unix-gated). The
+    /// scanner must emit it as an ordinary directory keyed by its real path so
+    /// the webview can keep it apart from a page's asset-expansion state.
+    #[cfg(unix)]
+    #[test]
+    fn dir_named_like_asset_state_key_scans_normally() {
+        let dir = temp_ws("assets-colon");
+        fs::create_dir_all(dir.join("assets:note.html")).expect("colon dir");
+        fs::write(dir.join("assets:note.html/inside.txt"), "x").expect("inside");
+        write(&dir.join("note.html"));
+        write(&dir.join("b.html"));
+
+        let tree = scan_workspace_tree(&dir);
+        assert_eq!(
+            tree_names(&tree),
+            vec!["assets:note.html", "b.html", "note.html"]
+        );
+        let named = &tree[0];
+        assert_eq!(named.kind, TreeEntryKind::Dir);
+        assert_eq!(named.path, "assets:note.html");
+        assert_eq!(named.children.len(), 1);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1020,5 +1240,167 @@ mod tests {
         fs::write(&late, format!("{pad}<title>too late</title>")).expect("late");
         assert_eq!(html_page_title(&late), None);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Numeric character references decode in both bases: `&#x41;`/`&#X41;`
+    /// yield `A` just like `&#65;`. Malformed references and non-scalar values
+    /// (surrogates, above U+10FFFF, digit overflow) stay literal — the same
+    /// treatment invalid decimal references get; NUL maps to U+FFFD as in
+    /// HTML itself.
+    #[test]
+    fn html_title_decodes_numeric_entities() {
+        let dir = temp_ws("title-entities");
+        let cases: [(&str, &str, Option<&str>); 19] = [
+            ("dec", "<title>&#65; B</title>", Some("A B")),
+            ("dec-amp", "<title>a &#38; b</title>", Some("a & b")),
+            ("hex", "<title>&#x41; B</title>", Some("A B")),
+            ("hex-cap-x", "<title>&#X41;</title>", Some("A")),
+            ("hex-mixed", "<title>&#x6a;&#x4A;</title>", Some("jJ")),
+            ("hex-astro", "<title>&#x1F680;</title>", Some("🚀")),
+            ("hex-apos", "<title>it&#x27;s</title>", Some("it's")),
+            ("nul", "<title>a&#0;b</title>", Some("a\u{FFFD}b")),
+            ("hex-nul", "<title>a&#x0;b</title>", Some("a\u{FFFD}b")),
+            ("empty", "<title>&#;x</title>", Some("&#;x")),
+            ("hex-empty", "<title>&#x;y</title>", Some("&#x;y")),
+            ("hex-bad", "<title>&#xZZ;</title>", Some("&#xZZ;")),
+            ("surrogate", "<title>&#xD800;</title>", Some("&#xD800;")),
+            ("dec-surrogate", "<title>&#55296;</title>", Some("&#55296;")),
+            ("too-big", "<title>&#x110000;</title>", Some("&#x110000;")),
+            (
+                "dec-too-big",
+                "<title>&#1114112;</title>",
+                Some("&#1114112;"),
+            ),
+            ("no-semi", "<title>&#x41</title>", Some("&#x41")),
+            ("amp-then-dec", "<title>&amp;#65;</title>", Some("&#65;")),
+            (
+                "overflow",
+                "<title>&#999999999999;</title>",
+                Some("&#999999999999;"),
+            ),
+        ];
+        for (name, html, expected) in cases {
+            let p = dir.join(format!("{name}.html"));
+            fs::write(&p, html).expect("write");
+            assert_eq!(html_page_title(&p).as_deref(), expected, "{name}");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Decoding is a single left-to-right pass: a character produced by one
+    /// reference never starts another. `&#38;lt;` is the literal text `&lt;`
+    /// (HTML semantics), not `<`; `&amp;lt;` stays `&lt;` for the same reason.
+    #[test]
+    fn html_title_entities_do_not_decode_twice() {
+        let dir = temp_ws("title-single-pass");
+        let cases: [(&str, &str, Option<&str>); 8] = [
+            ("num-lt", "<title>&#38;lt;</title>", Some("&lt;")),
+            ("hex-amp", "<title>&#x26;amp;</title>", Some("&amp;")),
+            ("num-nbsp", "<title>&#38;nbsp;</title>", Some("&nbsp;")),
+            ("amp-lt", "<title>&amp;lt;</title>", Some("&lt;")),
+            ("amp-hex", "<title>&amp;#x41;</title>", Some("&#x41;")),
+            ("num-gt", "<title>&#38;gt;x</title>", Some("&gt;x")),
+            ("lt-tail", "<title>&lt;&#38;lt;</title>", Some("<&lt;")),
+            ("bare-digits", "<title>&49;</title>", Some("&49;")),
+        ];
+        for (name, html, expected) in cases {
+            let p = dir.join(format!("{name}.html"));
+            fs::write(&p, html).expect("write");
+            assert_eq!(html_page_title(&p).as_deref(), expected, "{name}");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Differential check against an independent single-pass reference
+    /// decoder (numeric reference first, then the named set; anything else
+    /// literal) over random soup heavy in entity syntax.
+    #[test]
+    fn html_title_entity_decoding_matches_reference() {
+        fn reference_decode(raw: &str) -> String {
+            const NAMED: [(&str, char); 6] = [
+                ("nbsp", ' '),
+                ("amp", '&'),
+                ("lt", '<'),
+                ("gt", '>'),
+                ("quot", '"'),
+                ("apos", '\''),
+            ];
+            let mut out = String::with_capacity(raw.len());
+            let mut rest = raw;
+            while !rest.is_empty() {
+                if let Some(tail) = rest.strip_prefix("&#") {
+                    let (radix, digit_src) = match tail.strip_prefix(['x', 'X']) {
+                        Some(hex_tail) => (16, hex_tail),
+                        None => (10, tail),
+                    };
+                    let n = digit_src
+                        .bytes()
+                        .take_while(|b| {
+                            if radix == 16 {
+                                b.is_ascii_hexdigit()
+                            } else {
+                                b.is_ascii_digit()
+                            }
+                        })
+                        .count();
+                    if n > 0 && digit_src[n..].starts_with(';') {
+                        if let Ok(value) = u32::from_str_radix(&digit_src[..n], radix) {
+                            let ch = if value == 0 {
+                                Some('\u{FFFD}')
+                            } else {
+                                char::from_u32(value)
+                            };
+                            if let Some(ch) = ch {
+                                out.push(ch);
+                                rest = &digit_src[n + 1..];
+                                continue;
+                            }
+                        }
+                    }
+                } else if let Some(body) = rest.strip_prefix('&') {
+                    let mut matched = false;
+                    for (name, ch) in NAMED {
+                        if body.starts_with(name) && body[name.len()..].starts_with(';') {
+                            out.push(ch);
+                            rest = &rest[name.len() + 2..];
+                            matched = true;
+                            break;
+                        }
+                    }
+                    if matched {
+                        continue;
+                    }
+                }
+                let ch = rest.chars().next().expect("non-empty");
+                out.push(ch);
+                rest = &rest[ch.len_utf8()..];
+            }
+            out
+        }
+
+        let tokens: [&str; 20] = [
+            "&", "#", "x", "X", ";", "0", "9", "4", "1", "amp", "lt", "gt", "quot", "nbsp", "apos",
+            "&#", "&#x", "&amp;", "&#38;", "é",
+        ];
+        // Fixed-seed xorshift64: deterministic on every platform.
+        let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for case in 0..4000 {
+            let len = (next() % 24) as usize;
+            let mut input = String::new();
+            for _ in 0..len {
+                input.push_str(tokens[(next() as usize) % tokens.len()]);
+            }
+            assert_eq!(
+                decode_title_entities(&input),
+                reference_decode(&input),
+                "case {case} input {input:?}"
+            );
+        }
     }
 }

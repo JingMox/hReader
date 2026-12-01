@@ -88,10 +88,12 @@ function workspaceTreeNodes() {
 }
 
 // Expansion of a page's asset list is persisted in the same per-workspace set
-// as directory expansion, under an "assets:" prefix so it can never collide
-// with a real directory path.
+// as directory expansion. The key carries a NUL byte — a character no file
+// name can contain on any OS — so a directory literally named "assets:<path>"
+// can never collide with a page's asset state. Every read and write of these
+// keys goes through this one function.
 function assetToggleKey(path) {
-  return "assets:" + path;
+  return "\u0000assets:" + path;
 }
 
 // Same ordering as Rust `compare_tree_nodes`: directories first, then
@@ -722,6 +724,7 @@ hrd.state.thumbSse = null;
 hrd.state.thumbTagObs = null;
 
 Object.assign(hrd, {
+  assetToggleKey,
   saveExpandedDirs,
   renderFilesPanel,
   filterToc,

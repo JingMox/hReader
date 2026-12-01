@@ -155,7 +155,7 @@ function handleFilesPanelClick(e, search) {
   // Page-asset marker: expands/collapses that page's asset list without affecting "click row to open document".
   const assetToggle = e.target.closest("[data-hrd-assets]");
   if (assetToggle) {
-    const key = "assets:" + assetToggle.getAttribute("data-hrd-assets");
+    const key = hrd.assetToggleKey(assetToggle.getAttribute("data-hrd-assets"));
     if (hrd.state.expandedDirs.has(key)) hrd.state.expandedDirs.delete(key);
     else hrd.state.expandedDirs.add(key);
     hrd.saveExpandedDirs(hrd.state.expandedDirs);

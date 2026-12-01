@@ -78,14 +78,14 @@ describe("asset folding marker", () => {
     s.hrd.renderFilesPanel("");
     const toggle = mustGet(s.document, '[data-hrd-assets="note.html"]') as HTMLElement;
     toggle.click();
-    expect(s.hrd.state.expandedDirs.has("assets:note.html")).toBe(true);
+    expect(s.hrd.state.expandedDirs.has("\u0000assets:note.html")).toBe(true);
     const raw = s.window.localStorage.getItem("hrd_tree_open_/tmp/ws");
-    expect(JSON.parse(String(raw))).toContain("assets:note.html");
+    expect(JSON.parse(String(raw))).toContain("\u0000assets:note.html");
     // The asset container opens; the nested dir inside stays collapsed.
     expect(panel(s).querySelectorAll(".hrd-tree-children.collapsed").length).toBe(1);
     // Collapse again.
     (mustGet(s.document, '[data-hrd-assets="note.html"]') as HTMLElement).click();
-    expect(s.hrd.state.expandedDirs.has("assets:note.html")).toBe(false);
+    expect(s.hrd.state.expandedDirs.has("\u0000assets:note.html")).toBe(false);
     expect(panel(s).querySelectorAll(".hrd-tree-children.collapsed").length).toBe(2);
     s.dispose();
   });
@@ -136,6 +136,51 @@ describe("asset folding marker", () => {
     expect(p.querySelector('[data-hrd-file="note.html"]')).not.toBeNull();
     expect(p.querySelector('[data-hrd-asset="note_files/style.css"]')).not.toBeNull();
     expect(p.querySelector('[data-hrd-file="plain.html"]')).toBeNull();
+    s.dispose();
+  });
+
+  it("should keep a real dir named like the asset key from sharing expansion state", () => {
+    const s = createSandbox({
+      ctx: {
+        files: ["note.html", "b.html"],
+        tree: [
+          {
+            name: "note.html",
+            path: "note.html",
+            kind: "file",
+            assets: [{ name: "a.css", path: "note_files/a.css", kind: "file", hidden: true }],
+          },
+          { name: "b.html", path: "b.html", kind: "file" },
+          {
+            name: "assets:note.html",
+            path: "assets:note.html",
+            kind: "dir",
+            children: [
+              {
+                name: "x.txt",
+                path: "assets:note.html/x.txt",
+                kind: "file",
+                hidden: true,
+              },
+            ],
+          },
+        ],
+      },
+    });
+    s.hrd.renderFilesPanel("");
+    // Unix filesystems allow a directory literally named "assets:note.html";
+    // its expansion key is its plain path, so the asset toggle key must carry
+    // a byte no real file name can contain.
+    (mustGet(s.document, '[data-hrd-dir="assets:note.html"]') as HTMLElement).click();
+    expect(s.hrd.state.expandedDirs.has("assets:note.html")).toBe(true);
+    expect(s.hrd.state.expandedDirs.has("\u0000assets:note.html")).toBe(false);
+    const assetsGroup = mustGet(s.document, '[data-hrd-assets="note.html"]').closest(
+      ".hrd-tree-group",
+    );
+    expect(assetsGroup?.querySelector(".hrd-tree-children.collapsed")).not.toBeNull();
+    (mustGet(s.document, '[data-hrd-assets="note.html"]') as HTMLElement).click();
+    expect(s.hrd.state.expandedDirs.has("\u0000assets:note.html")).toBe(true);
+    expect(s.hrd.state.expandedDirs.has("assets:note.html")).toBe(true);
     s.dispose();
   });
 });
@@ -359,13 +404,13 @@ describe("keyboard and search regression", () => {
   it("should still toggle real directories and the expanded-dirs keys do not collide", () => {
     const s = makePageSandbox();
     s.hrd.renderFilesPanel("");
-    // Asset state uses an "assets:" prefix; a directory named like it cannot
-    // collide because real dir paths never start with that prefix.
+    // Asset state uses a NUL-prefixed key; a directory keeps its plain path,
+    // so the two namespaces can never collide.
     const toggle = mustGet(s.document, '[data-hrd-assets="note.html"]') as HTMLElement;
     toggle.click();
     const dirToggle = mustGet(s.document, '[data-hrd-dir="note_files"]') as HTMLElement;
     dirToggle.click();
-    expect(s.hrd.state.expandedDirs.has("assets:note.html")).toBe(true);
+    expect(s.hrd.state.expandedDirs.has("\u0000assets:note.html")).toBe(true);
     expect(s.hrd.state.expandedDirs.has("note_files")).toBe(true);
     s.dispose();
   });
