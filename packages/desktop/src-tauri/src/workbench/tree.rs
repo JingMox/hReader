@@ -773,6 +773,56 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// The node budget truncates a page's asset listing, never the page
+    /// itself: a single-HTML directory with more non-HTML entries than the
+    /// budget allows must still emit its document.
+    #[test]
+    fn index_page_survives_when_assets_exceed_node_budget() {
+        let dir = temp_ws("page-budget");
+        let site = dir.join("big");
+        fs::create_dir_all(&site).expect("site dir");
+        fs::write(site.join("index.html"), "<title>T</title>").expect("index");
+        for i in 0..2001 {
+            fs::write(site.join(format!("res{i:04}.dat")), "x").expect("dat");
+        }
+
+        let tree = scan_workspace_tree(&dir);
+        assert_eq!(tree.len(), 1);
+        let node = &tree[0];
+        assert_eq!(node.kind, TreeEntryKind::PageFolder);
+        assert_eq!(node.entry.as_deref(), Some("big/index.html"));
+        // Budget: 1 for the dir, 1 for the page, the rest on asset leaves.
+        assert_eq!(node.assets.len(), MAX_TREE_NODES - 2);
+        assert_eq!(list_html_files(&dir), vec!["big/index.html"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Same budget rule for a non-index page: the file node stays a visible
+    /// child of its directory with a truncated asset list underneath.
+    #[test]
+    fn single_page_survives_when_assets_exceed_node_budget() {
+        let dir = temp_ws("page-budget-nonindex");
+        let site = dir.join("big");
+        fs::create_dir_all(&site).expect("site dir");
+        write(&site.join("note.html"));
+        for i in 0..2001 {
+            fs::write(site.join(format!("res{i:04}.dat")), "x").expect("dat");
+        }
+
+        let tree = scan_workspace_tree(&dir);
+        assert_eq!(tree.len(), 1);
+        let node = &tree[0];
+        assert_eq!(node.kind, TreeEntryKind::Dir);
+        assert_eq!(node.children.len(), 1);
+        let page = &node.children[0];
+        assert_eq!(page.kind, TreeEntryKind::File);
+        assert!(!page.hidden);
+        assert_eq!(page.path, "big/note.html");
+        assert_eq!(page.assets.len(), MAX_TREE_NODES - 2);
+        assert_eq!(list_html_files(&dir), vec!["big/note.html"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     /// Symlinks are never followed (watcher parity: `followSymlinks: false`):
     /// a link pointing outside the workspace becomes a hidden leaf, never a
     /// directory the scan descends into.
