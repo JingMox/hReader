@@ -3,7 +3,7 @@
 // Failure is a value (`orphaned` / `anchor_lost` / `ambiguous`), never a throw and never a delete.
 
 import type { HtmlElementNode, HtmlNode } from "../html/constants";
-import { HR_ID_ATTRIBUTE } from "../html/constants";
+import { ARTICLE_TAG, HR_ID_ATTRIBUTE } from "../html/constants";
 import { parseHtml } from "../html/parse";
 import { drainStack } from "../html/stack";
 import { attributeOf } from "../model/attrs";
@@ -300,7 +300,13 @@ export const docRelocatorOf = (
   const parsed = parseHtml(html, { scriptingEnabled: true });
   const managed = classifyDocument(parsed).cls === "managed";
   const model = managed ? toDocumentModel(parsed) : undefined;
-  const elements = elementsOf(parsed.root);
+  const all = elementsOf(parsed.root);
+  // For a managed document the model's id set is the addressable set — and the
+  // model covers only the <article> subtree, so the attribute scan must read
+  // the same subtree: a stray data-hr-id repeating a model id outside the
+  // article must not add a region the node level can hit on.
+  const article = managed ? all.find((element) => element.tag === ARTICLE_TAG) : undefined;
+  const elements = article === undefined ? all : elementsOf(article);
   const view: DocView = {
     root: parsed.root,
     elements,
