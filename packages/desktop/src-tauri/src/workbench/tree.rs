@@ -889,6 +889,63 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// A claimed subdirectory is part of the page's assets too: its scan must
+    /// not drain the node budget before the page claims its own node, or the
+    /// document would drop out of the tree while its assets remain.
+    #[test]
+    fn page_survives_when_asset_subdir_drains_node_budget() {
+        let dir = temp_ws("page-budget-subdir");
+        let site = dir.join("big");
+        let flood = site.join("flood");
+        fs::create_dir_all(&flood).expect("flood dir");
+        write(&site.join("note.html"));
+        for i in 0..MAX_TREE_NODES {
+            fs::write(flood.join(format!("res{i:04}.dat")), "x").expect("dat");
+        }
+
+        let tree = scan_workspace_tree(&dir);
+        assert_eq!(tree.len(), 1);
+        let node = &tree[0];
+        assert_eq!(node.kind, TreeEntryKind::Dir);
+        // The flood listing truncates, but the page must still be emitted.
+        assert_eq!(tree_names(&node.children), vec!["flood", "note.html"]);
+        let page = &node.children[1];
+        assert_eq!(page.kind, TreeEntryKind::File);
+        assert!(!page.hidden);
+        assert_eq!(page.path, "big/note.html");
+        assert_eq!(list_html_files(&dir), vec!["big/note.html"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Same rule one level down: a page nested inside another page's
+    /// directory still claims budget before the flood subdirectory beside it.
+    #[test]
+    fn nested_page_survives_when_asset_subdir_drains_node_budget() {
+        let dir = temp_ws("page-budget-nested");
+        let outer = dir.join("outer");
+        let mid = outer.join("mid");
+        let flood = mid.join("flood");
+        fs::create_dir_all(&flood).expect("flood dir");
+        write(&outer.join("outer.html"));
+        write(&mid.join("mid.html"));
+        for i in 0..MAX_TREE_NODES {
+            fs::write(flood.join(format!("res{i:04}.dat")), "x").expect("dat");
+        }
+
+        let tree = scan_workspace_tree(&dir);
+        assert_eq!(tree.len(), 1);
+        let outer_node = &tree[0];
+        assert_eq!(tree_names(&outer_node.children), vec!["mid", "outer.html"]);
+        let mid_node = &outer_node.children[0];
+        assert_eq!(tree_names(&mid_node.children), vec!["flood", "mid.html"]);
+        assert_eq!(mid_node.children[1].path, "outer/mid/mid.html");
+        assert_eq!(
+            list_html_files(&dir),
+            vec!["outer/mid/mid.html", "outer/outer.html"]
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     /// Symlinks are never followed (watcher parity: `followSymlinks: false`):
     /// a link pointing outside the workspace becomes a hidden leaf, never a
     /// directory the scan descends into.
