@@ -81,10 +81,11 @@ interface Watched {
   announced: { readonly realPath: string; readonly revision: string } | undefined;
 }
 
+const loadOfBytes = (target: ResolvedTarget, bytes: Uint8Array): DocumentLoad =>
+  loadDocument(parseHtml(decodeUtf8(bytes, target.realPath)));
+
 const loadOfPath = async (deps: RuntimeDeps, target: ResolvedTarget): Promise<DocumentLoad> =>
-  loadDocument(
-    parseHtml(decodeUtf8(await deps.patch.fs.readFile(target.realPath), target.realPath)),
-  );
+  loadOfBytes(target, await deps.patch.fs.readFile(target.realPath));
 
 interface PublishInput {
   readonly hub: Hub;
@@ -104,8 +105,8 @@ const publishChanged = (input: PublishInput): void => {
       : [];
   input.state.load = input.load;
   const revision = revisionOf(input.bytes);
-  // Only unchanged bytes (mtime flicker/formatting) skip the event; "no model difference" ≠ "file unchanged" (attributes, new nodes without ids).
-  if (revision === input.state.revision) return;
+  // The sha gate at the call site runs in the same task as this publish, so a repeat frame for
+  // identical bytes cannot slip through; "no model difference" ≠ "file unchanged" (attributes, new nodes without ids).
   input.state.revision = revision;
   input.state.announced = { realPath: input.target.realPath, revision };
   input.hub.publish("doc.changed", {
@@ -160,14 +161,11 @@ const watchOf = (
     void deps.patch.fs.readFile(active.realPath).then(
       (bytes) => {
         if (revisionOf(bytes) === state.revision) return;
-        void loadOfPath(deps, active).then(
-          (load) => {
-            publishChanged({ hub, state, load, target: active, bytes });
-          },
-          () => {
-            hub.publish("doc.error", { path: docPath });
-          },
-        );
+        try {
+          publishChanged({ hub, state, load: loadOfBytes(active, bytes), target: active, bytes });
+        } catch {
+          hub.publish("doc.error", { path: docPath });
+        }
       },
       () => {
         hub.publish("doc.error", { path: docPath });
@@ -450,12 +448,15 @@ const rememberOf =
     if (ctx.state.active?.realPath === target.realPath) return target;
     // Load first, then claim active: a binary/bad-UTF-8 document failing to load must not repoint,
     // otherwise the previous document's external edits would leak out as library.changed.
-    const load = await loadOfPath(ctx.deps, target);
-    const revision = revisionOf(await ctx.deps.patch.fs.readFile(target.realPath));
+    // One read feeds both the load and the revision baseline: a second read can land after an
+    // external write and adopt its sha — the watcher's sha-dedupe then drops that write's
+    // doc.changed silently.
+    const bytes = await ctx.deps.patch.fs.readFile(target.realPath);
+    const load = loadOfBytes(target, bytes);
     ctx.state.active = target;
     // Foreign documents aren't refused: `remember` only locates and caches the classification; managed-or-not is judged by `model`/`outline` individually (422/409 contract as usual).
     ctx.state.load = load;
-    ctx.state.revision = revision;
+    ctx.state.revision = revisionOf(bytes);
     ctx.watcher.add(dirname(target.realPath), basename(target.realPath));
     return target;
   };

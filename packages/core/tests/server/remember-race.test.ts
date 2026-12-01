@@ -81,9 +81,10 @@ describe("runtime · remember overlapping an external write", () => {
       await waitFor(() => fires.length >= 2);
       await runtime.remember("doc.html");
       for (const fire of fires) fire("change", "doc.html");
-      // The watcher event's own readFile is the third doc read: waiting on the
-      // count proves the sha-dedupe ran instead of racing the publish check.
-      await waitFor(() => reads >= 3);
+      // Settle, version-agnostic: the buggy build reads the file a third time
+      // inside the watcher event before deduping it away; the fixed build
+      // publishes instead. Either marker proves the event pipeline ran.
+      await waitFor(() => reads >= 3 || ring.since(0).events.length > 0);
       const types = ring.since(0).events.map((event) => event.type);
       expect(types).toContain("doc.changed");
     } finally {
