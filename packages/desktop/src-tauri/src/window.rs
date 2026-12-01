@@ -1929,13 +1929,13 @@ mod tests {
     }
 
     fn accels() -> Vec<(String, Accel)> {
-        shortcut::accels_from_json("{\"showWindow\":\"CmdOrCtrl+Shift+H\"}").expect("合法配置")
+        shortcut::accels_from_json("{\"showWindow\":\"CmdOrCtrl+Shift+H\"}").expect("valid config")
     }
 
     #[test]
     fn register_failure_bubbles_up_as_a_startup_failure() {
         let error = register_with(&accels(), &FakeRegistrar { reject: true })
-            .expect_err("注册失败的 Err 必须冒泡，不许 let _ =");
+            .expect_err("the registration failure's Err must bubble up, never `let _ =` it");
         assert!(matches!(error, ShortcutError::Rejected(_)), "{error:?}");
     }
 
@@ -1949,7 +1949,7 @@ mod tests {
             },
         )];
         let error = register_with(&broken, &FakeRegistrar { reject: false })
-            .expect_err("映射不到系统按键也是启动失败");
+            .expect_err("a key with no system mapping is also a startup failure");
         assert!(
             matches!(&error, ShortcutError::Unmappable(code) if code == "NoSuchKeyName"),
             "{error:?}"
@@ -2044,7 +2044,10 @@ mod tests {
         assert!(!bridge_authorized(&url("bridge?t="), ""));
         let a = mint_bridge_token();
         let b = mint_bridge_token();
-        assert!(!a.is_empty() && a != b, "桥令牌必须随机且不复用");
+        assert!(
+            !a.is_empty() && a != b,
+            "bridge tokens must be random and never reused"
+        );
     }
 
     /// Adversarial surface: equivalent forms for navigation classification — case normalization,
@@ -2140,10 +2143,13 @@ mod tests {
             assert_eq!(classify_navigation(&authed), NavClass::Bridge, "{path}");
             assert!(
                 bridge_authorized(&authed, "secret"),
-                "{path} 带对令牌必须放行"
+                "{path} with the right token must be allowed"
             );
             let bare = Url::parse(&format!("http://hr-desktop.local{path}")).expect("url");
-            assert!(!bridge_authorized(&bare, "secret"), "{path} 无令牌必须拒");
+            assert!(
+                !bridge_authorized(&bare, "secret"),
+                "{path} without a token must be rejected"
+            );
         }
     }
 
@@ -2232,9 +2238,9 @@ mod tests {
     fn verified_target_rejects_escape_and_missing_paths() {
         let ws = std::env::temp_dir().join(format!("hr-reveal-{}", std::process::id()));
         let _ = fs::remove_dir_all(&ws);
-        fs::create_dir_all(ws.join("sub")).expect("建工作区");
-        fs::write(ws.join("doc.html"), "<p>x</p>").expect("写文档");
-        fs::write(ws.join("sub").join("doc.html"), "<p>x</p>").expect("写子文档");
+        fs::create_dir_all(ws.join("sub")).expect("create workspace");
+        fs::write(ws.join("doc.html"), "<p>x</p>").expect("write doc");
+        fs::write(ws.join("sub").join("doc.html"), "<p>x</p>").expect("write child doc");
         // Absolute paths and .. escapes are refused outright — no fall back to the root.
         assert_eq!(resolve_verified_target(&ws, "/etc/passwd"), None);
         assert_eq!(resolve_verified_target(&ws, "../outside.html"), None);
@@ -2249,8 +2255,8 @@ mod tests {
     fn verified_target_resolves_real_paths_inside_the_workspace() {
         let ws = std::env::temp_dir().join(format!("hr-verified-{}", std::process::id()));
         let _ = fs::remove_dir_all(&ws);
-        fs::create_dir_all(ws.join("sub")).expect("建工作区");
-        fs::write(ws.join("sub").join("doc.html"), "<p>x</p>").expect("写子文档");
+        fs::create_dir_all(ws.join("sub")).expect("create workspace");
+        fs::write(ws.join("sub").join("doc.html"), "<p>x</p>").expect("write child doc");
         let ws_real = ws.canonicalize().expect("canonicalize ws");
         assert_eq!(resolve_verified_target(&ws, ""), Some(ws_real.clone()));
         assert_eq!(
@@ -2362,7 +2368,7 @@ mod tests {
             let name = safe_new_filename(raw, ws);
             assert!(
                 !name.starts_with('.'),
-                "{raw:?} 生成了隐藏文件名 {name:?}——文件树按点开头跳过，用户永远看不到这份文件"
+                "{raw:?} produced the hidden filename {name:?} -- the file tree skips dot-prefixed names, so the user could never see this file"
             );
         }
         assert_eq!(safe_new_filename(".hidden", ws), "hidden.html");
@@ -2441,8 +2447,8 @@ mod tests {
     fn doc_error_keeps_the_workspace_and_clears_only_the_document() {
         let root = std::env::temp_dir().join(format!("hr-win-docerr-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).expect("建 workspace");
-        fs::write(root.join("bad.html"), "<p>no article</p>").expect("写文档");
+        fs::create_dir_all(&root).expect("create workspace");
+        fs::write(root.join("bad.html"), "<p>no article</p>").expect("write doc");
 
         let mut state = DesktopState {
             reaper: None,
@@ -2466,10 +2472,16 @@ mod tests {
         let ctx = state.context();
         assert!(
             ctx.doc_id.is_empty(),
-            "文档级失败后没有打开中的文档，空状态页才渲染"
+            "after a doc-level failure no document is open, so the empty-state page must render"
         );
-        assert_eq!(ctx.files, vec!["bad.html"], "文件树必须照常工作");
-        let error = ctx.doc_error.expect("docError 必须进工作台上下文");
+        assert_eq!(
+            ctx.files,
+            vec!["bad.html"],
+            "the file tree must work as usual"
+        );
+        let error = ctx
+            .doc_error
+            .expect("docError must reach the workbench context");
         assert_eq!(error.doc_id, "bad.html");
         assert!(error.message.contains("invalid_document"), "{error:?}");
         assert_eq!(state.reauth_stage, 0);

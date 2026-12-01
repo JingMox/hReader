@@ -312,7 +312,7 @@ mod tests {
             let out = sanitize_custom_css(&format!("x{{color:red}}{variant}y{{color:blue}}"));
             assert!(
                 !out.to_ascii_lowercase().contains("</style"),
-                "{variant:?} 绕过成功：{out}"
+                "{variant:?} bypass succeeded: {out}"
             );
         }
     }
@@ -336,7 +336,7 @@ mod tests {
         );
         fs::write(themes_dir.join("big.json"), huge).expect("write oversized theme");
         let themes = load_custom_themes(None, &root.join("vault"));
-        assert!(themes.is_empty(), "超限主题文件必须跳过");
+        assert!(themes.is_empty(), "over-limit theme files must be skipped");
         let _ = fs::remove_dir_all(&root);
     }
 }

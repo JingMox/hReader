@@ -59,13 +59,13 @@ impl Fixture {
     fn new(tag: &str) -> Self {
         let root = std::env::temp_dir().join(format!("hr-desktop-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(root.join("home/.hreader")).expect("建 home");
-        fs::create_dir_all(root.join("ws")).expect("建 workspace");
+        fs::create_dir_all(root.join("home/.hreader")).expect("create home");
+        fs::create_dir_all(root.join("ws")).expect("create workspace");
         fs::write(
             root.join("ws/doc.html"),
             "<article data-hr-id=\"a\">x</article>",
         )
-        .expect("写文档");
+        .expect("write doc");
         hreader_desktop::exec_guard::write_executable(&root.join("fake-hr"), "#!/bin/sh\n")
             .expect("write fake CLI");
         fs::write(
@@ -75,7 +75,7 @@ impl Fixture {
                 root.join("ws").to_string_lossy()
             ),
         )
-        .expect("写 daemon.json");
+        .expect("write daemon.json");
         Self { root }
     }
 
@@ -107,7 +107,7 @@ impl Drop for Fixture {
 fn conflict_of(error: StartupError) -> Conflict {
     match error {
         StartupError::Conflict(conflict) => conflict,
-        other => panic!("期望冲突，实际是 {other:?}"),
+        other => panic!("expected a conflict, got {other:?}"),
     }
 }
 
@@ -126,10 +126,14 @@ fn navigation_is_refused_when_the_port_changes_hands_before_it() {
         &probe,
         hreader_desktop::signals::watch(),
     ) else {
-        panic!("TOCTOU 复核没过却放行了导航");
+        panic!("navigation was allowed although the TOCTOU recheck failed");
     };
     assert_eq!(conflict_of(error), Conflict::NotAnHreaderDaemon);
-    assert_eq!(probe.rounds.get(), 2, "复核那一轮必须真的跑过");
+    assert_eq!(
+        probe.rounds.get(),
+        2,
+        "the recheck round must actually have run"
+    );
 }
 
 #[test]
@@ -143,9 +147,13 @@ fn navigation_happens_when_the_same_daemon_still_answers() {
         &probe,
         hreader_desktop::signals::watch(),
     )
-    .expect("应当放行");
+    .expect("should be allowed");
     assert!(session.url.contains("?t=tok"), "{}", session.url);
-    assert_eq!(probe.rounds.get(), 2, "放行也是复核一轮之后才拼 URL");
+    assert_eq!(
+        probe.rounds.get(),
+        2,
+        "even when allowed, the URL is only built after a recheck round"
+    );
     session.daemon.reap();
 }
 
@@ -160,10 +168,10 @@ fn navigation_is_refused_when_the_daemon_died_before_it() {
         &probe,
         hreader_desktop::signals::watch(),
     ) else {
-        panic!("daemon 已经死了却还放行导航");
+        panic!("navigation was allowed although the daemon is already dead");
     };
     assert!(
         matches!(error, StartupError::DaemonGone),
-        "端口都不通了：{error:?}"
+        "the port does not connect either: {error:?}"
     );
 }

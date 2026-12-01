@@ -227,7 +227,7 @@ mod tests {
         let hub = platform::Hub::new();
         hub.watch();
         hub.watch();
-        assert!(!hub.stopped(), "还没收到信号就报停下");
+        assert!(!hub.stopped(), "reported stopped before any signal arrived");
     }
 
     #[cfg(unix)]
@@ -238,25 +238,37 @@ mod tests {
             Err("boom".to_string())
         };
         match hub.watch_with(&failing) {
-            Ok(_) => panic!("注册失败必须冒泡"),
-            Err(error) => assert!(error.contains("boom"), "原因要原样带出来：{error}"),
+            Ok(_) => panic!("a registration failure must bubble up"),
+            Err(error) => assert!(
+                error.contains("boom"),
+                "the reason must be carried verbatim: {error}"
+            ),
         }
         let never = |_signal: i32, _flag: Arc<AtomicBool>| -> Result<(), String> {
-            panic!("失败之后不该再碰注册器")
+            panic!("the registrar must not be touched after a failure")
         };
         match hub.watch_with(&never) {
-            Ok(_) => panic!("失败之后不该再给出订阅"),
-            Err(error) => assert!(error.contains("不再重试"), "要说清是不再重试：{error}"),
+            Ok(_) => panic!("no subscription may be yielded after a failure"),
+            Err(error) => assert!(
+                error.contains("不再重试"),
+                "must say it is a no-retry: {error}"
+            ),
         }
     }
 
     #[cfg(unix)]
     #[test]
     fn installed_reports_a_handler_that_is_really_registered() {
-        assert!(watch().installed(), "本机应当装得上 SIGTERM/SIGINT");
+        assert!(
+            watch().installed(),
+            "this machine must be able to install SIGTERM/SIGINT"
+        );
         let hub = platform::Hub::new();
         let accepting = |_signal: i32, _flag: Arc<AtomicBool>| -> Result<(), String> { Ok(()) };
-        assert!(hub.watch_with(&accepting).expect("应当装上").installed());
+        assert!(hub
+            .watch_with(&accepting)
+            .expect("must install")
+            .installed());
     }
 
     #[cfg(unix)]
@@ -268,11 +280,11 @@ mod tests {
         let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
         let recorded = seen.clone();
         let registrar = move |signal: i32, _flag: Arc<AtomicBool>| -> Result<(), String> {
-            recorded.lock().expect("锁没中毒").push(signal);
+            recorded.lock().expect("lock not poisoned").push(signal);
             Ok(())
         };
-        hub.watch_with(&registrar).expect("应当装上");
-        let mut signals = seen.lock().expect("锁没中毒").clone();
+        hub.watch_with(&registrar).expect("must install");
+        let mut signals = seen.lock().expect("lock not poisoned").clone();
         signals.sort_unstable();
         assert_eq!(signals, vec![SIGINT, SIGTERM]);
     }

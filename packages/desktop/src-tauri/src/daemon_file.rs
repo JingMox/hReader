@@ -167,7 +167,7 @@ mod tests {
 
     #[test]
     fn ok_file_is_present_with_all_four_fields() {
-        let state = read_daemon(&fixture("ok.json")).expect("ok.json 必须可读");
+        let state = read_daemon(&fixture("ok.json")).expect("ok.json must be readable");
         assert_eq!(
             state,
             DaemonState::Present(DaemonInfo {
@@ -181,24 +181,26 @@ mod tests {
 
     #[test]
     fn missing_file_is_absent_not_error() {
-        let state =
-            read_daemon(Path::new("/definitely/not/here/daemon.json")).expect("缺失不算坏文件");
+        let state = read_daemon(Path::new("/definitely/not/here/daemon.json"))
+            .expect("a missing file does not count as bad");
         assert_eq!(state, DaemonState::Absent);
     }
 
     #[test]
     fn bad_json_is_error_not_absent() {
-        let error = read_daemon(&fixture("bad-json.json")).expect_err("坏 JSON 必须报错");
+        let error = read_daemon(&fixture("bad-json.json")).expect_err("bad JSON must error");
         assert_eq!(error.path(), fixture("bad-json.json"));
         assert!(error.to_string().contains("不是 JSON"));
     }
 
     #[test]
     fn missing_field_field_keys_and_values_not_leaked() {
-        let error = read_daemon(&fixture("field-missing.json")).expect_err("缺字段必须报错");
+        let error =
+            read_daemon(&fixture("field-missing.json")).expect_err("a missing field must error");
         assert!(error.to_string().contains("port 不可用"));
         // The value is the string "8123": error text may only contain field names, never any field value.
-        let error = read_daemon(&fixture("port-string.json")).expect_err("字符串端口必须报错");
+        let error =
+            read_daemon(&fixture("port-string.json")).expect_err("a string port must error");
         assert!(!error.to_string().contains("8123"));
         assert!(!error.to_string().contains("token"));
     }
@@ -211,7 +213,8 @@ mod tests {
 
     #[test]
     fn top_level_non_object_is_error() {
-        let error = read_daemon(&fixture("not-an-object.json")).expect_err("非对象必须报错");
+        let error =
+            read_daemon(&fixture("not-an-object.json")).expect_err("a non-object must error");
         assert!(error.to_string().contains("顶层不是对象"));
     }
 
@@ -228,7 +231,7 @@ mod tests {
             "x".repeat(128 * 1024)
         );
         fs::write(&path, huge).expect("write oversized");
-        let error = read_daemon(&path).expect_err("超限文件必须判坏");
+        let error = read_daemon(&path).expect_err("an over-limit file must be judged bad");
         assert!(error.to_string().contains("过大"), "{error}");
         let _ = fs::remove_dir_all(&dir);
     }

@@ -19,15 +19,15 @@ struct NeverProbed;
 
 impl Probe for NeverProbed {
     fn port_open(&self, _port: u16) -> bool {
-        panic!("Absent 分支不该探测端口")
+        panic!("the Absent branch must not probe the port")
     }
 
     fn process_alive(&self, _pid: u32) -> bool {
-        panic!("Absent 分支不该探测进程")
+        panic!("the Absent branch must not probe the process")
     }
 
     fn health_pid(&self, _port: u16) -> Option<u32> {
-        panic!("Absent 分支不该探测 healthz")
+        panic!("the Absent branch must not probe healthz")
     }
 }
 
@@ -40,13 +40,13 @@ impl Fixture {
     fn new(tag: &str, envelope: &str) -> Self {
         let root = std::env::temp_dir().join(format!("hr-desktop-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(root.join("home")).expect("建 home");
-        fs::create_dir_all(root.join("ws")).expect("建 workspace");
+        fs::create_dir_all(root.join("home")).expect("create home");
+        fs::create_dir_all(root.join("ws")).expect("create workspace");
         fs::write(
             root.join("ws/foreign.html"),
             "<html><body><p>no article</p><script>1</script></body></html>",
         )
-        .expect("写文档");
+        .expect("write doc");
         let fake = root.join("fake-hr");
         hreader_desktop::exec_guard::write_executable(
             &fake,
@@ -89,18 +89,18 @@ fn serve_rejection_surfaces_as_supervise_error_with_the_code() {
         &NeverProbed,
         hreader_desktop::signals::watch(),
     ) else {
-        panic!("hr serve 拒收必须让 connect 失败");
+        panic!("an hr serve rejection must make connect fail");
     };
     assert!(
         matches!(
             &error,
             StartupError::Supervise(SuperviseError::Rejected(code)) if code == "invalid_document"
         ),
-        "拒收码要原样透传，实际：{error:?}"
+        "the rejection code must pass through verbatim, got: {error:?}"
     );
     assert!(
         error.to_string().contains("invalid_document"),
-        "正文区/提示文案要能拿到拒收码：{error}"
+        "the body/hint text must receive the rejection code: {error}"
     );
 }
 
@@ -115,10 +115,10 @@ fn serve_envelope_that_is_not_json_is_a_bad_envelope() {
         &NeverProbed,
         hreader_desktop::signals::watch(),
     ) else {
-        panic!("坏信封必须让 connect 失败");
+        panic!("a bad envelope must make connect fail");
     };
     assert!(
         matches!(&error, StartupError::Supervise(SuperviseError::BadEnvelope)),
-        "非 JSON 首行是 BadEnvelope 而不是 Rejected：{error:?}"
+        "a non-JSON first line is BadEnvelope, not Rejected: {error:?}"
     );
 }
