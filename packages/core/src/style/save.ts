@@ -1,4 +1,4 @@
-// 这层管：风格文本落盘（先校验 → 挡越界与覆盖 → 原子写）；不生成内容、不读语料。
+// This layer: style-text landing (validate first → block out-of-bounds and overwrite → atomic write); doesn't generate content, doesn't read corpora.
 
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 
@@ -22,12 +22,12 @@ export interface SavedStyle {
   readonly spec: StyleSpec;
 }
 
-/** 与 `packages/cli/src/run.ts` 的 `withinWorkspace` 同一口径：`--out` 落在 workspace 外一律拒绝。 */
+/** Same accounting as `withinWorkspace` in `packages/cli/src/run.ts`: an `--out` landing outside the workspace is always refused. */
 const resolvedPathOf = (path: string, workspace: string): string => {
   const target = resolve(workspace, path);
   const rel = relative(workspace, target);
-  // @internal 仅 Windows 跨盘可达（`relative` 会返回带盘符的绝对路径）；本仓 CI 只跑 POSIX，
-  // 故真实输入触发不到这一支。
+  // @internal Only reachable cross-drive on Windows (`relative` returns a drive-letter absolute path); this repo's CI only runs POSIX,
+  // so real input can't reach this arm.
   if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) {
     throw new HrError(
       "path_outside_workspace",
@@ -38,10 +38,11 @@ const resolvedPathOf = (path: string, workspace: string): string => {
 };
 
 /**
- * 校验在写盘之前：产物写坏比写不出去更糟——用户之后每次 `hr style` 都会撞上它。
- * 已存在时默认拒绝（`file_exists`），`force` 才覆盖。
- * 父目录不自动建：风格目录的层级有语义（`.hreader/styles/<id>/`），
- * 替用户 `mkdir -p` 会把打错的路径变成一个看起来合法的风格。
+ * Validation before writing: a bad product on disk is worse than a failed write — every later `hr style`
+ * would trip on it. Existing files are refused by default (`file_exists`); only `force` overwrites.
+ * Parent directories aren't auto-created: a style directory's levels carry semantics
+ * (`.hreader/styles/<id>/`), and `mkdir -p`-ing for the user would turn a mistyped path into a
+ * legitimate-looking style.
  */
 export const saveStyleText = async (
   input: SaveStyleTextInput,

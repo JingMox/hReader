@@ -1,20 +1,21 @@
-// 这层管："文本 → 折叠串"这一件事（NFKC + 小写 + 去零宽，附码元偏移映射）；不解析 HTML、不匹配。
-// 解析层（spec.ts 的禁词去重）与匹配层（lint.ts）必须同口径，所以折叠原语只许有一份：
-// 两份各写一遍，`école` 的两种写法就会一边算一个词、一边算两个。
+// This layer: the single job "text → folded string" (NFKC + lowercase + zero-width strip, with code-unit offset mapping); doesn't parse HTML, doesn't match.
+// The parse layer (spec.ts's forbidden-word dedup) and the match layer (lint.ts) must share one accounting, so the folding primitive may exist only once:
+// written twice, `école`'s two spellings would count as one word on one side and two on the other.
 
-/** 零宽字符（Cf，含 U+200B）不参与匹配：粘贴污染不该让禁用词漏网。 */
+/** Zero-width characters (Cf, incl. U+200B) don't participate in matching: paste pollution shouldn't let a forbidden word slip through. */
 const ZERO_WIDTH = /\p{Cf}/u;
 
 export interface Folded {
-  /** 归一化后的文本（NFKC + 小写 + 去零宽）：只在内部用于查找。 */
+  /** The normalized text (NFKC + lowercase + zero-width strip): used internally for lookup only. */
   readonly text: string;
-  /** 归一化后第 i 个码元对应的原文码元偏移：命中点由此映射回原文。 */
+  /** The source-code-unit offset for the i-th normalized code unit: hit points map back to source through it. */
   readonly source: readonly number[];
 }
 
 /**
- * 逐**码元**折叠（NFKC 可能变长：`ﬁ` → `fi`）：`indexOf` 返回码元下标，source 也必须逐码元记，
- * 否则 emoji 这类代理对之前的命中会整体偏 +1。
+ * Fold **code-unit by code-unit** (NFKC may lengthen: `ﬁ` → `fi`): `indexOf` returns code-unit indexes,
+ * so source must also be recorded per code unit — otherwise hits before a surrogate pair like emoji
+ * shift +1 wholesale.
  */
 export const foldOf = (text: string): Folded => {
   const chars: string[] = [];
@@ -30,5 +31,5 @@ export const foldOf = (text: string): Folded => {
   return { text: chars.join(""), source };
 };
 
-/** 词表去重（spec.ts）必须与匹配同口径，否则「école」的两种写法会算两个词、同一条命中报两次。 */
+/** Vocabulary dedup (spec.ts) must share the match accounting, otherwise `école`'s two spellings count as two words and the same hit reports twice. */
 export const foldWord = (word: string): string => foldOf(word).text;

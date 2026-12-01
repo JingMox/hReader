@@ -1,4 +1,4 @@
-// 这层管：`PromptInput` → 提示词文本（键序与拼接顺序固定、不读时钟/环境/随机）；不解析响应、不碰网络。
+// This layer: `PromptInput` → prompt text (fixed key order and concatenation order, no clock/env/random reads); doesn't parse responses, doesn't touch the network.
 
 import { MAX_FORBIDDEN } from "../contracts";
 import type { CorpusText, ExtractStats } from "../contracts";
@@ -10,7 +10,7 @@ export interface PromptInput {
   readonly corpus: readonly CorpusText[];
 }
 
-/** 语料块与它的截断记录：截断必须可见，否则模型拿到的是半篇还以为读了全篇。 */
+/** A corpus block and its truncation record: truncation must be visible — otherwise the model gets half an article believing it read the whole. */
 export interface CorpusBlock {
   readonly text: string;
   readonly dropped: readonly Dropped[];
@@ -18,7 +18,7 @@ export interface CorpusBlock {
 
 const textBytesOf = (text: string): number => new TextEncoder().encode(text).length;
 
-/** 按码位截断（不能按 UTF-16 码元：切在代理对中间会产出半个字）。 */
+/** Truncate by code point (not UTF-16 code units: cutting inside a surrogate pair produces half a character). */
 const truncateToBytes = (text: string, limit: number): string => {
   if (textBytesOf(text) <= limit) return text;
   let kept = "";
@@ -33,8 +33,10 @@ const truncateToBytes = (text: string, limit: number): string => {
 };
 
 /**
- * 语料按文档顺序拼接（文档间空行分隔），超 `PROMPT_MAX_CORPUS_BYTES` 截断并记一条 `too_long`。
- * 截断是"尾部丢掉"而不是"每篇各取一段"：模型据此写人格，看完整的前半篇比看一堆碎片准。
+ * Corpus concatenates in document order (blank line between documents), truncates past
+ * `PROMPT_MAX_CORPUS_BYTES` with one `too_long` recorded. Truncation means "tail dropped", not "a slice
+ * of each": the model writes a persona from it — a complete first half is more accurate than a pile of
+ * fragments.
  */
 export const corpusBlockOf = (corpus: readonly CorpusText[]): CorpusBlock => {
   const joined = corpus.map((doc) => doc.text).join("\n\n");
@@ -61,8 +63,8 @@ const SPEC_LINES = [
 ];
 
 /**
- * 同一个 `PromptInput` 必须给出同一个字节串：纯字符串拼接，没有时间、随机数、
- * 环境变量；数组顺序即语料顺序，统计值一律经 `String()` 落地。
+ * The same `PromptInput` must give the same byte string: pure string concatenation — no time, no
+ * randomness, no env vars; array order is corpus order; statistics land via `String()`.
  */
 export const promptOf = (input: PromptInput): string => {
   const { text } = corpusBlockOf(input.corpus);

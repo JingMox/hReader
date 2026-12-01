@@ -1,4 +1,4 @@
-// 这层管：风格引擎的默认依赖（内置 `themes/` 根探测 + HOME + 项目根）；不含业务规则。
+// This layer: the style engine's default deps (builtin `themes/` root probing + HOME + project root); no business rules.
 
 import { homedir } from "node:os";
 import { join } from "node:path";

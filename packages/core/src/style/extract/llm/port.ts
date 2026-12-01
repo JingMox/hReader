@@ -1,16 +1,18 @@
-// 这层管：LLM 边的形状与送模型的硬上限；不含实现、不碰网络（真实调用属于 CLI 侧适配层）。
+// This layer: the LLM side's shapes and hard caps sent to the model; no implementation, no network (real calls live in the CLI-side adapter).
 
 /**
- * 「一次补全」的全部能力面：core 只依赖这个接口，由 CLI 侧用 `fetch` 实现。
- * 放在这里也把 `fetch` 挡在 core 之外——本包是纯函数与数据，网络是适配层的职责。
+ * The full capability surface of "one completion": core depends only on this interface, implemented with
+ * `fetch` on the CLI side. Placing it here also keeps `fetch` out of core — this package is pure functions
+ * and data; networking is the adapter's job.
  */
 export interface LlmPort {
-  /** 返回**整份响应体文本**（未裁剪的 body），解析归 `suggestionsOf`；port 不解释 content。 */
+  /** Returns **the whole response body text** (untrimmed body); parsing belongs to `suggestionsOf` — the port doesn't interpret content. */
   readonly complete: (prompt: string) => Promise<string>;
 }
 
 /**
- * 送模型的语料上限（字节）：超出部分截断，并在 `dropped` 里记一条 `corpus/too_long`。
- * 与请求里的 `max_tokens: 2048` 同一个量级，防止一篇长文把单次调用撑成天价。
+ * The corpus cap sent to the model (bytes): the excess is truncated with a `corpus/too_long` recorded in
+ * `dropped`. Same order of magnitude as the request's `max_tokens: 2048` — keeps one long document from
+ * blowing a single call into a fortune.
  */
 export const PROMPT_MAX_CORPUS_BYTES = 64 * 1024;

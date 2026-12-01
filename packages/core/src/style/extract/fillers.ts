@@ -1,8 +1,9 @@
-// 这层管：两张纯常量词表（口语套话表 + 停用二元组）；不含统计逻辑、不碰 IO。
+// This layer: two pure-constant word lists (filler phrases + stop bigrams); no statistics logic, no IO.
 
 /**
- * `forbidden` 的候选来源。只有语料里出现 **0 次** 的条目才进产物——`forbidden` 的语义是
- * "这位作者不这么说"，把作者真用过的词禁掉是反的。顺序即产物顺序。
+ * The candidate source for `forbidden`. Only entries occurring **0 times** in the corpus enter the
+ * product — `forbidden`'s semantics is "this author doesn't say it this way"; forbidding a word the
+ * author really used is backwards. The order is the product order.
  */
 export const FILLER_PHRASES: readonly string[] = [
   "其实",
@@ -32,8 +33,9 @@ export const FILLER_PHRASES: readonly string[] = [
 ];
 
 /**
- * 实词筛选的停用表：中文没有分词器，按 CJK 二元组统计，靠这张表挡掉功能词二元组。
- * 只放高频且几乎不携带作者风格的双字组合。
+ * The stop list for content-word filtering: Chinese has no tokenizer — we count CJK bigrams and rely on
+ * this table to block function-word bigrams. Only high-frequency bigrams carrying almost no author style
+ * are listed.
  */
 export const STOPWORD_BIGRAMS: readonly string[] = [
   "一个",

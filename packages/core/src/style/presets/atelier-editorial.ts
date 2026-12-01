@@ -1,4 +1,4 @@
-// 这层管：内置预设 `atelier-editorial` 的语言维度（社论深度剖析调性）；不含逻辑、不碰 IO。
+// This layer: the language dimension of builtin preset `atelier-editorial` (editorial deep-dive tone); no logic, no IO.
 
 import type { StyleSpec } from "../contracts";
 

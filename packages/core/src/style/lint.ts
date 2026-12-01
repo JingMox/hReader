@@ -1,11 +1,11 @@
-// 这层管：按词表在模型块上找禁用词（归一化、块内偏移、限流）；不解析 HTML、不改文档。
+// This layer: finding forbidden words on model blocks by vocabulary (normalization, in-block offsets, rate limiting); doesn't parse HTML, doesn't modify documents.
 
 import { drainStack } from "../html/stack";
 import type { DocumentModel } from "../model";
 import type { LintHit, LintReport, VocabularySpec } from "./contracts";
 import { foldOf, type Folded } from "./words";
 
-/** 单块命中上限：禁止无限增长。 */
+/** Per-block hit cap: no unbounded growth. */
 export const LINT_HIT_LIMIT = 100;
 
 const EXCERPT_RADIUS = 16;
@@ -41,7 +41,7 @@ const offsetsOf = (folded: Folded, word: Word): readonly Draft[] => {
   return drafts;
 };
 
-/** 文档序：同偏移按词表顺序，同词多次出现逐次报告。 */
+/** Document order: same offset → vocabulary order; a word occurring multiple times reports each occurrence. */
 const compareDrafts = (left: Draft, right: Draft): number =>
   left.offset === right.offset ? left.order - right.order : left.offset - right.offset;
 
@@ -63,7 +63,7 @@ const hitsOfNode = (node: DocumentModel, words: readonly Word[]): NodeHits => {
   return { hits, truncated: drafts.length > LINT_HIT_LIMIT };
 };
 
-/** 迭代展开整棵模型树（文档序）：深文档不能用递归。 */
+/** Iteratively expand the whole model tree (document order): deep documents can't use recursion. */
 const flatten = (nodes: readonly DocumentModel[]): readonly DocumentModel[] => {
   const ordered: DocumentModel[] = [];
   const stack: DocumentModel[] = [...nodes].reverse();
@@ -77,7 +77,7 @@ const flatten = (nodes: readonly DocumentModel[]): readonly DocumentModel[] => {
   return ordered;
 };
 
-/** 命中按节点顺序、再按块内偏移排列；一个块超过上限即置 `truncated`。 */
+/** Hits order by node, then by in-block offset; a block over the cap sets `truncated`. */
 export const lintByStyle = (
   nodes: readonly DocumentModel[],
   vocabulary: VocabularySpec,

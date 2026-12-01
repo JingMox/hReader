@@ -1,15 +1,16 @@
-// 这层管：统计权威的 `StyleSpec` + 模型建议 → 合并后的 `StyleSpec`（数值与推荐词一律不动）；不校验、不序列化。
+// This layer: statistics-authoritative `StyleSpec` + model suggestions → merged `StyleSpec` (numbers and recommended words never touched); doesn't validate, doesn't serialize.
 
 import type { LanguageSpec, StyleSpec } from "../../contracts";
 import { MAX_FORBIDDEN } from "../contracts";
 import type { Dropped, Suggestions } from "./suggest";
 
-/** 比较与入库统一 NFC，否则 `é` 的两种编码会并立两条，"去了重"其实没去；全角 `，` 与 ASCII `,` 不归一（语义不同）。 */
+/** Compare and store in NFC uniformly, otherwise `é`'s two encodings stand side by side and "deduped" wasn't; full-width `，` and ASCII `,` are not unified (different semantics). */
 const nfcOf = (text: string): string => text.normalize("NFC");
 
 /**
- * 统计命中表在前、追加按响应顺序、首次出现为准。总额与统计层共享 24 条，
- * 满额后不再追加并聚合记一条 `too_long`——不静默截断，用户能从 `--json` 看见被压掉的建议。
+ * Statistics-hit entries first, appends in response order, first occurrence wins. The total shares the
+ * statistics layer's 24 entries; once full, no more appends and one aggregated `too_long` is recorded —
+ * no silent truncation, the user can see squeezed-out suggestions in `--json`.
  */
 const forbiddenOf = (
   stat: readonly string[],
@@ -33,7 +34,7 @@ const forbiddenOf = (
   return merged;
 };
 
-/** 空数组/缺省一律回落统计版：`narrative_rules` 的空表会被严格校验拒掉（R7），`examples` 抹掉是净损失。 */
+/** Empty arrays/absent fields all fall back to the statistics version: an empty `narrative_rules` would be refused by strict validation (R7), and wiping `examples` is a pure loss. */
 const firstNonEmpty = <T>(
   candidate: readonly T[] | undefined,
   fallback: readonly T[],
@@ -47,7 +48,7 @@ const languageOf = (
   persona: suggestions.persona ?? stat.persona,
   narrativeRules: firstNonEmpty(suggestions.narrativeRules, stat.narrativeRules),
   rhythm: {
-    // 句数上限只认统计值，模型给的同名字段在 `suggestionsOf` 就已按 `not_owned` 丢掉。
+    // The sentence cap only takes the statistics value; the model's same-named field was already dropped as `not_owned` in `suggestionsOf`.
     maxParagraphSentences: stat.rhythm.maxParagraphSentences,
     style: suggestions.rhythmStyle ?? stat.rhythm.style,
   },
@@ -59,8 +60,9 @@ const languageOf = (
 });
 
 /**
- * 合并不抛：模型建议再离谱，最坏结果也只是"仍是统计版"。
- * 产物是否可救由调用方写盘前过 `parseStyleText` 判定，这里不造第二套校验。
+ * Merge never throws: however wild the model suggestions get, the worst outcome is "still the statistics
+ * version". Whether the product is salvageable is judged by the caller via `parseStyleText` before
+ * writing — no second validation built here.
  */
 export const mergeSuggestions = (
   stat: StyleSpec,

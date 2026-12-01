@@ -1,24 +1,24 @@
-// 这层管：模型响应文本 → `Suggestions`（逐字段校验、有据丢弃、永不抛）+ "能不能用"的判据；不合并。
+// This layer: model response text → `Suggestions` (per-field validation, evidence-based dropping, never throws) + the "is it usable" criterion; doesn't merge.
 
 import { z } from "zod";
 
 import { jsonArray, jsonObject } from "../../../schema";
 import type { ExampleSpec } from "../../contracts";
 
-/** 字数上限：超限整条丢弃而不是截断——半截人格比没有人格更坏。 */
+/** Character cap: over-limit drops the whole entry rather than truncating — half a persona is worse than no persona. */
 const MAX_PERSONA_CHARS = 200;
 const MAX_RULE_CHARS = 120;
 const MAX_RULES = 6;
 const MAX_EXAMPLES = 2;
 
-/** 单次响应最多收 24 条 `forbidden` 候选（候选上限，不是产物总额）；合并阶段与统计层共享 `MAX_FORBIDDEN=24`
- * 总额（统计层 k 条时实得 `24-k`），溢出聚合记一条 `too_long`。 */
+/** One response contributes at most 24 `forbidden` candidates (candidate cap, not product total); the merge stage shares `MAX_FORBIDDEN=24`
+ * total with the statistics layer (k statistical entries → actually gets `24-k`), overflow aggregates as one `too_long`. */
 const MAX_APPENDED_FORBIDDEN = 24;
 
-/** 响应 `content` 的字节上限：超过就当整份不可解析，不再逐字段读一个几十 MB 的串。 */
+/** Byte cap for the response `content`: over it the whole thing counts as unparsable — don't per-field-read a tens-of-MB string. */
 const SUGGESTION_MAX_BYTES = 64 * 1024;
 
-/** 顶层已知键；其余一律 `not_owned`。 */
+/** Known top-level keys; everything else is `not_owned`. */
 const KNOWN_KEYS: readonly string[] = [
   "persona",
   "narrative_rules",
@@ -28,17 +28,17 @@ const KNOWN_KEYS: readonly string[] = [
   "forbidden",
 ];
 
-const KNOWN_RHYTHM_KEYS: readonly string[] = ["style"]; // max_paragraph_sentences 归统计层，出现即 not_owned
+const KNOWN_RHYTHM_KEYS: readonly string[] = ["style"]; // max_paragraph_sentences belongs to the statistics layer — occurrence means not_owned
 
 export type DroppedReason = "not_owned" | "wrong_type" | "too_long" | "unparsable";
 
-/** 每个被丢弃的建议都要留一条：`--json` 的 `dropped` 直接透出，用户才知道模型哪句没被采纳。 */
+/** Every dropped suggestion must leave a record: `--json`'s `dropped` passes them through, so the user knows which model lines weren't adopted. */
 export interface Dropped {
   readonly field: string;
   readonly reason: DroppedReason;
 }
 
-/** 只含"建议"侧的字段：`forbidden` 恒有（空数组 = 没有追加），其余缺省表示"模型没给 / 给了不可用"。 */
+/** Contains only "suggestion"-side fields: `forbidden` is always present (empty array = no appends); others absent means "model didn't give / gave unusable". */
 export interface Suggestions {
   readonly persona?: string;
   readonly narrativeRules?: readonly string[];
@@ -47,25 +47,26 @@ export interface Suggestions {
   readonly forbidden: readonly string[];
 }
 
-/** 只认 OpenAI 兼容形状的 `choices[0].message.content`；`choices` 里多出来的项不读。 */
+/** Only recognizes the OpenAI-compatible shape `choices[0].message.content`; extra entries in `choices` aren't read. */
 const completionSchema = z.object({
   choices: z.tuple([z.object({ message: z.object({ content: z.string() }) })]).rest(z.unknown()),
 });
 
-/** 建议文本统一规格：先 trim 再判空与长度；空串与类型不对同属 `wrong_type`，超长才是 `too_long`。 */
+/** Uniform spec for suggestion text: trim first, then judge emptiness and length; empty strings and wrong types are both `wrong_type`, over-long is `too_long`. */
 const trimmedText = z.string().trim().min(1);
 
 const textSchema = (maxChars: number) => trimmedText.max(maxChars);
 
 const exampleSchema = z.object({ bad: trimmedText, good: trimmedText });
 
-/** 失败的原因只有两种：太长，或者"不是可用的文本"（类型错 / 空白）。 */
+/** Only two failure reasons: too long, or "not usable text" (wrong type / blank). */
 const reasonOf = (error: z.ZodError): DroppedReason =>
   error.issues.some((issue) => issue.code === "too_big") ? "too_long" : "wrong_type";
 
 /**
- * 真实模型常把 JSON 包在 ``` / ```json 围栏里，BOM 也见过：解析前剥掉，剥完仍非法才算不可解析
- * ——否则会把这种常见写法误报成 `llm_failure`（假故障）。
+ * Real models often wrap JSON in ``` / ```json fences — BOMs have been seen too: strip before parsing;
+ * still illegal after stripping counts as unparsable — otherwise this common form would be misreported
+ * as `llm_failure` (a phantom failure).
  */
 const tryJson = (text: string): unknown => {
   const stripped = text.trim().replace(/^\uFEFF/, "");
@@ -77,7 +78,7 @@ const tryJson = (text: string): unknown => {
   }
 };
 
-/** 整份不可解析：空建议 + 一条 `unparsable`，调用方据此判"用户要的 LLM 萃取没拿到"。 */
+/** Whole thing unparsable: empty suggestions + one `unparsable` — the caller judges "the LLM extraction the user asked for didn't arrive". */
 const unparsableOf = (
   field: string,
 ): { readonly suggestions: Suggestions; readonly dropped: readonly Dropped[] } => ({
@@ -85,7 +86,7 @@ const unparsableOf = (
   dropped: [{ field, reason: "unparsable" }],
 });
 
-/** 任何一层不是期望的形状都归到"整份不可解析"。 */
+/** Any level not having the expected shape lands in "whole thing unparsable". */
 const contentTextOf = (raw: string): string | undefined => {
   const completion = completionSchema.safeParse(tryJson(raw));
   return completion.success ? completion.data.choices[0].message.content : undefined;
@@ -102,14 +103,14 @@ const reportUnknown = (
   }
 };
 
-/** `field` 是进 `dropped` 的字段名：子对象里的键要带上前缀（`rhythm.style`）；列表字段同样只认它。 */
+/** `field` is the field name going into `dropped`: keys inside sub-objects carry a prefix (`rhythm.style`); list fields recognize it too. */
 interface FieldSpec {
   readonly key: string;
   readonly field: string;
   readonly maxChars: number;
 }
 
-/** 单值文本字段：类型错 → `wrong_type`，超长 → `too_long`，都不抛。 */
+/** Single-value text fields: wrong type → `wrong_type`, over-long → `too_long`; never throws. */
 const textFieldOf = (
   body: Readonly<Record<string, unknown>>,
   spec: FieldSpec,
@@ -124,8 +125,9 @@ const textFieldOf = (
 };
 
 /**
- * 逐项筛字符串列表：坏项按 `name[index]` 记一条并跳过，不因一项坏掉丢掉整个字段。
- * 数组项只能是字符串或非字符串（后者即 `wrong_type`），没有"叶子里还藏键"的形态。
+ * Filter a string list item by item: a bad item records `name[index]` and is skipped — one bad item
+ * doesn't drop the whole field. An array item is either a string or not (the latter = `wrong_type`);
+ * there's no "keys hidden inside a leaf" shape.
  */
 const itemsOf = (
   value: readonly unknown[],
@@ -201,8 +203,10 @@ const examplesOf = (
 };
 
 /**
- * 节奏描述：扁平的 `rhythm_style` 是 prompt 要的键，**也是权威**——它可用时 `rhythm` 对象整体记 `not_owned`
- * 后不再解析；扁平键**缺席或不可用时都**用 `rhythm.style` 兜底，其中 `max_paragraph_sentences` 归统计层。
+ * Rhythm description: the flat `rhythm_style` is the key the prompt asks for, **and it's authoritative**
+ * — when usable, the `rhythm` object as a whole is recorded `not_owned` and not parsed; when the flat key
+ * is **absent or unusable**, `rhythm.style` is the fallback — `max_paragraph_sentences` inside it belongs
+ * to the statistics layer.
  */
 const rhythmStyleOf = (
   body: Readonly<Record<string, unknown>>,
@@ -234,9 +238,10 @@ const rhythmStyleOf = (
 
 const nonBlankOf = (text: string | undefined): boolean => (text ?? "").trim().length > 0;
 /**
- * "这份建议能不能用"：四个"模型才有"的字段里有任意一个非空白即可用；
- * 整份不可解析时它们必然全空，故不必另看 `dropped`，`forbidden` 只是追加项也不参与判断。
- * 本谓词对外导出，调用方可能传没 trim 过的对象，所以 trim 在这里做，不假设入参已规范化。
+ * "Is this suggestion usable": any non-blank among the four "model-only" fields makes it usable; when the
+ * whole thing is unparsable they're necessarily all empty — no need to look at `dropped`; `forbidden` is
+ * only an append and doesn't participate. This predicate is exported; callers may pass untrimmed objects,
+ * so trimming happens here — don't assume normalized input.
  */
 export const llmUsableOf = (suggestions: Suggestions): boolean =>
   nonBlankOf(suggestions.persona) ||
@@ -244,7 +249,7 @@ export const llmUsableOf = (suggestions: Suggestions): boolean =>
   nonBlankOf(suggestions.rhythmStyle) ||
   (suggestions.examples ?? []).length > 0;
 
-/** 逐个字段读；每个字段的失败都只丢自己、记一条 `dropped`，不影响其它字段。 */
+/** Read field by field; each field's failure drops only itself and records one `dropped` — other fields unaffected. */
 const fieldsOf = (body: Readonly<Record<string, unknown>>, dropped: Dropped[]): Suggestions => {
   reportUnknown(body, KNOWN_KEYS, "", dropped);
   const persona = textFieldOf(
@@ -267,7 +272,7 @@ const fieldsOf = (body: Readonly<Record<string, unknown>>, dropped: Dropped[]): 
       MAX_APPENDED_FORBIDDEN,
       dropped,
     ) ?? [];
-  // `exactOptionalPropertyTypes`：缺省必须是"键不存在"，不能是"键为 undefined"。
+  // `exactOptionalPropertyTypes`: absent must mean "key doesn't exist", not "key is undefined".
   return {
     forbidden,
     ...(persona === undefined ? {} : { persona }),
@@ -278,8 +283,9 @@ const fieldsOf = (body: Readonly<Record<string, unknown>>, dropped: Dropped[]): 
 };
 
 /**
- * 模型响应 → 建议。**永不抛**：坏 JSON、形状不对、超长都退化成空建议 + `dropped`；是否可用由
- * `llmUsableOf` 判定，本函数不造第二套校验。
+ * Model response → suggestions. **Never throws**: bad JSON, wrong shape, over-long all degrade to empty
+ * suggestions + `dropped`; usability is judged by `llmUsableOf` — this function doesn't build a second
+ * validation.
  */
 export const suggestionsOf = (
   raw: string,
@@ -289,7 +295,7 @@ export const suggestionsOf = (
   if (new TextEncoder().encode(content).length > SUGGESTION_MAX_BYTES) {
     return { suggestions: { forbidden: [] }, dropped: [{ field: "content", reason: "too_long" }] };
   }
-  // `content` 本身还得是 JSON 对象：模型习惯在里面再包一层结构。
+  // `content` itself must still be a JSON object: models habitually wrap another structure inside it.
   const body = jsonObject.safeParse(tryJson(content));
   if (!body.success) return unparsableOf("content");
   const dropped: Dropped[] = [];

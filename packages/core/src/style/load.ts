@@ -1,4 +1,4 @@
-// 这层管：风格解析与发现（显式路径 > 项目 > 用户 > 内置，同 id 整份替换）；不编译、不改 HTML。
+// This layer: style resolution and discovery (explicit path > project > user > builtin; same id replaces whole); doesn't compile, doesn't change HTML.
 
 import { dirname, join } from "node:path";
 
@@ -28,7 +28,7 @@ import { parseStyleText } from "./spec";
 import { messageOf } from "./text";
 import { resolveThemePath } from "./theme";
 
-/** 风格文件自己的目录里若有 `theme.css` 就用它，否则回落到 `inherits_visual`。 */
+/** A `theme.css` in the style file's own directory wins; otherwise fall back to `inherits_visual`. */
 const themePathOf = async (
   spec: StyleSpec,
   ownDir: string | undefined,
@@ -70,7 +70,7 @@ const explicitStyleOf = async (
   return found;
 };
 
-/** 项目级文件只覆盖"同 id"的那一刻：它的 id 赢了也不该顶掉用户要的另一个风格。 */
+/** A project-level file only overrides at "same id": its id winning mustn't topple another style the user wanted. */
 const projectStyleOf = async (id: string, deps: StyleDeps): Promise<LoadedStyle | undefined> => {
   const found = await loadFrom(projectStylePath(deps), deps, "project");
   return found?.spec.id === id ? found : undefined;
@@ -85,8 +85,8 @@ const userStyleOf = async (id: string, deps: StyleDeps): Promise<LoadedStyle | u
 };
 
 /**
- * 唯一解析链：`loadStyle`（语言维度）与 `applyStyle`（视觉维度）都必须走这里，
- * 否则"能加载的风格"与"能换肤的风格"会分叉。
+ * The single resolution chain: both `loadStyle` (language dimension) and `applyStyle` (visual dimension)
+ * must go through here — otherwise "loadable styles" and "reskinnable styles" would diverge.
  */
 export const resolveStyle = async (
   input: LoadStyleInput,
@@ -109,7 +109,7 @@ export const resolveStyle = async (
   };
 };
 
-/** 风格加载的公开入口（行为同 `resolveStyle`，签名独立以免两个名字指向同一个值）。 */
+/** The public entry of style loading (same behavior as `resolveStyle`, separate signature so two names don't point at one value). */
 export const loadStyle = (input: LoadStyleInput, deps: StyleDeps): Promise<LoadedStyle> =>
   resolveStyle(input, deps);
 
@@ -118,7 +118,7 @@ interface DiscoveryState {
   readonly diagnostics: StyleDiagnostic[];
 }
 
-/** 坏一个不许毁掉全部：每个文件独立成诊断。 */
+/** One bad file mustn't take down all: each file becomes its own diagnostic. */
 const collectFrom = async (path: string, deps: StyleDeps, state: DiscoveryState): Promise<void> => {
   try {
     const text = await readOptionalText(path, deps);

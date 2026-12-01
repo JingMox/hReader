@@ -1,4 +1,4 @@
-// 这层管：内置预设清单与按 id 查找（TS 数据模块，运行时不需要 fs）。
+// This layer: the builtin preset list and lookup by id (TS data modules — no fs at runtime).
 
 import type { StyleSpec } from "../contracts";
 import { ATELIER_EDITORIAL } from "./atelier-editorial";
@@ -6,7 +6,7 @@ import { DECK_NOIR } from "./deck-noir";
 import { EXECUTIVE_BRIEF } from "./executive-brief";
 import { FEYNMAN_TECH } from "./feynman-tech";
 
-/** 默认风格：无参数加载时用它。 */
+/** Default style: used when loading without arguments. */
 export const DEFAULT_STYLE_ID = "atelier-editorial";
 
 export const BUILTIN_STYLES: readonly StyleSpec[] = [
