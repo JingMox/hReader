@@ -56,7 +56,7 @@ describe("schema boundary · types and missing fields", () => {
     ["hr_save_template", { file: "", id: "t" }, "file"],
     ["hr_save_template", { file: "doc.html", id: "t", global: "yes" }, "global"],
     ["hr_save_template", { file: "doc.html", id: "t", name: "" }, "name"],
-  ])("should reject %j with -32602 for %s", async (name, args, field) => {
+  ])("should reject %s %j with -32602 for %s", async (name, args, field) => {
     const result = await call(name, args);
 
     expect(result.isError).toBe(true);

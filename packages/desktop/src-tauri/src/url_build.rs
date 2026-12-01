@@ -124,13 +124,13 @@ mod tests {
     fn round_trip_for_every_doc_id_and_token() {
         for doc_id in DOC_IDS {
             for token in TOKENS {
-                let url = bootstrap_url(8123, doc_id, token).expect("文档路径合法");
-                let (path, query) = url.split_once("?t=").expect("bootstrap URL 必须带 ?t=");
+                let url = bootstrap_url(8123, doc_id, token).expect("doc path is valid");
+                let (path, query) = url.split_once("?t=").expect("bootstrap URL must carry ?t=");
                 assert_eq!(
                     path,
                     format!(
                         "http://127.0.0.1:8123/s/{}",
-                        encode_path(doc_id).expect("合法")
+                        encode_path(doc_id).expect("valid")
                     )
                 );
                 assert!(path.starts_with("http://127.0.0.1:8123/s/"));
@@ -143,7 +143,8 @@ mod tests {
 
     #[test]
     fn hash_in_doc_id_cannot_swallow_the_token() {
-        let url = bootstrap_url(9000, "a#b.html", "tok").expect("a#b.html 在段内不算非法");
+        let url = bootstrap_url(9000, "a#b.html", "tok")
+            .expect("a#b.html is not illegal inside a segment");
         assert!(!url.contains('#'));
         assert!(url.ends_with("?t=tok"));
     }

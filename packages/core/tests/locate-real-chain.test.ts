@@ -49,11 +49,12 @@ const errorOf = (run: () => unknown): HrError => {
     if (error instanceof HrError) return error;
     throw error;
   }
-  throw new Error("期望定位失败，但成功了");
+  throw new Error("expected locate to fail, but it succeeded");
 };
 
 const dataOf = (error: HrError): HrErrorData => {
-  if (error.data === undefined) throw new Error("期望定位失败时带 data，但没有");
+  if (error.data === undefined)
+    throw new Error("expected locate failure to carry data, but it did not");
   return error.data;
 };
 

@@ -16,7 +16,7 @@ const openWith = (options: { readonly daemon?: string; readonly hasUI?: boolean 
   const { pi, commands } = fakePiOf();
   hreaderExtensionOf(deps)(pi);
   const command = commands.get("hreader");
-  if (command === undefined) throw new Error("`/hreader` 没注册上");
+  if (command === undefined) throw new Error("`/hreader` was not registered");
   return { run: command.handler, fake: fakeContextOf({ ...options }) };
 };
 

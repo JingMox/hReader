@@ -32,7 +32,7 @@ const errorIn = (text: string): HrError => {
     if (error instanceof HrError) return error;
     throw error;
   }
-  throw new Error("期望 invalid_style 但没有抛");
+  throw new Error("expected invalid_style but nothing was thrown");
 };
 
 describe("parseStyleText · unknown keys rejected level by level", () => {

@@ -108,8 +108,8 @@ const assertAcceptedFragmentsLand = async (): Promise<void> => {
       );
       const written = new TextDecoder().decode(await readBytesAt(file));
       const newId = result.newIds[0];
-      if (newId === undefined) throw new Error(`片段 ${item.fragment} 没有拿到新 id`);
-      const located = found(elementById(written, newId), `#${newId}（${item.fragment}）`);
+      if (newId === undefined) throw new Error(`fragment ${item.fragment} did not get a new id`);
+      const located = found(elementById(written, newId), `#${newId} (${item.fragment})`);
 
       // After re-parsing the on-disk bytes, the new element's ancestor chain must be that
       // table chain, not foster-parented in front of it.

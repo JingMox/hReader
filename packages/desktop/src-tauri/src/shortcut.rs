@@ -202,13 +202,13 @@ mod tests {
         let accels = accels_from_json(
             "{\"a\":\"CmdOrCtrl+Shift+H\",\"b\":\"CmdOrCtrl+Shift+K\",\"c\":\"Ctrl+Shift+H\"}",
         )
-        .expect("不同键必须都留下");
+        .expect("all distinct keys must be kept");
         assert_eq!(accels.len(), 3);
     }
 
     #[test]
     fn default_accels_all_have_a_real_modifier() {
-        let accels = default_accels().expect("accels.json 必须可解析");
+        let accels = default_accels().expect("accels.json must parse");
         assert!(!accels.is_empty());
         for (name, accel) in &accels {
             assert!(!name.is_empty());

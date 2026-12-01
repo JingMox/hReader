@@ -32,7 +32,7 @@ const failureOf = async (content: string): Promise<HrError> => {
     if (error instanceof HrError) return error;
     throw error;
   }
-  throw new Error("期望抛错，但调用成功了");
+  throw new Error("expected a throw, but the call succeeded");
 };
 
 describe("extractStyleWithLlm · failure criteria", () => {

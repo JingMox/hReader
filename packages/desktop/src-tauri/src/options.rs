@@ -157,7 +157,7 @@ mod tests {
             "--hold",
             "3",
         ])
-        .expect("合法参数");
+        .expect("valid args");
         assert_eq!(
             parsed,
             ShellOptions {
@@ -174,14 +174,14 @@ mod tests {
     #[test]
     fn relative_directories_resolve_against_cwd() {
         let parsed =
-            parse_in(&["--home", ".hreader-home", "--workspace", "docs"]).expect("相对路径");
+            parse_in(&["--home", ".hreader-home", "--workspace", "docs"]).expect("relative paths");
         assert_eq!(parsed.home, PathBuf::from("/cwd/.hreader-home"));
         assert_eq!(parsed.workspace, PathBuf::from("/cwd/docs"));
     }
 
     #[test]
     fn open_value_is_not_read_as_a_directory() {
-        let parsed = parse_in(&["--open", "/ws/a.html", "--home", "/tmp/h"]).expect("合法参数");
+        let parsed = parse_in(&["--open", "/ws/a.html", "--home", "/tmp/h"]).expect("valid args");
         assert_eq!(parsed.home, PathBuf::from("/tmp/h"));
     }
 

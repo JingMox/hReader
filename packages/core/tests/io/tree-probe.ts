@@ -14,7 +14,7 @@ export interface LocatedElement {
 const ID_ATTRIBUTE = "data-hr-id";
 
 export const found = (located: LocatedElement | undefined, what: string): LocatedElement => {
-  if (located === undefined) throw new Error(`测试装置：树里找不到 ${what}`);
+  if (located === undefined) throw new Error(`test fixture: ${what} not found in the tree`);
   return located;
 };
 

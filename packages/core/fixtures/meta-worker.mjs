@@ -8,7 +8,7 @@ const { setDocMeta } = await loadSrc("../src/ops/doc-meta-ops.ts");
 
 const [workspace, file, tagPrefix, count, timeoutMs] = process.argv.slice(2);
 if (workspace === undefined || file === undefined || tagPrefix === undefined) {
-  throw new Error("meta-worker 需要 <workspace> <file> <tagPrefix> [count] [timeoutMs]");
+  throw new Error("meta-worker needs <workspace> <file> <tagPrefix> [count] [timeoutMs]");
 }
 
 const options = { lockTimeoutMs: Number(timeoutMs ?? "0") };

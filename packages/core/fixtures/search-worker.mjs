@@ -8,7 +8,7 @@ const { searchLibrary } = await loadSrc("../src/search/query.ts");
 
 const [workspace, query] = process.argv.slice(2);
 if (workspace === undefined || query === undefined) {
-  throw new Error("search-worker 需要 <workspace> <query>");
+  throw new Error("search-worker needs <workspace> <query>");
 }
 
 const report = (payload) => {

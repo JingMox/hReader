@@ -31,7 +31,7 @@ const deps = {
 
 const seqOf = (name: string): number => {
   const matched = /-(\d+)\.html$/u.exec(name);
-  if (matched === null) throw new Error(`历史文件名不合规：${name}`);
+  if (matched === null) throw new Error(`non-conforming history filename: ${name}`);
   const [, raw] = matched;
   return Number(raw);
 };

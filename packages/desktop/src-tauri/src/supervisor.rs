@@ -578,12 +578,16 @@ mod tests {
         let args = serve_args("doc.html", Path::new("/ws"), Path::new("/appdata"), None);
         assert!(
             args.iter().any(|arg| arg == "--exit-with-parent"),
-            "自己拉起的 daemon 必须看着壳：{args:?}"
+            "a daemon spawned by us must watch the shell: {args:?}"
         );
         assert_eq!(args.first().map(String::as_str), Some("serve"));
         assert_eq!(args[1], "doc.html");
         let port = args.iter().position(|arg| arg == "--port").expect("--port");
-        assert_eq!(args[port + 1], "0", "未指定端口时必须显式传 0（让系统挑）");
+        assert_eq!(
+            args[port + 1],
+            "0",
+            "0 must be passed explicitly when no port is given (lets the system pick)"
+        );
     }
 
     #[test]
@@ -605,7 +609,7 @@ mod tests {
     fn cli_command_wraps_js_scripts_with_node() {
         for ext in ["mjs", "js", "cjs", "MJS", "JS", "CJS"] {
             let mjs = cli_command(Path::new(&format!("/tmp/cli.{ext}")));
-            assert_eq!(mjs.get_program(), "node", "{ext} 必须经 node 启动");
+            assert_eq!(mjs.get_program(), "node", "{ext} must be launched via node");
         }
 
         let native = cli_command(Path::new("/usr/local/bin/hr"));
@@ -686,7 +690,7 @@ mod tests {
             let error = fixture
                 .spawn(400, 100)
                 .err()
-                .expect("不写信封的 daemon 必须超时报错");
+                .expect("a daemon that never writes the envelope must time out with an error");
             assert!(
                 matches!(error, SuperviseError::EnvelopeTimeout),
                 "{error:?}"
@@ -696,7 +700,10 @@ mod tests {
         #[test]
         fn a_daemon_that_exits_silently_is_no_envelope() {
             let fixture = Fixture::new("silent", "exit 3\n");
-            let error = fixture.spawn(2000, 100).err().expect("静默退出必须报错");
+            let error = fixture
+                .spawn(2000, 100)
+                .err()
+                .expect("a silent exit must report an error");
             assert!(matches!(error, SuperviseError::NoEnvelope), "{error:?}");
         }
 
@@ -710,7 +717,7 @@ mod tests {
             let error = fixture
                 .spawn(8000, 100)
                 .err()
-                .expect("无换行的洪流必须判坏");
+                .expect("a newline-less flood must be judged bad");
             assert!(
                 matches!(
                     error,
@@ -727,7 +734,10 @@ mod tests {
                 "noready",
                 "printf '%s\\n' '{\"ok\":true,\"data\":{\"port\":1,\"token\":\"t\",\"workspace\":\"/ws\"}}'\nsleep 60\n",
             );
-            let error = fixture.spawn(2000, 300).err().expect("不就绪必须报错");
+            let error = fixture
+                .spawn(2000, 300)
+                .err()
+                .expect("not becoming ready must report an error");
             assert!(matches!(error, SuperviseError::NotReady(1)), "{error:?}");
         }
 

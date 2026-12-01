@@ -59,7 +59,7 @@ fn serialize_context(ctx: &WorkbenchContext) -> String {
     // names are all attacker-controllable, and a `</script>` inside would terminate the init script
     // early — an injection. In JSON strings `\/` and `/` are equivalent.
     serde_json::to_string(ctx)
-        .expect("WorkbenchContext 序列化不应失败")
+        .expect("serializing WorkbenchContext must not fail")
         .replace("</", "<\\/")
 }
 
@@ -83,7 +83,7 @@ pub fn init_script(ctx: &WorkbenchContext) -> String {
     sanitized.bridge_token = String::new();
     let payload = serialize_context(&sanitized);
     let css_literal = serde_json::to_string(WORKBENCH_CSS)
-        .expect("CSS 字符串序列化不应失败")
+        .expect("serializing the CSS string must not fail")
         .replace("</", "<\\/");
 
     let mut script = String::with_capacity(
@@ -196,7 +196,7 @@ mod tests {
         for js in [init_script(&ctx), sync_payload_js(&ctx)] {
             assert!(
                 !js.to_ascii_lowercase().contains("</script"),
-                "脚本里出现未转义的 </script：{js}"
+                "unescaped </script in the script: {js}"
             );
         }
     }
@@ -220,11 +220,11 @@ mod tests {
         let script = init_script(&ctx);
         assert!(
             !script.contains("s3cr3t-bridge-token"),
-            "init 脚本泄漏了桥令牌：沙箱 iframe 也能读到它"
+            "init script leaked the bridge token: a sandboxed iframe could read it"
         );
         assert!(
             script.contains("\"bridgeToken\":\"\""),
-            "init 载荷里的桥令牌必须置空：{script}"
+            "the bridge token in the init payload must be blanked: {script}"
         );
         // The real value for the main frame is delivered by sync eval (evaluate_script does not inject into subframes).
         assert!(sync_payload_js(&ctx).contains("s3cr3t-bridge-token"));
@@ -248,11 +248,11 @@ mod tests {
         let js = sync_payload_js(&ctx);
         assert!(
             js.contains("\"bridgeToken\":\"tok-3\""),
-            "sync 载荷里的令牌字段名必须是 bridgeToken：{js}"
+            "the token field in the sync payload must be named bridgeToken: {js}"
         );
         assert!(
             !js.contains("bridge_token"),
-            "snake_case 字段名会饿死页面端：{js}"
+            "a snake_case field name would starve the page side: {js}"
         );
     }
 

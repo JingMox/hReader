@@ -9,7 +9,7 @@ import { basename, dirname, join } from "node:path";
 import { nodePatchDeps } from "../src/io/node-fs.ts";
 
 const [target] = process.argv.slice(2);
-if (target === undefined) throw new Error("kill-writer 需要目标文件路径");
+if (target === undefined) throw new Error("kill-writer needs a target file path");
 
 const tmp = join(
   dirname(target),

@@ -72,7 +72,7 @@ const runOf = async (
     confirms: options.confirms ?? [true, true, true],
   });
   const command = fake.commands.get("hreader");
-  if (command === undefined) throw new Error("`/hreader` 没注册上");
+  if (command === undefined) throw new Error("`/hreader` was not registered");
   await command.handler(` ${DOC_ID} `, context.ctx);
   await settleOf(16);
   const callsTo = (needle: string): number =>

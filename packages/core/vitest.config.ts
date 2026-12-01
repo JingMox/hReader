@@ -1,4 +1,4 @@
-// Single-package test entry: `pnpm -F @hreader/core test`. Shared conventions
+// Per-package test entry: `pnpm -F @hreader/core test`. Shared conventions
 // live in the repo-root vitest.shared.ts.
 import { definePackageConfig } from "../../vitest.shared.ts";
 

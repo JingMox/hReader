@@ -43,7 +43,7 @@ export const fakeContextOf = (
   const queue = [...(options.confirms ?? [])];
   const next = (): boolean => {
     const answer = queue.shift();
-    if (answer === "throw") throw new Error("confirm 不可用");
+    if (answer === "throw") throw new Error("confirm is unavailable");
     return answer ?? false;
   };
   const ui: HreaderUi = {
@@ -152,7 +152,7 @@ export const callToolOf = (
   ctx: HreaderContext,
 ): Promise<HreaderToolResult> => {
   const tool = fake.tools.get(name);
-  if (tool === undefined) throw new Error(`工具没注册：${name}`);
+  if (tool === undefined) throw new Error(`tool not registered: ${name}`);
   return tool.execute("call-1", params, undefined, undefined, ctx);
 };
 
@@ -164,7 +164,7 @@ export const runCommandOf = (
   ctx: HreaderContext,
 ): Promise<void> => {
   const command = fake.commands.get(name);
-  if (command === undefined) throw new Error(`命令没注册：${name}`);
+  if (command === undefined) throw new Error(`command not registered: ${name}`);
   return command.handler(args, ctx);
 };
 

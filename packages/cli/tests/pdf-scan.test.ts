@@ -59,7 +59,7 @@ describe("pdfScanOf · three-level nesting", () => {
       "/Title (Sub A1) /Parent 12 0 R",
       "/Title (Sub A1) /Parent 11 0 R",
     );
-    expect(() => scanOf(3, broken)).toThrow(/\/Parent 不是 12 0 R/u);
+    expect(() => scanOf(3, broken)).toThrow(/\/Parent is not 12 0 R/u);
   });
 });
 
@@ -75,15 +75,15 @@ describe("pdfScanOf · destinations that break shape error out (A10)", () => {
 
   it("should throw directly when /Dest's first element is not a page object reference, no guessing", () => {
     expect(() => scanWithOf("/Title (x) /Dest [1 0 R /XYZ 0 0 0]")).toThrow(
-      /\/Dest 指向的 1 0 R 不在 \/Kids 页序里/u,
+      /\/Dest points to 1 0 R, which is not in the \/Kids page order/u,
     );
     expect(() => scanWithOf("/Title (x) /Dest [null /XYZ 0 0 0]")).toThrow(
-      /\/Dest 首元素不是页对象引用/u,
+      /\/Dest's first element is not a page object reference/u,
     );
   });
 
   it("should throw directly with neither /Dest nor /A << /D [...] >>", () => {
-    expect(() => scanWithOf("/Title (x)")).toThrow(/没有 \/Dest/u);
+    expect(() => scanWithOf("/Title (x)")).toThrow(/no \/Dest/u);
   });
 });
 

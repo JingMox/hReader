@@ -51,4 +51,4 @@ cpSync(CLI_DIST, join(outCli, "cli.mjs"));
 cpSync(STYLES_SRC, join(outCli, "styles"), { recursive: true });
 cpSync(EXT_DIST, outExt, { recursive: true });
 
-process.stdout.write("已同步桌面端打包资源到 packages/desktop/src-tauri/resources/\n");
+process.stdout.write("Synced desktop bundle resources to packages/desktop/src-tauri/resources/\n");

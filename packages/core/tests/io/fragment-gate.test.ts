@@ -21,7 +21,7 @@ describe("parseFragment · fragments that must be rejected", () => {
 
 const fragmentElementOf = (html: string): HtmlElementNode => {
   const node = parseFragment(html);
-  if (node.kind !== "element") throw new Error(`片段根不是元素：${node.kind}`);
+  if (node.kind !== "element") throw new Error(`fragment root is not an element: ${node.kind}`);
   return node;
 };
 

@@ -36,7 +36,7 @@ const TEMPLATES = [
 
 function pushList(s: Sandbox, ok = true): void {
   const push = s.window.__hrTemplateResult;
-  if (!push) throw new Error("__hrTemplateResult 未注册");
+  if (!push) throw new Error("__hrTemplateResult not registered");
   push(
     ok
       ? { ok: true, templates: TEMPLATES, diagnostics: [] }

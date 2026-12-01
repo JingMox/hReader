@@ -25,7 +25,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "knip": "knip",
-    "lint:sh": "if command -v shellcheck >/dev/null 2>&1; then find scripts packages -name \"*.sh\" -not -path \"*/node_modules/*\" -not -path \"*/src-tauri/*\" -print0 | xargs -0 shellcheck -x -S warning; else echo \"lint:sh: shellcheck 未安装，跳过（CI 已装并检查；本地 brew/apt install shellcheck 可复现）\"; fi",
+    "lint:sh": "if command -v shellcheck >/dev/null 2>&1; then find scripts packages -name \"*.sh\" -not -path \"*/node_modules/*\" -not -path \"*/src-tauri/*\" -print0 | xargs -0 shellcheck -x -S warning; else echo \"lint:sh: shellcheck not installed, skipping (CI installs and runs it; locally brew/apt install shellcheck to reproduce)\"; fi",
     "lint": "eslint . --max-warnings=0 --report-unused-disable-directives",
     "skill:pack": "node scripts/pack-skill.mjs",
     "smoke:dsh": "node scripts/smoke-dsh.ts",

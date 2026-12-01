@@ -7,7 +7,7 @@ const { createFromTemplate } = await loadSrc("../src/templates/index.ts");
 
 const [workspace, home, id, file] = process.argv.slice(2);
 if (workspace === undefined || home === undefined || id === undefined || file === undefined) {
-  throw new Error("create-worker 需要 <workspace> <home> <id> <file>");
+  throw new Error("create-worker needs <workspace> <home> <id> <file>");
 }
 
 process.send?.({ ready: true });

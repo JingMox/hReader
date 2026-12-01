@@ -363,6 +363,6 @@ export function keydown(
 
 export function mustGet(doc: Document, selector: string): Element {
   const el = doc.querySelector(selector);
-  if (!el) throw new Error(`sandbox DOM 里缺 ${selector}`);
+  if (!el) throw new Error(`sandbox DOM is missing ${selector}`);
   return el;
 }

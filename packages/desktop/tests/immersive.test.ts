@@ -97,7 +97,7 @@ describe("immersive mode · CSS gate", () => {
       "body[data-hrd-immersive] #hrd-block-gutter",
       "body[data-hrd-immersive] #hrd-sb-hotzone",
     ]) {
-      expect(WORKBENCH_CSS, `缺隐藏规则 ${sel}`).toContain(sel);
+      expect(WORKBENCH_CSS, `missing hide rule ${sel}`).toContain(sel);
     }
     // The bottom bar is fixed+flex !important: hiding alone is not enough — its positioning must be overridden to truly disappear.
     expect(WORKBENCH_CSS).toMatch(/body\[data-hrd-immersive\][^{]*\{[^}]*display: none !important/);

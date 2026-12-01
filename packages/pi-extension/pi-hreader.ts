@@ -8,18 +8,18 @@
 // Pi's types were **copied by hand** from `pi-coding-agent@1.5.2`'s d.ts (that dependency is not installed: its d.ts
 // wants DOM and full `@types/node`, conflicting with this repo's `lib: ["ES2023"]` + `types: []` + `skipLibCheck: false`).
 // The originals follow — if a type drifts, these are the sections to diff:
-//   ExtensionUIContext（dist/core/extensions/types.d.ts:83-91）
+//   ExtensionUIContext (dist/core/extensions/types.d.ts:83-91)
 //     confirm(title: string, message: string, opts?: ExtensionUIDialogOptions): Promise<boolean>;
 //     notify(message: string, type?: "info" | "warning" | "error"): void;
-//   ExtensionContext（:233-241）
+//   ExtensionContext (:233-241)
 //     ui: ExtensionUIContext; mode: ExtensionMode; hasUI: boolean; cwd: string;
-//   RegisteredCommand（:1214）
+//   RegisteredCommand (:1214)
 //     handler: (args: string, ctx: ExtensionCommandContext) => Promise<void>;
-//   ExtensionAPI（:1228、:1303、:1312）
+//   ExtensionAPI (:1228, :1303, :1312)
 //     sendMessage<T = unknown>(message: Pick<CustomMessage<T>, "customType" | "content" | "display" | "details">,
 //       options?: { triggerTurn?: boolean; deliverAs?: "steer" | "followUp" | "nextTurn" }): void;
 //     sendUserMessage(content: string | (TextContent | ImageContent)[], options?: { ... }): void;
-//   ToolDefinition.execute（:519）
+//   ToolDefinition.execute (:519)
 //     execute(toolCallId: string, params: Static<TParams>, signal: AbortSignal | undefined,
 //       onUpdate: AgentToolUpdateCallback<TDetails> | undefined, ctx: ExtensionToolContext): Promise<AgentToolResult<TDetails>>;
 

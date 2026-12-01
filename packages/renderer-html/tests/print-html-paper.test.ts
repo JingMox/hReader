@@ -10,7 +10,7 @@ const PAGE_SIZE = /@page \{\n {2}size: ([^;]+);/u;
 const pageSizeOf = (paper: PaperSize): string => {
   const matched = PAGE_SIZE.exec(printHtmlOf(inputOf(fixtureOf("article.html"), { paper })))?.[1];
   if (matched === undefined) {
-    throw new Error(`产物里没有 @page 的 size：${paper}`);
+    throw new Error(`no @page size in the artifact: ${paper}`);
   }
   return matched;
 };

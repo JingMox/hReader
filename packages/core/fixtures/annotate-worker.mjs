@@ -10,7 +10,7 @@ const { addSidecarAnnotation, migrateMetaAnnotations } = await loadSrc("../src/o
 const [workspace, file, mode, notePrefix, count, timeoutMs] = process.argv.slice(2);
 if (workspace === undefined || file === undefined || mode === undefined) {
   throw new Error(
-    "annotate-worker 需要 <workspace> <file> <add|migrate> [notePrefix] [count] [timeoutMs]",
+    "annotate-worker needs <workspace> <file> <add|migrate> [notePrefix] [count] [timeoutMs]",
   );
 }
 
@@ -51,7 +51,7 @@ process.once("message", async () => {
   try {
     if (mode === "add") await addLoop();
     else if (mode === "migrate") await migrateOnce();
-    else report({ ok: false, code: "bad_mode", message: `未知 mode：${mode}` });
+    else report({ ok: false, code: "bad_mode", message: `unknown mode: ${mode}` });
   } catch (error) {
     report({
       ok: false,

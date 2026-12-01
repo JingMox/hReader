@@ -39,7 +39,7 @@ const failureOf = async (promise: Promise<unknown>): Promise<string> => {
   } catch (error: unknown) {
     return error instanceof HrError ? error.code : "not-hr-error";
   }
-  throw new Error("期望抛错，但调用成功了");
+  throw new Error("expected a throw, but the call succeeded");
 };
 
 const save = async (input: SaveStyleTextInput): Promise<string> => {

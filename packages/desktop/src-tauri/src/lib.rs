@@ -598,7 +598,7 @@ mod tests {
     fn home_from_env_prefers_home() {
         let env = test_lookup(&[("HOME", "/home/me"), ("USERPROFILE", "C:/Users/win")]);
         assert_eq!(
-            home_from_env(env).expect("HOME 应当胜出"),
+            home_from_env(env).expect("HOME should win"),
             PathBuf::from("/home/me")
         );
     }
@@ -607,7 +607,7 @@ mod tests {
     fn home_from_env_falls_back_to_userprofile() {
         // On Windows the conventional variable is USERPROFILE: an implementation that only reads HOME means "no data directory" there.
         let env = test_lookup(&[("USERPROFILE", "C:/Users/win")]);
-        let home = home_from_env(env).expect("USERPROFILE 应当兜底");
+        let home = home_from_env(env).expect("USERPROFILE should be the fallback");
         assert_eq!(home, PathBuf::from("C:/Users/win"));
         assert!(default_home_for(&home).ends_with(APP_DATA_DIR));
     }
@@ -615,26 +615,34 @@ mod tests {
     #[test]
     fn home_from_env_errors_instead_of_falling_back_to_cwd() {
         // Falling back to "." would write daemon.json into the cwd (possibly any repo) — exactly what W7 forbids.
-        let error = home_from_env(test_lookup(&[])).expect_err("两个变量都没有时必须失败");
-        assert!(error.contains("USERPROFILE"), "错误里要说清差什么：{error}");
+        let error =
+            home_from_env(test_lookup(&[])).expect_err("must fail when neither variable is set");
+        assert!(
+            error.contains("USERPROFILE"),
+            "the error must name what is missing: {error}"
+        );
     }
 
     /// Validate an ICO: directory entries, offsets, payload structure.
     /// Factored into a function so forged samples can shoot at it — a criterion only counts as a criterion when it can go red.
     fn assert_valid_ico(bytes: &[u8], expected_sizes: &[(u8, u8)]) {
-        assert!(bytes.len() >= 6, "ICO 头不足 6 字节：{}", bytes.len());
-        assert_eq!(&bytes[..4], &[0, 0, 1, 0], "ICO 头必须是 00 00 01 00");
+        assert!(
+            bytes.len() >= 6,
+            "ICO header under 6 bytes: {}",
+            bytes.len()
+        );
+        assert_eq!(&bytes[..4], &[0, 0, 1, 0], "ICO header must be 00 00 01 00");
         let entries = usize::from(u16::from_le_bytes([bytes[4], bytes[5]]));
         assert_eq!(
             entries,
             expected_sizes.len(),
-            "目录项数 {entries} 与期望 {} 不符",
+            "entry count {entries} does not match the expected {}",
             expected_sizes.len()
         );
         let dir_end = 6 + entries * 16;
         assert!(
             dir_end <= bytes.len(),
-            "目录区越界：{dir_end} > {}",
+            "directory region out of bounds: {dir_end} > {}",
             bytes.len()
         );
 
@@ -643,19 +651,19 @@ mod tests {
         let mut previous_end = dir_end;
         for (index, (width, height)) in expected_sizes.iter().enumerate() {
             let entry = &bytes[6 + index * 16..6 + (index + 1) * 16];
-            assert_eq!(entry[0], *width, "第 {index} 档宽度");
-            assert_eq!(entry[1], *height, "第 {index} 档高度");
+            assert_eq!(entry[0], *width, "entry #{index} width");
+            assert_eq!(entry[1], *height, "entry #{index} height");
             let size = u32::from_le_bytes([entry[8], entry[9], entry[10], entry[11]]) as usize;
             let offset = u32::from_le_bytes([entry[12], entry[13], entry[14], entry[15]]) as usize;
-            assert!(size > 0, "第 {index} 档没有数据（size={size}）");
+            assert!(size > 0, "entry #{index} has no data (size={size})");
             assert!(
                 offset >= previous_end,
-                "第 {index} 档起点 {offset} 压住了上一档（数据结束于 {previous_end}）"
+                "entry #{index} start {offset} overlaps the previous entry (data ends at {previous_end})"
             );
             let end = offset + size;
             assert!(
                 end <= bytes.len(),
-                "第 {index} 档数据越界：{offset}+{size} > {}",
+                "entry #{index} data out of bounds: {offset}+{size} > {}",
                 bytes.len()
             );
             let payload = &bytes[offset..end];
@@ -664,34 +672,34 @@ mod tests {
                 assert_eq!(
                     payload.get(12..16),
                     Some(&b"IHDR"[..]),
-                    "第 {index} 档 PNG 必须以 IHDR 开头，实际 {:02x?}",
+                    "entry #{index} PNG must start with IHDR, got {:02x?}",
                     payload.get(12..16)
                 );
                 assert!(
                     payload.ends_with(&PNG_IEND),
-                    "第 {index} 档 PNG 缺少 IEND 收尾"
+                    "entry #{index} PNG lacks the IEND trailer"
                 );
                 assert!(
                     payload.len() >= 45,
-                    "第 {index} 档 PNG 至少 45 字节，实际 {}",
+                    "entry #{index} PNG must be at least 45 bytes, got {}",
                     payload.len()
                 );
             } else {
                 // Bit depth is read from the payload's `biBitCount`, not the directory entry's bit field (an entry can claim 32 while the payload is 8bpp).
                 assert!(
                     payload.len() >= 40,
-                    "第 {index} 档 DIB 至少 40 字节（BITMAPINFOHEADER），实际 {}",
+                    "entry #{index} DIB must be at least 40 bytes (BITMAPINFOHEADER), got {}",
                     payload.len()
                 );
                 assert_eq!(
                     u32::from_le_bytes([payload[0], payload[1], payload[2], payload[3]]),
                     40,
-                    "第 {index} 档 DIB 的 biSize 必须是 40"
+                    "entry #{index} DIB biSize must be 40"
                 );
                 assert_eq!(
                     u16::from_le_bytes([payload[14], payload[15]]),
                     32,
-                    "第 {index} 档 DIB 的 biBitCount 必须是 32"
+                    "entry #{index} DIB biBitCount must be 32"
                 );
             }
             previous_end = end;
@@ -730,19 +738,23 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "第 0 档没有数据")]
+    #[should_panic(expected = "entry #0 has no data")]
     fn ico_rejects_empty_directory_with_zero_sizes() {
         // A 70-byte empty directory: all four slots have the right width/height, but size/offset are all 0 — the old criterion let it pass via the trivially true `offset+size<=len` of 0+0.
         let bytes = fake_ico(
             &[(16, 16, 0, 0), (32, 32, 0, 0), (48, 48, 0, 0), (0, 0, 0, 0)],
             &[],
         );
-        assert_eq!(bytes.len(), 70, "空目录样本必须正好 70 字节");
+        assert_eq!(
+            bytes.len(),
+            70,
+            "the empty-directory sample must be exactly 70 bytes"
+        );
         assert_valid_ico(&bytes, &[(16, 16), (32, 32), (48, 48), (0, 0)]);
     }
 
     #[test]
-    #[should_panic(expected = "至少 40 字节")]
+    #[should_panic(expected = "at least 40 bytes")]
     fn ico_rejects_dib_without_payload() {
         // The directory entry is self-consistent with a 32bpp bit field, but the payload is only a 4-byte DIB signature: the old criterion read `entry[6..8]` and passed anyway.
         let bytes = fake_ico(&[(16, 16, 4, 22)], &[0x28, 0, 0, 0]);
@@ -751,7 +763,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "必须以 IHDR 开头")]
+    #[should_panic(expected = "must start with IHDR")]
     fn ico_rejects_png_marker_without_ihdr() {
         // `PNG signature + IEND` is 16 bytes total: signature and tail are both right, but there is no IHDR in between — a "the criterion overclaims" sample.
         let mut payload = PNG_SIGNATURE.to_vec();
@@ -773,17 +785,21 @@ mod tests {
         payload.extend_from_slice(&[0, 0, 0, 8]); // fake IDAT length
         payload.extend_from_slice(b"IDAT");
         payload.extend_from_slice(&[0x00; 8]);
-        assert_eq!(payload.len(), 49, "样本必须过 45 字节门槛");
+        assert_eq!(
+            payload.len(),
+            49,
+            "the sample must pass the 45-byte threshold"
+        );
         let bytes = fake_ico(&[(16, 16, 49, 22)], &payload);
 
         let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             assert_valid_ico(&bytes, &[(16, 16)]);
         }))
-        .expect_err("IHDR 合规、长度 49 却缺 IEND 的样本必须被拒");
+        .expect_err("a sample with valid IHDR and length 49 but missing IEND must be rejected");
         let message = panic_message(&*panic);
         assert!(
             message.contains("IEND"),
-            "应被 IEND 分支拒，实际：{message}"
+            "must be rejected by the IEND branch, got: {message}"
         );
     }
 
@@ -809,11 +825,11 @@ mod tests {
         let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             assert_valid_ico(&bytes, &[(16, 16)]);
         }))
-        .expect_err("41 字节的 PNG 样本必须被拒");
+        .expect_err("a 41-byte PNG sample must be rejected");
         let message = panic_message(&*panic);
         assert!(
-            message.contains("至少 45 字节"),
-            "应被长度断言拒（不是 IHDR/IEND 兜住），实际：{message}"
+            message.contains("at least 45 bytes"),
+            "must be rejected by the length assertion (not caught by IHDR/IEND), got: {message}"
         );
     }
 
@@ -821,20 +837,20 @@ mod tests {
     fn shell_home_is_app_scoped_and_never_the_user_home() {
         let user_home = Path::new("/Users/x");
         let shell_home = default_home_for(user_home);
-        assert_ne!(shell_home, user_home, "绝不能用 $HOME 本身");
+        assert_ne!(shell_home, user_home, "must never use $HOME itself");
         assert_ne!(
             shell_home.join(".hreader"),
             user_home.join(".hreader"),
-            "绝不能和用户自己的 ~/.hreader 是同一个目录"
+            "must never be the same dir as the user's own ~/.hreader"
         );
         assert!(
             shell_home.starts_with(user_home),
-            "{} 应在 home 里",
+            "{} must be inside home",
             shell_home.display()
         );
         assert!(
             shell_home.ends_with(APP_DATA_DIR),
-            "{} 应是 app data 目录",
+            "{} must be the app data dir",
             shell_home.display()
         );
     }
@@ -953,8 +969,12 @@ mod tests {
             &Fake { health: Some(7) },
             &stop,
         );
-        assert_eq!(*killed.borrow(), Vec::<u32>::new(), "pid 复用时不许误杀");
-        assert!(!file.exists(), "残留记录仍应清除");
+        assert_eq!(
+            *killed.borrow(),
+            Vec::<u32>::new(),
+            "no wrong kill on pid reuse"
+        );
+        assert!(!file.exists(), "the leftover record must still be cleared");
 
         // healthz does not answer at all (pid 42's fate unknown): again only clear the file, do not kill the process.
         fs::write(
@@ -971,7 +991,7 @@ mod tests {
         assert_eq!(
             *killed.borrow(),
             Vec::<u32>::new(),
-            "healthz 不应答时不许误杀"
+            "no wrong kill when healthz does not answer"
         );
         assert!(!file.exists());
 
@@ -987,7 +1007,11 @@ mod tests {
             &Fake { health: Some(42) },
             &stop,
         );
-        assert_eq!(*killed.borrow(), vec![42], "确认是本 daemon 才允许收尸");
+        assert_eq!(
+            *killed.borrow(),
+            vec![42],
+            "only reap after confirming it is this daemon"
+        );
 
         // A daemon belonging to the same workspace must not be touched.
         fs::write(
@@ -1001,8 +1025,12 @@ mod tests {
             &Fake { health: Some(42) },
             &stop,
         );
-        assert_eq!(*killed.borrow(), vec![42], "同工作区 daemon 不许碰");
-        assert!(file.exists(), "同工作区的记录要留着");
+        assert_eq!(
+            *killed.borrow(),
+            vec![42],
+            "must not touch a same-workspace daemon"
+        );
+        assert!(file.exists(), "the same-workspace record must be kept");
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -1018,8 +1046,8 @@ mod tests {
         };
         // No hr anywhere in PATH: an explicit-but-missing path errors, while unspecified must land on the bundled resource.
         let located = locate_cli_with(&options, None, Some("/definitely/no/hr/here"));
-        let cli = located.expect("PATH 找不到时应回退到内置 CLI");
-        assert!(cli.is_file(), "{cli:?} 必须真的存在");
+        let cli = located.expect("must fall back to the bundled CLI when PATH lookup fails");
+        assert!(cli.is_file(), "{cli:?} must actually exist");
         assert!(
             cli.file_name().and_then(|n| n.to_str()) == Some("hr.mjs")
                 || cli.file_name().and_then(|n| n.to_str()) == Some("cli.mjs"),

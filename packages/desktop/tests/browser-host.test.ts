@@ -20,7 +20,7 @@ function pushStatus(
   },
 ): void {
   const push = s.window.__hrBrowserHostStatus;
-  if (!push) throw new Error("__hrBrowserHostStatus 未注册");
+  if (!push) throw new Error("__hrBrowserHostStatus not registered");
   push(payload);
 }
 

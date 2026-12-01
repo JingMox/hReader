@@ -60,7 +60,7 @@ export const tagsOf = (node: HtmlNode, tag: string): readonly HtmlElementNode[] 
 export const firstTagOf = (node: HtmlNode, tag: string): HtmlElementNode => {
   const [first] = tagsOf(node, tag);
   if (first === undefined) {
-    throw new Error(`产物里没有 <${tag}>`);
+    throw new Error(`no <${tag}> in the artifact`);
   }
   return first;
 };

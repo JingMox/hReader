@@ -117,9 +117,10 @@ const titleOf = (body: string): string => {
 /** The destination's first element is the page object reference; `/Dest` may also live inside `/A << /D [...] >>`. Any other shape errors — a fallback branch would be dead code. */
 const pageRefOf = (body: string): number => {
   const dest = /\/Dest\s*\[([^\]]*)\]/u.exec(body) ?? /\/D\s*\[([^\]]*)\]/u.exec(body);
-  if (dest?.[1] === undefined) throw new Error("大纲条目没有 /Dest（或 /A << /D [...] >>）");
+  if (dest?.[1] === undefined) throw new Error("outline entry has no /Dest (or /A << /D [...] >>)");
   const first = /^\s*(\d+) 0 R/u.exec(dest[1]);
-  if (first?.[1] === undefined) throw new Error(`/Dest 首元素不是页对象引用：${dest[1]}`);
+  if (first?.[1] === undefined)
+    throw new Error(`/Dest's first element is not a page object reference: ${dest[1]}`);
   return Number(first[1]);
 };
 
@@ -145,12 +146,15 @@ const itemsOf = (
     const declared = REF(body, "Parent");
     if (declared !== parentId) {
       throw new Error(
-        `大纲条目的 /Parent 不是 ${String(parentId)} 0 R（实际 ${String(declared)} 0 R）`,
+        `outline entry's /Parent is not ${String(parentId)} 0 R (actual ${String(declared)} 0 R)`,
       );
     }
     const pageRef = pageRefOf(body);
     const page = context.pages.indexOf(pageRef);
-    if (page < 0) throw new Error(`/Dest 指向的 ${String(pageRef)} 0 R 不在 /Kids 页序里`);
+    if (page < 0)
+      throw new Error(
+        `/Dest points to ${String(pageRef)} 0 R, which is not in the /Kids page order`,
+      );
     nodes.push({
       title: titleOf(body),
       page: page + 1,

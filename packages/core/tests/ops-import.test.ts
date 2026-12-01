@@ -27,7 +27,7 @@ const errorOf = (html: string): { code: string; message: string } => {
     const failed = error as { code?: string; message?: string };
     return { code: String(failed.code), message: String(failed.message) };
   }
-  throw new Error("预期 importForeign 抛错");
+  throw new Error("expected importForeign to throw");
 };
 
 describe("importForeign · trunk selection", () => {

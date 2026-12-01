@@ -45,8 +45,11 @@ mod tests {
         ];
         for shape in shapes {
             let out = redact(&shape, TOKEN);
-            assert!(!out.contains(TOKEN), "未脱敏：{out}");
-            assert!(out.contains("***"), "应留下脱敏标记：{out}");
+            assert!(!out.contains(TOKEN), "not redacted: {out}");
+            assert!(
+                out.contains("***"),
+                "the redaction marker must remain: {out}"
+            );
         }
     }
 
