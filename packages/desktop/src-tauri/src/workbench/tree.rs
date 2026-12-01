@@ -333,6 +333,15 @@ fn scan_dir(dir: &Path, rel: &str, depth: usize, budget: &mut ScanBudget) -> Dir
             .then_with(|| a.0.cmp(&b.0))
     });
 
+    let html_count = html_files.len();
+    // A sole HTML file claims its node before ANY resource — subdirectory or
+    // loose file — can take budget: claimed entries are the page's assets, so
+    // an asset flood truncates the listing, it must not evict the document.
+    let page_fits = html_count == 1 && budget.remaining > 0;
+    if page_fits {
+        budget.remaining -= 1;
+    }
+
     // Each subdirectory is scanned exactly once; the emitted node is then
     // either kept as a child or moved into a page's asset list.
     let mut scanned: Vec<DirScan> = Vec::with_capacity(subdirs.len());
@@ -350,18 +359,11 @@ fn scan_dir(dir: &Path, rel: &str, depth: usize, budget: &mut ScanBudget) -> Dir
     let all_subs_clean = scanned.iter().all(|s| s.clean);
 
     let mut children: Vec<TreeNode> = Vec::new();
-    let html_count = html_files.len();
     if html_count == 1 {
         // D10 rule 2: the sole HTML file claims every other entry, provided a
         // claimed subdirectory is `clean` (no HTML of its own, fully scanned).
+        // Its node budget was already claimed before the subdirectory scans.
         let (name, path, entry_rel) = html_files.swap_remove(0);
-        // The page claims its node budget before its resources do: an asset
-        // flood truncates the listing, it must not push the document out of
-        // the tree.
-        let page_fits = budget.remaining > 0;
-        if page_fits {
-            budget.remaining -= 1;
-        }
         let mut page_assets: Vec<TreeNode> = Vec::new();
         for scan in scanned {
             match scan.node {
