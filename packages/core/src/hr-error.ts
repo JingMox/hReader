@@ -110,7 +110,7 @@ export interface ErrorPath {
 export class HrError extends Error {
   readonly code: HrErrorCode;
   readonly data: HrErrorData | undefined;
-  readonly paths: readonly ErrorPath[];
+  declare readonly paths: readonly ErrorPath[];
 
   constructor(
     code: HrErrorCode,

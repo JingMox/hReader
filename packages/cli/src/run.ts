@@ -86,7 +86,7 @@ export interface CliIo {
 /** stdin decoded fine but is empty: a usage error (not core's `invalid_fragment`). */
 class UsageError extends Error {
   /** Declared real paths embedded in the message — the same contract as `HrError.paths` (non-enumerable metadata, never serialised). */
-  readonly paths: readonly ErrorPath[];
+  declare readonly paths: readonly ErrorPath[];
 
   constructor(message: string, paths: readonly (string | ErrorPath)[] = []) {
     super(message);

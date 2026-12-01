@@ -4,7 +4,7 @@ import { nodePatchDeps, revertLast } from "@hreader/core";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 
-import { guarded, okResult } from "../errors";
+import { guarded, okResult, pathFieldsOf } from "../errors";
 import { docIdOf, UI_URI_PREFIX } from "../ui";
 import { FILE_PATH_HINT, coreFailureOf, documentTargetOf } from "./target";
 
@@ -31,5 +31,8 @@ export const undoCall = (args: UndoArgs): Promise<CallToolResult> =>
     ).catch((error: unknown) => {
       throw coreFailureOf(error, target);
     });
-    return okResult(result, { ui: { resourceUri: `${UI_URI_PREFIX}${docIdOf(target.file)}` } });
+    // Core's contract reports absolute realpaths (`path`, `restoredFrom`); the tool surface shows workspace-relative ones.
+    return okResult(pathFieldsOf(result, ["path", "restoredFrom"]), {
+      ui: { resourceUri: `${UI_URI_PREFIX}${docIdOf(target.file)}` },
+    });
   });

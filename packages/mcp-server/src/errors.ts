@@ -111,6 +111,17 @@ export const foldedOf = (error: unknown): unknown =>
 export const pathDisplayOf = (resolved: string): string =>
   workspaceRelativeOf(resolved, rootsOf(process.cwd())) ?? PATH_HIDDEN;
 
+/** Apply the display rule to named payload fields (`path`/`historyPath`/`restoredFrom`): `null`s and
+ * non-path fields pass through — only string values are rewritten. */
+export const pathFieldsOf = <T>(result: T, fields: readonly (keyof T & string)[]): T => {
+  const out = { ...(result as Record<string, unknown>) };
+  for (const field of fields) {
+    const value = out[field];
+    if (typeof value === "string") out[field] = pathDisplayOf(value);
+  }
+  return out as T;
+};
+
 const humanMessageOf = (error: unknown): string =>
   error instanceof HrError
     ? substituteErrorPaths(error.message, errorPathsOf(error), pathDisplayOf)
