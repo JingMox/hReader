@@ -2,9 +2,11 @@
 // out of the reader via meta refresh, target=_self links, and location=.
 // Facts established against real Chrome and pinned here one by one:
 //   - Cross-origin self-navigation never leaves: the reader shell's own
-//     `frame-src 'self'` CSP vetoes it pre-commit. The iframe lands on
-//     chrome-error (no load event, zero external hits) — existing defense,
-//     not part of this fix.
+//     `frame-src 'self'` CSP vetoes it pre-commit (zero external hits). Chrome
+//     reports the veto on the document as `securitypolicyviolation`, and the
+//     frame lands on a chrome-error page — which does emit `load`. With network
+//     off that load drives the reset; with network on the veto event itself
+//     shows the blocked notice and re-mounts the doc.
 //   - Same-origin self-navigation commits, but the opaque-origin initiator
 //     gets no session cookie (SameSite=Strict), so it lands on a 401 dead
 //     page. With network off, the app's load-credit gate resets src and

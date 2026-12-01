@@ -4,7 +4,7 @@
 // does not land in the reader DOM, so block diff, annotations, and present mode naturally cannot
 // reach it.
 
-import type { Host } from "../dom.ts";
+import type { DocEventLike, Host } from "../dom.ts";
 import type { Schedule } from "../flash.ts";
 import { releaseFocusInside } from "../focus.ts";
 import { mountAnnotate, type AnnPanelIo, type AnnotateEnv, type AnnotateIo } from "./annotate.ts";
@@ -322,6 +322,24 @@ export const mountForeign = (deps: ForeignDeps): ForeignHandle => {
     frameNavigate(srcOf(undefined));
   };
 
+  /**
+   * A cross-origin self-navigation never reaches the wire: the shell's `frame-src 'self'` CSP vetoes it
+   * pre-commit, Chrome reports the veto on the document as `securitypolicyviolation` (never on the iframe),
+   * and the frame lands on an error page. With network off that error page's own load drives the reset as
+   * usual, so here only the notice is written; with network on nothing else notices, so the veto also
+   * re-mounts the doc. While annotate mode is active it owns the error slot and the minted frame — defer;
+   * once it has left with the loop notice held, the same hold applies as in `onFrameLoad` — the notice is
+   * not overwritten. No dead check is needed here: destroy unbinds this listener first, so it cannot be
+   * dispatched after teardown.
+   */
+  const onFrameViolation = (event: DocEventLike): void => {
+    if (event.effectiveDirective !== "frame-src") return;
+    if (annotate?.isActive() === true) return;
+    host.attr(BANNER, "hidden", undefined);
+    if (errorText !== COPY.annotateLoopExit) setError(COPY.foreignNavBlocked);
+    if (perms?.network === true) frameNavigate(srcOf(undefined));
+  };
+
   /** Effective-combo change detection: sandbox and CSP are both sampled only at navigation, so an effective change without a reload changes nothing. */
   const effectiveOf = (p: DocPermissions | undefined): string =>
     `${p?.scripts === true ? "1" : "0"}${p?.network === true ? "1" : "0"}`;
@@ -449,6 +467,7 @@ export const mountForeign = (deps: ForeignDeps): ForeignHandle => {
   frameNavigate(srcOf(undefined));
   host.attr(FRAME, "hidden", undefined);
   const offLoad = host.on(FRAME, "load", onFrameLoad);
+  const offViolation = host.onDocument?.("securitypolicyviolation", onFrameViolation);
   const offAction = host.on(ACTION, "click", runAction);
   const offScripts = host.on(PERM_SCRIPTS, "click", onToggle("scripts"));
   const offNetwork = host.on(PERM_NETWORK, "click", onToggle("network"));
@@ -482,6 +501,7 @@ export const mountForeign = (deps: ForeignDeps): ForeignHandle => {
       dead = true;
       annotate?.destroy();
       offLoad();
+      offViolation?.();
       offAction();
       offScripts();
       offNetwork();
