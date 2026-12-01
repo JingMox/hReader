@@ -332,6 +332,7 @@ export const KEYS = {
   k: ["k", "KeyK", 75],
   c: ["c", "KeyC", 67],
   h: ["h", "KeyH", 72],
+  i: ["i", "KeyI", 73],
   Escape: ["Escape", "Escape", 27],
   ArrowRight: ["ArrowRight", "ArrowRight", 39],
   ArrowLeft: ["ArrowLeft", "ArrowLeft", 37],
