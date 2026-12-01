@@ -179,13 +179,74 @@ fn find_ascii_ci(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
         .map(|pos| pos + from)
 }
 
+/// Parse `&#[0-9]+;` or `&#[xX][0-9a-fA-F]+;` at `start` (the `&`), returning
+/// the decoded character and the index right after the `;`. Malformed
+/// references, digit overflow and non-scalar values (surrogates, above
+/// U+10FFFF) fail — the caller then keeps the raw text, the same treatment
+/// invalid decimal references get. NUL decodes to U+FFFD as in HTML itself.
+fn parse_numeric_entity(bytes: &[u8], start: usize) -> Option<(char, usize)> {
+    let mut i = start + 2;
+    let radix = match bytes.get(i) {
+        Some(b'x') | Some(b'X') => {
+            i += 1;
+            16
+        }
+        _ => 10,
+    };
+    let digit_start = i;
+    while bytes.get(i).is_some_and(|b| {
+        if radix == 16 {
+            b.is_ascii_hexdigit()
+        } else {
+            b.is_ascii_digit()
+        }
+    }) {
+        i += 1;
+    }
+    if i == digit_start || bytes.get(i) != Some(&b';') {
+        return None;
+    }
+    let digits = std::str::from_utf8(&bytes[digit_start..i]).ok()?;
+    let value = u32::from_str_radix(digits, radix).ok()?;
+    let ch = if value == 0 {
+        '\u{FFFD}'
+    } else {
+        char::from_u32(value)?
+    };
+    Some((ch, i + 1))
+}
+
+/// Decode `&#…;` numeric references, leaving malformed ones in place. Runs
+/// before the named-entity pass so `&amp;#65;` stays literal, matching how
+/// HTML itself resolves `&amp;` before anything numeric.
+fn decode_numeric_entities(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = String::with_capacity(raw.len());
+    let mut copied = 0;
+    let mut i = 0;
+    while i + 1 < bytes.len() {
+        if bytes[i] == b'&' && bytes[i + 1] == b'#' {
+            if let Some((ch, end)) = parse_numeric_entity(bytes, i) {
+                out.push_str(&raw[copied..i]);
+                out.push(ch);
+                copied = end;
+                i = end;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    out.push_str(&raw[copied..]);
+    out
+}
+
 fn decode_title_entities(raw: &str) -> String {
-    raw.replace("&nbsp;", " ")
+    decode_numeric_entities(raw)
+        .replace("&nbsp;", " ")
         .replace("&amp;", "&")
         .replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&quot;", "\"")
-        .replace("&#39;", "'")
         .replace("&apos;", "'")
 }
 
