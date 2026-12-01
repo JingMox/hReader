@@ -19,16 +19,17 @@ import {
 
 const ROOT = "#hr-root";
 
-/** The `attr` calls a statusbar mount issues against `#hr-meta-btn`'s `disabled` flag. */
-const metaDisabledCalls = (fake: FakeHost): readonly string[] =>
+/** The `attr` calls a mount issues against one control's `disabled` flag. */
+const disabledCalls = (fake: FakeHost, selector: string): readonly string[] =>
   fake.calls
     .filter(
-      (call) =>
-        call.op === "attr" &&
-        call.args[0] === `${ROOT} #hr-meta-btn` &&
-        call.args[1] === "disabled",
+      (call) => call.op === "attr" && call.args[0] === selector && call.args[1] === "disabled",
     )
     .map((call) => call.args[2] ?? "");
+
+/** The `attr` calls a statusbar mount issues against `#hr-meta-btn`'s `disabled` flag. */
+const metaDisabledCalls = (fake: FakeHost): readonly string[] =>
+  disabledCalls(fake, `${ROOT} #hr-meta-btn`);
 
 describe("library · TOC rebuilt only when outline changes reference", () => {
   it("should build the tree from nested nodes and open a sidenote on click", () => {
@@ -79,6 +80,37 @@ describe("canvas · body injected once, then per-block diff", () => {
     expect(htmlCall?.args).toEqual([`${ROOT} #hr-doc`, "<p>一</p>"]);
     expect(fake.calls.filter((call) => call.op === "html")).toHaveLength(1);
     expect(fake.calls.some((call) => call.op === "children")).toBe(true);
+  });
+});
+
+describe("canvas · theme select deferral", () => {
+  it("should lift the theme select's disabled deferral when the change handler is bound", () => {
+    const fake = createFakeHost();
+    mountCanvas({
+      host: fake.host,
+      parent: ROOT,
+      state: stateOf(),
+      input: { html: "<p>一</p>", themes: ["a", "b"] },
+      onIntent: () => undefined,
+    });
+    expect(disabledCalls(fake, `${ROOT} #hr-theme-select`)).toEqual(["<removed>"]);
+  });
+
+  it("should remove the disabled attribute from a real deferred select when wired", () => {
+    const doc = createFakeDocument();
+    const select = doc.element("select");
+    // The template ships `disabled`; mount through the real DOM adapter must lift it.
+    select.setAttribute("disabled", "");
+    doc.bySelector.set(`${ROOT} #hr-theme-select`, select);
+    doc.bySelector.set(`${ROOT} #hr-doc`, doc.element("article"));
+    mountCanvas({
+      host: createDomHost(doc),
+      parent: ROOT,
+      state: stateOf(),
+      input: { html: "", themes: [] },
+      onIntent: () => undefined,
+    });
+    expect(select.getAttribute("disabled")).toBeNull();
   });
 });
 
@@ -221,7 +253,7 @@ describe("sidenotes/statusbar · panel and connection state", () => {
   });
 });
 
-describe("statusbar · meta button deferral", () => {
+describe("statusbar · control deferral", () => {
   it("should lift the meta button's disabled deferral when the click intent is bound", () => {
     const fake = createFakeHost();
     mountStatusbar(fake.host, ROOT, () => undefined);
@@ -242,5 +274,32 @@ describe("statusbar · meta button deferral", () => {
     doc.bySelector.set(`${ROOT} #hr-meta-btn`, button);
     mountStatusbar(createDomHost(doc), ROOT, () => undefined);
     expect(button.getAttribute("disabled")).toBeNull();
+  });
+
+  it("should lift the immersive controls' disabled deferral when the click intent is bound", () => {
+    const fake = createFakeHost();
+    mountStatusbar(fake.host, ROOT, () => undefined);
+    expect(disabledCalls(fake, `${ROOT} #hr-immersive-btn`)).toEqual(["<removed>"]);
+    expect(disabledCalls(fake, `${ROOT} #hr-immersive-exit`)).toEqual(["<removed>"]);
+  });
+
+  it("should keep the immersive controls disabled when no intent sink is provided", () => {
+    const fake = createFakeHost();
+    mountStatusbar(fake.host, ROOT);
+    expect(disabledCalls(fake, `${ROOT} #hr-immersive-btn`)).toEqual([]);
+    expect(disabledCalls(fake, `${ROOT} #hr-immersive-exit`)).toEqual([]);
+  });
+
+  it("should remove the disabled attribute from the real deferred immersive controls when wired", () => {
+    const doc = createFakeDocument();
+    const button = doc.element("button");
+    const exit = doc.element("button");
+    button.setAttribute("disabled", "");
+    exit.setAttribute("disabled", "");
+    doc.bySelector.set(`${ROOT} #hr-immersive-btn`, button);
+    doc.bySelector.set(`${ROOT} #hr-immersive-exit`, exit);
+    mountStatusbar(createDomHost(doc), ROOT, () => undefined);
+    expect(button.getAttribute("disabled")).toBeNull();
+    expect(exit.getAttribute("disabled")).toBeNull();
   });
 });
