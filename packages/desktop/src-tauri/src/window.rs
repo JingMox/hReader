@@ -615,8 +615,9 @@ fn handle_menu_event(app: &tauri::AppHandle, shared: &SharedState, id: &str) {
         "toggle-native-fullscreen" => {
             let next = !win.is_fullscreen().unwrap_or(false);
             let _ = win.set_fullscreen(next);
-            // The label re-reads the real state — async platforms (macOS) still report the
-            // old value here, and the Resized event below lands the final one.
+            // The label re-reads the real state. During a fullscreen transition macOS may
+            // defer the change and still report the old value; the Resized event lands the
+            // final one.
             refresh_fullscreen_menu(app, win.is_fullscreen().unwrap_or(false));
         }
         "pick-file" => pick_file_async(app.clone(), Arc::clone(shared)),
