@@ -10,6 +10,7 @@ import type { DefaultTreeAdapterTypes } from "parse5";
 import { describe, expect, it } from "vitest";
 
 import { sanitizeCaptureHtml } from "../../src/capture/sanitize";
+import { scrubCss } from "../../src/css/scrub";
 import type { HtmlElementNode, HtmlNode } from "../../src/html/constants";
 import { parseHtml } from "../../src/html/parse";
 import { hasExternalResource } from "../../src/html/sanitize";
@@ -1229,19 +1230,14 @@ describe("capture preset · CSS scrub", () => {
   });
 
   it("should drop a stylesheet exactly at the token cap and a byte over the size cap", () => {
-    // Mirrors CSS_SCRUB_LIMITS in src/css/scrub.ts.
-    const tokenCap = 50_000;
-    const byteCap = 5_000_000;
-    const atCap = scrubbed(`<style>${";".repeat(tokenCap)}</style>`);
-    expect(styleTextOf(atCap)).toBe(";".repeat(tokenCap));
-    assertClean(atCap);
-    const overCap = scrubbed(`<style>${";".repeat(tokenCap + 1)}</style>`);
-    expect(overCap).not.toContain("<style");
-    assertClean(overCap);
-    const atBytes = scrubbed(`<style>${"a".repeat(byteCap)}</style>`);
-    expect(styleTextOf(atBytes)).toBe("a".repeat(byteCap));
-    const overBytes = scrubbed(`<style>${"a".repeat(byteCap + 1)}</style>`);
-    expect(overBytes).not.toContain("<style");
+    // Small injected bounds keep the boundary cheap: coverage instrumentation
+    // makes the real caps (50 000 tokens, 5 MB) too heavy for this file — the
+    // production caps are checked end to end in tests/perf/capture-scrub.perf.test.ts.
+    const limits = { maxBytes: 8, maxTokens: 4 };
+    expect(scrubCss(";;;;", limits)).toBe(";;;;");
+    expect(scrubCss(";;;;;", limits)).toBeUndefined();
+    expect(scrubCss("aaaaaaaa", limits)).toBe("aaaaaaaa");
+    expect(scrubCss("aaaaaaaaa", limits)).toBeUndefined();
   });
 
   it.each([
