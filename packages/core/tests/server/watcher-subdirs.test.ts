@@ -30,6 +30,11 @@ import {
 } from "./harness";
 import { withPost } from "./wire";
 
+const settle = async (ms: number): Promise<void> =>
+  new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+
 const subSeed = (workspace: string): void => {
   defaultSeed(workspace);
   mkdirSync(join(workspace, "sub"));
@@ -138,11 +143,9 @@ describe("watcher · subdirectory writes broadcast library.changed", () => {
       await sse.waitFor(1);
       const fresh = join(ctx.workspace, "sub", "fresh");
       const frame = await actUntilLibraryFrame(sse, "sub/fresh/x.html", () => {
-        // A retry must re-create the directory, not just rewrite the file: if the
-        // addDir batch was lost the dir was never attached, so file events inside
-        // it are invisible and an identical rewrite can never recover.
-        rmSync(fresh, { recursive: true, force: true });
-        mkdirSync(fresh);
+        // A lost addDir leaves the folder unwatched; the ready-reconcile reattaches
+        // it and replays its contents — a retry is a plain re-create, never a delete.
+        mkdirSync(fresh, { recursive: true });
         writeFileSync(join(fresh, "x.html"), DOC, "utf8");
       });
       sse.close();
@@ -159,10 +162,9 @@ describe("watcher · subdirectory writes broadcast library.changed", () => {
       for (const name of names) {
         const dir = join(ctx.workspace, name);
         const frame = await actUntilLibraryFrame(sse, `${name}/x.html`, () => {
-          // Re-create on retry: a lost addDir batch leaves the dir unwatched and
-          // file writes inside it invisible — an identical rewrite can't recover.
-          rmSync(dir, { recursive: true, force: true });
-          mkdirSync(dir);
+          // Re-create on retry: the ready-reconcile reattaches a folder whose
+          // addDir was lost and replays the file inside it.
+          mkdirSync(dir, { recursive: true });
           writeFileSync(join(dir, "x.html"), DOC, "utf8");
         });
         expect(frame.data).toContain(`"path":"${name}/x.html"`);
@@ -307,10 +309,9 @@ describe("watcher · internals and temp names stay silent", () => {
       // rule only applies to leaf file names, like atomic.ts's own convention.
       const drafts = join(ctx.workspace, "sub", "drafts.202410");
       const control = await actUntilLibraryFrame(sse, "sub/drafts.202410/f.html", () => {
-        // Re-create on retry: a lost addDir batch leaves the dir unwatched and
-        // file writes inside it invisible — an identical rewrite can't recover.
-        rmSync(drafts, { recursive: true, force: true });
-        mkdirSync(drafts);
+        // Re-create on retry: the ready-reconcile reattaches a folder whose
+        // addDir was lost and replays the file inside it.
+        mkdirSync(drafts, { recursive: true });
         writeFileSync(join(drafts, "f.html"), DOC, "utf8");
       });
       expect(control.data).toContain('"path":"sub/drafts.202410/f.html"');

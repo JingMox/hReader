@@ -580,9 +580,7 @@ describe("runtime · mount blind-window reconcile", () => {
       await tap.next(libraryFrame("sub/keep.html"));
       // `.hreader` is the store scope's descendable root — it attaches like any
       // missed dir; `.GIT`, `node_modules` and `.hreader/history` never do.
-      expect(added.sort()).toEqual(
-        [join(workspace, ".hreader"), join(workspace, "sub")].sort(),
-      );
+      expect(added.sort()).toEqual([join(workspace, ".hreader"), join(workspace, "sub")].sort());
       const paths = ring.since(0).events.map((event) => JSON.stringify(event.payload));
       expect(
         paths.some(
@@ -631,6 +629,318 @@ describe("runtime · mount blind-window reconcile", () => {
     } finally {
       runtime.close();
       hub.close();
+    }
+  });
+});
+
+describe("createWatcher · ready reconcile edges", () => {
+  /**
+   * Source with reconcile bookkeeping and a parked `ready`, at createWatcher
+   * level: `dirs` is the source's watched-dir set (the mount root enters it at
+   * attach), `added` records every `reconcile.add`, and `fire` runs the parked
+   * ready handler. Combined with a fabricated `listDir` the whole reconcile
+   * runs without touching real fs.
+   */
+  const readySource = (
+    watchedDirs?: () => readonly string[],
+  ): {
+    readonly watch: WatchFn;
+    readonly dirs: Set<string>;
+    readonly added: string[];
+    readonly fire: () => void;
+  } => {
+    const dirs = new Set<string>();
+    const added: string[] = [];
+    let readyFn: (() => void) | undefined;
+    const watch: WatchFn = (dir) => {
+      dirs.add(dir);
+      const handle = {
+        close: () => undefined,
+        ready: (handler: () => void) => {
+          readyFn = handler;
+        },
+        reconcile: {
+          watchedDirs: watchedDirs ?? (() => [...dirs]),
+          add: (path: string) => {
+            added.push(path);
+            dirs.add(path);
+          },
+        },
+      };
+      return handle;
+    };
+    return { watch, dirs, added, fire: () => readyFn?.() };
+  };
+
+  const entriesOf =
+    (tree: Readonly<Record<string, readonly { name: string; dir: boolean }[]>>) =>
+    (dir: string): Promise<readonly { name: string; isDirectory: () => boolean }[]> => {
+      const entries = tree[dir];
+      if (entries === undefined) return Promise.reject(new Error("ENOENT"));
+      return Promise.resolve(
+        entries.map((entry) => ({ name: entry.name, isDirectory: () => entry.dir })),
+      );
+    };
+
+  /** The reconcile's awaited listDir hops are microtasks — a bounded chain drains a small tree. */
+  const drain = async (): Promise<void> => {
+    for (let index = 0; index < 20; index += 1) await Promise.resolve();
+  };
+
+  it("should attach a missed directory and replay its leaves, but never re-announce a watched dir's contents", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, dirs, added, fire } = readySource();
+      const changes: string[] = [];
+      const watcher = createWatcher(
+        {
+          onFileChange: (path) => changes.push(path),
+          listDir: entriesOf({
+            "/tmp/dir": [
+              { name: "sub", dir: true },
+              { name: "known", dir: true },
+              { name: "known2", dir: true },
+              { name: "old.html", dir: false },
+            ],
+            "/tmp/dir/sub": [{ name: "x.html", dir: false }],
+            "/tmp/dir/known": [{ name: "inner.html", dir: false }],
+            "/tmp/dir/known2": [],
+          }),
+        },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        // `sub` was missed by the initial scan; `known` was attached normally —
+        // the reconcile must not re-announce its existing contents.
+        dirs.add("/tmp/dir/known");
+        dirs.add("/tmp/dir/known2");
+        fire();
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        expect(added).toEqual(["/tmp/dir/sub"]);
+        expect(changes).toEqual([join("/tmp/dir", "sub", "x.html")]);
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should bail when the source cannot account for the mount root", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, dirs, added, fire } = readySource();
+      const changes: string[] = [];
+      const watcher = createWatcher(
+        {
+          onFileChange: (path) => changes.push(path),
+          listDir: entriesOf({ "/tmp/dir": [{ name: "sub", dir: true }] }),
+        },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        dirs.delete("/tmp/dir");
+        fire();
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        expect(added).toEqual([]);
+        expect(changes).toEqual([]);
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should attach a directory whose own listing fails and keep walking the rest", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, added, fire } = readySource();
+      const changes: string[] = [];
+      const watcher = createWatcher(
+        {
+          onFileChange: (path) => changes.push(path),
+          listDir: entriesOf({
+            "/tmp/dir": [
+              { name: "gone", dir: true },
+              { name: "sub", dir: true },
+            ],
+            "/tmp/dir/sub": [{ name: "x.html", dir: false }],
+            // "/tmp/dir/gone" has no listing: it vanished between walk and readdir.
+          }),
+        },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        fire();
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        expect(added.sort()).toEqual(["/tmp/dir/gone", "/tmp/dir/sub"].sort());
+        expect(changes).toEqual([join("/tmp/dir", "sub", "x.html")]);
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should leave the mount untouched when the source's bookkeeping throws", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, added, fire } = readySource(() => {
+        throw new Error("getWatched blew up");
+      });
+      const changes: string[] = [];
+      const watcher = createWatcher(
+        {
+          onFileChange: (path) => changes.push(path),
+          listDir: entriesOf({ "/tmp/dir": [] }),
+        },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        fire();
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        expect(added).toEqual([]);
+        expect(changes).toEqual([]);
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should not reconcile a mount that closed before the source reported ready", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, added, fire } = readySource();
+      const changes: string[] = [];
+      const watcher = createWatcher(
+        {
+          onFileChange: (path) => changes.push(path),
+          listDir: entriesOf({ "/tmp/dir": [{ name: "sub", dir: true }] }),
+        },
+        watch,
+      );
+      watcher.add("/tmp/dir", undefined);
+      watcher.close();
+      fire();
+      await drain();
+      vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+      expect(added).toEqual([]);
+      expect(changes).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should stop mid-walk when the watcher closes while a listing is in flight", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, added, fire } = readySource();
+      const changes: string[] = [];
+      const listDir = entriesOf({
+        "/tmp/dir": [
+          { name: "first", dir: true },
+          { name: "second", dir: true },
+        ],
+        "/tmp/dir/first": [],
+        "/tmp/dir/second": [],
+      });
+      const watcher = createWatcher(
+        {
+          onFileChange: (path) => changes.push(path),
+          listDir: (dir) => {
+            // "second" is listed first (LIFO): closing mid-walk leaves "first" queued.
+            if (dir === "/tmp/dir/second") watcher.close();
+            return listDir(dir);
+          },
+        },
+        watch,
+      );
+      watcher.add("/tmp/dir", undefined);
+      fire();
+      await drain();
+      vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+      expect(added).toEqual([]);
+      expect(changes).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should bound the walk at the entry cap instead of walking forever", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, added, fire } = readySource();
+      const changes: string[] = [];
+      const watcher = createWatcher(
+        {
+          onFileChange: (path) => changes.push(path),
+          listDir: entriesOf({
+            "/tmp/dir": Array.from({ length: RECONCILE_MAX_ENTRIES + 1 }, (_, index) => ({
+              name: `f${String(index)}.html`,
+              dir: false,
+            })),
+          }),
+        },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        fire();
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        // The cap hit during the root's own listing: the root was watched anyway,
+        // so nothing attaches and nothing is replayed.
+        expect(added).toEqual([]);
+        expect(changes).toEqual([]);
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should leave a mount alone when the source cannot report its watched dirs", async () => {
+    vi.useFakeTimers();
+    try {
+      let readyFn: (() => void) | undefined;
+      const watch: WatchFn = () => {
+        const handle = {
+          close: () => undefined,
+          ready: (handler: () => void) => {
+            readyFn = handler;
+          },
+        };
+        return handle;
+      };
+      const changes: string[] = [];
+      const watcher = createWatcher(
+        { onFileChange: (path) => changes.push(path), listDir: entriesOf({}) },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        readyFn?.();
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        expect(changes).toEqual([]);
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
     }
   });
 });

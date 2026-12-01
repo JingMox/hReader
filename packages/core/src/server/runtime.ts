@@ -172,7 +172,7 @@ const watchOf = (
       },
     );
   };
-  const watcher = createWatcher({ onFileChange }, deps.watch);
+  const watcher = createWatcher({ onFileChange, fs: deps.patch.fs }, deps.watch);
   // The workspace mount is unconditional: a store table that never resolves (a hung
   // fs read, a wedged device) must not hold the library watch hostage — doc.changed
   // and library.changed route around the store chain entirely.
