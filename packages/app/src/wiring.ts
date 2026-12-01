@@ -7,6 +7,7 @@
 import type { AppIo, RevisionResponse } from "./io.ts";
 import type { Host } from "./dom.ts";
 import { escapeAttr } from "./escape-attr.ts";
+import { releaseFocusInside } from "./focus.ts";
 import type { KeyLike } from "./keys.ts";
 import type { ReaderState } from "./state.ts";
 import type { Widget } from "./widgets/library.ts";
@@ -15,6 +16,17 @@ import { diffSpecsOf, diffStatusOf, type DiffView } from "./widgets/diffview.ts"
 import { selectionIntentOf, type RawSelection, type SelectionIntent } from "./widgets/selection.ts";
 
 const ROOT = "#hr-root";
+
+/** The chrome containers `data-hr-immersive` hides wholesale — the mirror of the styles.css list; a focus inside any of them must leave when the mode attribute lands (the clicked `#hr-immersive-btn` sits inside `#hr-statusbar`). */
+const IMMERSIVE_HIDDEN: readonly string[] = [
+  `${ROOT} #hr-library`,
+  `${ROOT} #hr-notes`,
+  `${ROOT} #hr-ann-panel`,
+  `${ROOT} #hr-statusbar`,
+  `${ROOT} #hr-controls`,
+  `${ROOT} #hr-foreign`,
+  `${ROOT} #hr-present`,
+];
 
 /** Minimal view of a real `keydown`: reads `key`/`metaKey`/`ctrlKey`/`altKey`/`shiftKey` plus `target` (`tagName`/`isContentEditable`). `keys.ts`'s `KeyLike` is the single source of truth for this list — forward one fewer and a shortcut becomes permanently unreachable from the real entry (`shiftKey` was once dropped, and Shift+D could not produce `diffToggled`); when `keys.ts` reads a new field, this and `keySourceOf` must be updated in sync. */
 interface KeyboardLike {
@@ -92,14 +104,24 @@ export const syncView = (view: {
     renderNotes?.(next);
     // Immersive only flips a data attribute on the root: which chrome exits is entirely a style-layer matter (`data-hr-doc`/`data-hr-present` follow the same pattern).
     host.attr(ROOT, "data-hr-immersive", next.immersive ? "" : undefined);
+    // The hidden chrome must not keep DOM focus (#54 rule): the clicked
+    // `#hr-immersive-btn` itself sits inside `#hr-statusbar`, so any focus held
+    // in the hiding containers releases to the body.
+    if (next.immersive) {
+      for (const hidden of IMMERSIVE_HIDDEN) releaseFocusInside(host, hidden);
+    }
     host.cls(`${ROOT} #hr-notes`, "sidenotes--open", next.panel === "sidenote" || next.diff.open);
     host.cls(`${ROOT} #hr-note-editor`, "sidenote-editor--open", next.noteEditorOpen);
+    // The editor hides via the class flip above — a focused draft/submit/cancel
+    // inside must not keep DOM focus once it is display:none.
+    if (!next.noteEditorOpen) releaseFocusInside(host, `${ROOT} #hr-note-editor`);
     host.cls(`${ROOT} #hr-diff`, "diff--open", next.diff.open);
     // `#hr-note-btn` starts with `hidden` in the template (the no-JS fallback); this is the only
     // place responsible for removing/restoring it:
     // a selection exists (`noteTarget` set) → remove it; selection cancelled/submitted → put it
     // back. `[hidden]` is not overridden via CSS.
     host.attr(`${ROOT} #hr-note-btn`, "hidden", next.noteTarget === undefined ? "" : undefined);
+    if (next.noteTarget === undefined) releaseFocusInside(host, `${ROOT} #hr-note-btn`);
     // `hr-note-target` outlines share the same fact source: when the selection is gone they are
     // all swept away — after selecting across several blocks, multiple orange outlines remain;
     // `cls` only changes the first match, so each block must be named by `data-hr-id`.

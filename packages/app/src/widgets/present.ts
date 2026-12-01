@@ -4,6 +4,7 @@
 
 import type { ElementLike, Host } from "../dom.ts";
 import { escapeAttr } from "../escape-attr.ts";
+import { releaseFocusInside } from "../focus.ts";
 import type { ReaderIntent, ReaderState } from "../state.ts";
 import { COPY } from "./copy.ts";
 import type { Widget } from "./library.ts";
@@ -70,6 +71,16 @@ const stepStateOf = (index: number, revealed: number): string =>
 
 const slideSelector = (parent: string, id: string): string =>
   `${parent} [data-hr-id="${escapeAttr(id)}"]`;
+
+/** The rails `data-hr-present` hides (the styles.css list), plus the document itself — non-current slides hide inside it, so a link focus in a past/future page must leave too. */
+const presentHidden = (parent: string): readonly string[] => [
+  `${parent} #hr-library`,
+  `${parent} #hr-notes`,
+  `${parent} #hr-ann-panel`,
+  `${parent} #hr-statusbar`,
+  `${parent} #hr-controls`,
+  `${parent} #hr-doc`,
+];
 
 const applySteps = (steps: readonly ElementLike[], revealed: number): void => {
   steps.forEach((step, index) => {
@@ -146,6 +157,9 @@ export const mountPresent = (deps: PresentDeps): PresentWidget => {
     currentSteps = [];
     stepsByPage.clear();
     host.attr(parent, "data-hr-present", undefined);
+    // The shell is display:none again now — the exit button must not keep DOM
+    // focus into the next keydown (#54 rule, same as every hidden container).
+    releaseFocusInside(host, `${parent} #hr-present`);
     host.text(`${parent} #hr-present-pager`, "");
     writeHash(undefined);
     if (inFullscreen) {
@@ -164,6 +178,7 @@ export const mountPresent = (deps: PresentDeps): PresentWidget => {
     if (canPresent !== buttonShown) {
       buttonShown = canPresent;
       host.attr(`${parent} #hr-present-btn`, "hidden", canPresent ? undefined : "");
+      if (!canPresent) releaseFocusInside(host, `${parent} #hr-present-btn`);
     }
     if (next.documentHtml !== lastHtml) {
       lastHtml = next.documentHtml;
@@ -195,6 +210,10 @@ export const mountPresent = (deps: PresentDeps): PresentWidget => {
         onIntent({ kind: "presentMoved", page });
         return;
       }
+      // Present mode hides the other rails (and every non-current slide): the
+      // clicked #hr-present-btn sits inside #hr-controls, so any focus held
+      // inside the hiding chrome must release to the body before it paints.
+      for (const hidden of presentHidden(parent)) releaseFocusInside(host, hidden);
       shell.fullscreen?.enter();
       inFullscreen = shell.fullscreen !== undefined;
     }
