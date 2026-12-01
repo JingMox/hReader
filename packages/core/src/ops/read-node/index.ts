@@ -1,4 +1,4 @@
-// 这层管：`readNode` 编排（解析选择器 → 定位 → 外壳判定 → 剥离 → 截断 → 批注/诊断）；不解析 HTML。
+// This layer: `readNode` orchestration (parse selector → locate → shell judgment → strip → truncate → annotations/diagnostics); doesn't parse HTML.
 
 import type { Diagnostic, ParsedHtml } from "../../html/constants";
 import { HrError } from "../../hr-error";
@@ -27,7 +27,7 @@ const isParsedHtml = (value: unknown): value is ParsedHtml => {
   );
 };
 
-/** 形状不对（例如把 `injectNodeIds` 的返回值直接传进来）要报 `invalid_input`，不能炸出 `TypeError`。 */
+/** A wrong shape (e.g. passing `injectNodeIds`'s return value directly) must report `invalid_input`, not blow up as `TypeError`. */
 const assertParsedHtml = (value: unknown): void => {
   if (!isParsedHtml(value)) {
     throw new HrError(
@@ -46,7 +46,7 @@ const assertMaxBytes = (maxBytes: number): void => {
   }
 };
 
-/** 三个阶段各自的诊断按固定顺序拼：多命中 → 剔除 → 截断 → meta 字段。 */
+/** Each stage's diagnostics join in a fixed order: multi-hit → stripped → truncated → meta fields. */
 const ownDiagnosticsOf = (stage: {
   readonly target: string;
   readonly matches: number;
@@ -69,7 +69,7 @@ const ownDiagnosticsOf = (stage: {
   return own;
 };
 
-// 前置条件：`#id`/`[data-hr-id]` 需要传 `injectNodeIds(...).parsed`（裸 `parseHtml` 没有锚点）。
+// Precondition: `#id`/`[data-hr-id]` requires passing `injectNodeIds(...).parsed` (a bare `parseHtml` has no anchors).
 export const readNode = (
   parsed: ParsedHtml,
   target: string,

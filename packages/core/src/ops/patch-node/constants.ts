@@ -1,4 +1,4 @@
-// 这层管：patch 的词表与裸数据类型；不含逻辑、不碰 IO、不分配 ID。
+// This layer: patch's vocabulary and bare data types; no logic, no IO, no ID assignment.
 
 import type { Diagnostic } from "../../html/constants";
 import { DANGEROUS_URL_PREFIXES, FORBIDDEN_CONTAINER_TAGS } from "../../html/sanitize";
@@ -6,14 +6,14 @@ import { DANGEROUS_URL_PREFIXES, FORBIDDEN_CONTAINER_TAGS } from "../../html/san
 export type PatchAction = "replace" | "insert_before" | "insert_after" | "append" | "delete";
 
 export interface PatchRequest {
-  /** 目标的 `data-hr-id`；`"root"` 指最外层 `<article>` 自身（保留其属性）。 */
+  /** The target's `data-hr-id`; `"root"` means the outermost `<article>` itself (its attributes are kept). */
   readonly targetId: string;
   readonly action: PatchAction;
-  /** replace / insert_before / insert_after / append 必填；delete 必须不传。 */
+  /** Required for replace / insert_before / insert_after / append; must be absent for delete. */
   readonly html?: string;
 }
 
-/** `replace` 让目标自己的 id 随内容重算：旧 id 已失效，调用方需要知道它换成了哪个。 */
+/** `replace` recomputes the target's own id with its content: the old id is dead, and the caller needs to know what it became. */
 export interface ReplacedId {
   readonly from: string;
   readonly to: string;
@@ -21,11 +21,11 @@ export interface ReplacedId {
 
 export interface PatchOutcome {
   readonly html: string;
-  /** 本次新分配的 ID，文档序；已有 ID 一律不动。 */
+  /** IDs newly assigned this run, document order; existing IDs are never touched. */
   readonly newIds: readonly string[];
-  /** 只有 `replace` 且目标 id 真的变了才有条目；其余动作恒为空。 */
+  /** Entries exist only for `replace` where the target id really changed; empty for all other actions. */
   readonly replacedIds: readonly ReplacedId[];
-  /** 片段自己的解析诊断（`duplicate_attribute` 等）：没变字节也会带出来，不当静默丢弃。 */
+  /** The fragment's own parse diagnostics (`duplicate_attribute` etc.): surfaced even without byte changes — not silently dropped. */
   readonly warnings: readonly Diagnostic[];
   readonly changed: boolean;
 }
@@ -40,13 +40,13 @@ export const PATCH_ACTIONS: readonly PatchAction[] = [
   "delete",
 ];
 
-/** 可执行容器与外部资源容器：词表与 sanitize 的整删名单同源（一份清单，两处不漂移）。 */
+/** Executable containers and external-resource containers: vocabulary shares its source with sanitize's wholesale-drop list (one list, no drift between two places). */
 export const FORBIDDEN_TAGS = FORBIDDEN_CONTAINER_TAGS;
 
-/** 这类值不是 URL 而是"能执行/能换文档"的协议，比较前要剥空白与控制字符再小写。 */
+/** These values aren't URLs but "can execute / can swap the document" schemes — strip whitespace and control characters, then lowercase before comparing. */
 export const FORBIDDEN_VALUE_PREFIXES = DANGEROUS_URL_PREFIXES;
 
-/** 动画元素只在 `<svg>` 里能生效，判定要看 svg 上下文（`attributeName` 被 parse5 小写化）。 */
+/** Animation elements only take effect inside `<svg>`; the judgment must look at svg context (`attributeName` is lowercased by parse5). */
 export const SVG_CONTAINER = "svg";
 
 export const SVG_EVENT_TAGS: ReadonlySet<string> = new Set(["animate", "set"]);

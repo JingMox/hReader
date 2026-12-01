@@ -1,5 +1,5 @@
-// 这层管：一键撤销——复用 patch 的同一条快照链，只把"没有历史"翻成对外码。
-// 不复制 undo 逻辑：`undoPatch` 已经是"取最近快照 → 校验哈希 → 原子还原 → 删快照"的唯一定义。
+// This layer: one-click revert — reuses patch's same snapshot chain, only translating "no history" into the outward code.
+// Doesn't duplicate undo logic: `undoPatch` is already the single definition of "take most recent snapshot → verify hash → atomic restore → drop snapshot".
 
 import { HrError } from "../hr-error";
 import type { PatchOptions, PatchTargetInput, UndoResult } from "../io/contracts";
@@ -7,7 +7,7 @@ import type { PatchDeps } from "../io/ports";
 import { undoPatch } from "../io/undo";
 
 export interface RevertResult extends UndoResult {
-  /** 与 `undo` 的返回同义：还原后的内容哈希，供 SSE/前端对齐 revision。 */
+  /** Same meaning as `undo`'s return: the restored content hash, for SSE/frontend revision alignment. */
   readonly revision: string;
 }
 
@@ -18,7 +18,7 @@ const asNothingToUndo = (error: unknown): unknown => {
   return error;
 };
 
-/** 撤销最近一次写（patch / style / 批注共用同一条链）。 */
+/** Revert the most recent write (patch / style / annotation share the same chain). */
 export const revertLast = async (
   input: PatchTargetInput,
   deps: PatchDeps,

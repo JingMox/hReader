@@ -1,4 +1,4 @@
-// 这层管：属性读取与"可作 patch 目标"判定（与 html/inject.ts 共用同一批标签常量）；不做校验、不碰 IO。
+// This layer: attribute reading and "can be a patch target" judgment (shares the same tag constants as html/inject.ts); no validation, no IO.
 
 import type { HtmlAttribute, HtmlElementNode } from "../../html/constants";
 import { PATCHABLE_TAGS } from "../../html/constants";
@@ -16,7 +16,7 @@ export const attributeValue = (
 export const hasAttribute = (attrs: readonly HtmlAttribute[], name: string): boolean =>
   attrs.some(([attributeName]) => attributeName === name);
 
-/** 解析器保留属性名源码大小写（SVG 的 `attributeName` 就是驼峰）：按名取值必须统一小写比较。 */
+/** The parser preserves attribute-name source case (SVG's `attributeName` is camelCase): lookup by name must compare lowercase uniformly. */
 export const attributeValueLoose = (
   attrs: readonly HtmlAttribute[],
   name: string,
@@ -28,13 +28,14 @@ export const attributeValueLoose = (
   return undefined;
 };
 
-/** 同上，只判存在。 */
+/** Same as above, only checks existence. */
 export const hasAttributeLoose = (attrs: readonly HtmlAttribute[], name: string): boolean =>
   attrs.some(([attributeName]) => attributeName.toLowerCase() === name.toLowerCase());
 
 /**
- * 只有可作目标的元素能被 patch：patch 是按"块"做的最小改动单元，行内元素一旦被替换会拆散
- * 周围文本的排版假设。集合见 `PATCHABLE_TAGS`（与 `html/inject.ts` 共用同一批标签常量，但这里判的是
- * `可作目标` 集合，允许比可寻址集合 `ADDRESSABLE_TAGS` 小）。
+ * Only target-able elements can be patched: a patch is the minimal change unit made "per block"; replacing
+ * an inline element would scatter the typesetting assumptions of surrounding text. The set is
+ * `PATCHABLE_TAGS` (sharing tag constants with `html/inject.ts`, but judging the `target-able` set here,
+ * which may be smaller than the addressable set `ADDRESSABLE_TAGS`).
  */
 export const isPatchableTarget = (node: HtmlElementNode): boolean => PATCHABLE_TAGS.has(node.tag);

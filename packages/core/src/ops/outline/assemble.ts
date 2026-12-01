@@ -1,4 +1,4 @@
-// 这层管：把 walk/meta/预算的结果装配成冻结的 `Outline`；不做 IO、不改入参、不做遍历。
+// This layer: assembling walk/meta/budget results into the frozen `Outline`; no IO, no input mutation, no traversal.
 
 import { type Diagnostic, type ParsedHtml } from "../../html/constants";
 import { readMeta } from "../../meta";
@@ -21,7 +21,7 @@ const toOutlineNode = (draft: DraftNode): OutlineNode =>
 const freezeNodes = (drafts: readonly DraftNode[]): readonly OutlineNode[] =>
   Object.freeze(drafts.map(toOutlineNode));
 
-/** 截断原因按"结构/文本、预算丢节点、预算丢批注"三段报，数字全是实测值。 */
+/** Truncation reasons report in three sections — structure/text, budget-dropped nodes, budget-dropped annotations; numbers are all measured values. */
 const truncationParts = (
   walked: { readonly truncatedText: number; readonly truncatedDepth: number },
   budgeted: Budgeted,

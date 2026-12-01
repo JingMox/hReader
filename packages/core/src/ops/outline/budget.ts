@@ -1,4 +1,4 @@
-// 这层管：按 JSON 字节预算裁剪草稿树与批注（文档序尾部优先丢）；不改文本、不冻结。
+// This layer: trimming the draft tree and annotations by a JSON-byte budget (document-order tail drops first); doesn't change text, doesn't freeze.
 
 import {
   OUTLINE_ANNOTATION_BYTE_LIMIT,
@@ -26,7 +26,7 @@ interface FitInput {
   readonly nodes: readonly DraftNode[];
   readonly pending: readonly PendingAnnotation[];
   readonly wordCount: number;
-  /** 遍历阶段真实建出的节点数（可能远超扫描上限），丢弃数必须按它算。 */
+  /** The number of nodes actually built during traversal (may far exceed the scan cap); drop counts must be computed against it. */
   readonly builtNodes: number;
 }
 
@@ -41,7 +41,7 @@ const encoder = new TextEncoder();
 
 const bytesOf = (value: unknown): number => encoder.encode(JSON.stringify(value)).length;
 
-/** 文档序先序平铺：父节点必在子节点之前，所以按前缀裁剪仍是合法树。 */
+/** Document-order pre-order flattening: a parent always precedes its children, so trimming by prefix still yields a legal tree. */
 const flatten = (nodes: readonly DraftNode[], limit: number): readonly Flat[] => {
   const flat: Flat[] = [];
   const stack: Flat[] = [];
@@ -119,7 +119,7 @@ const maxPending = (input: FitInput, limit: number): number => {
 export const fitBudget = (input: FitInput): Budgeted => {
   const limit = OUTLINE_BYTE_LIMIT - OUTLINE_RESERVE_BYTES;
   const flat = flatten(input.nodes, OUTLINE_NODE_SCAN_LIMIT);
-  // 批注先拿固定份额，剩余预算归节点：两侧都不会把对方挤到零。
+  // Annotations take a fixed share first; the remaining budget goes to nodes: neither side squeezes the other to zero.
   const pendingCount = maxPending(input, OUTLINE_ANNOTATION_BYTE_LIMIT);
   const pending = input.pending.slice(0, pendingCount);
   const pendingBytes = bytesOf({ pendingAnnotations: pending });

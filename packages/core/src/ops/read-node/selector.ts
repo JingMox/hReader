@@ -1,8 +1,8 @@
-// 这层管：选择器的窄文法（逐字符扫描，只认 4 种形态）；不查树、不算字节。
-// BNF：`wsp`=空格/制表，`name`=[A-Za-z][A-Za-z0-9-]*，`id`=[A-Za-z0-9_-]+，`n`=十进制且 ≥1。
-// `id` 的字符集与 `html/constants.ts` 的 `HR_ID_PATTERN` 同源：同一个合法 id 两种写法必须都能用，
-// 这里窄一个字就会变成“只有 `[data-hr-id=…]` 可达”的实现泄漏。首字母规则不在这里判：那是文档侧的约束。
-// selector := "#" id | "[" "data-hr-id" "=" value "]" | name | name wsp* ">" wsp* name wsp* ":nth-of-type(" n ")"；标签名与属性名比较不分大小写
+// This layer: the selector's narrow grammar (character-by-character scan, only 4 shapes); doesn't query the tree, doesn't count bytes.
+// BNF: `wsp`=space/tab, `name`=[A-Za-z][A-Za-z0-9-]*, `id`=[A-Za-z0-9_-]+, `n`=decimal and ≥1.
+// `id`'s charset shares its source with `HR_ID_PATTERN` in `html/constants.ts`: the same legal id must work written either way;
+// narrowing it by one character here would leak an implementation detail as "only reachable via `[data-hr-id=…]`". The first-letter rule isn't judged here: that's a document-side constraint.
+// selector := "#" id | "[" "data-hr-id" "=" value "]" | name | name wsp* ">" wsp* name wsp* ":nth-of-type(" n ")"; tag and attribute names compare case-insensitively
 
 import { HrError } from "../../hr-error";
 import type { Selector } from "./constants";
@@ -34,7 +34,7 @@ const skipSpaces = (scan: Scan): void => {
   }
 };
 
-/** 连续字符类扫描；一个字符都没吃到就立即判非法（不留“空跑”分支）。 */
+/** Character-class run scanning; if no character is eaten it's immediately invalid (no "empty run" branch kept). */
 const readRun = (scan: Scan, accepted: RegExp, label: string): string => {
   const start = scan.position;
   for (;;) {
@@ -147,7 +147,7 @@ const parseChildForm = (scan: Scan, parent: string): Selector => {
   return { kind: "child", parent, tag, index };
 };
 
-/** 4 种形态之外一律 `invalid_selector`：不许降级、不许“尽力而为”。 */
+/** Anything outside the 4 shapes is `invalid_selector`: no degradation, no "best effort". */
 export const parseSelector = (text: string): Selector => {
   const scan: Scan = { text: text.trim(), position: 0 };
   if (scan.text.length === 0) {

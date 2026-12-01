@@ -1,28 +1,28 @@
-// 这层管：`readNode` 的常量、选择器形状与结果类型；不解析选择器、不遍历树、不算字节。
+// This layer: `readNode`'s constants, selector shapes and result types; doesn't parse selectors, doesn't traverse the tree, doesn't count bytes.
 
 import type { Diagnostic } from "../../html/constants";
 import type { PendingAnnotation } from "../outline";
 
-/** 默认字节上限：单次读取不该把整篇文档塞给调用方。 */
+/** Default byte cap: a single read shouldn't hand the entire document to the caller. */
 export const DEFAULT_MAX_BYTES = 65536;
 
-/** 硬顶：超过 16MB 的“单节点读取”几乎必然是调用方把单位写错了。 */
+/** Hard ceiling: a "single-node read" over 16MB is almost certainly the caller getting the unit wrong. */
 export const MAX_BYTES_LIMIT = 16 * 1024 * 1024;
 
-/** 多义报文最多列这么多个候选 id：再多命令行就刷不下了，也点不过来。 */
+/** Ambiguity messages list at most this many candidate ids: more wouldn't fit on the command line, and couldn't be clicked through anyway. */
 export const CANDIDATE_LIMIT = 5;
 
-/** 页面外壳：无论选择器怎么写都不对外。 */
+/** The page shell: never exposed no matter how the selector is written. */
 export const SHELL_TAGS: ReadonlySet<string> = new Set(["html", "body", "head"]);
 
-/** 内含 raw text 或模板内容的容器：复制出去会带走可执行体，一律不对外。 */
+/** Containers holding raw text or template content: copying them out would carry executable bodies — never exposed. */
 export const BLOCKED_CONTENT_TAGS: ReadonlySet<string> = new Set(["script", "style", "template"]);
 
-/** 外壳锚点：`hr-meta` 脚本与 `hr-theme` 样式，读 article 时必须剔除。 */
+/** Shell anchors: the `hr-meta` script and `hr-theme` style; must be stripped when reading article. */
 export const META_ANCHOR_ID = "hr-meta";
 export const THEME_ANCHOR_ID = "hr-theme";
 
-/** `#id` 与 `[data-hr-id="id"]` 是同一个形状：两者必须逐字同义。 */
+/** `#id` and `[data-hr-id="id"]` are the same shape: the two must be verbatim-synonymous. */
 export type Selector =
   | { readonly kind: "id"; readonly id: string }
   | { readonly kind: "tag"; readonly tag: string }
