@@ -360,7 +360,7 @@ const dispatchOf =
     runtime.noteWrite(written, announcedBefore);
     // Fold the committed result into the store snapshots before the watcher can see
     // this write's echo: the reconcile then diffs to zero instead of doubling the frame.
-    runtime.stores.noteWritten(written);
+    const fold = runtime.stores.noteWritten(written);
     // A sidecar write never touches document bytes (changed:false → doc.changed stays
     // silent); annotation changes ride their own event — success broadcasts, failure says nothing.
     if (SIDECAR_WRITE_KINDS.has(route.kind)) {
@@ -368,8 +368,11 @@ const dispatchOf =
     }
     // Same contract as doc.annotations, plus one more gate: doc.meta fires only when the
     // record actually changed — a no-op write (changed:false) must stay silent. A thrown
-    // dispatchWrite (validation, lock, IO) never reaches this line either way.
-    if (route.kind === "docMetaSet" && written.metaChanged === true) {
+    // dispatchWrite (validation, lock, IO) never reaches this line either way. And like
+    // noteWrite's announced marker, the publish dedupes on the state actually announced:
+    // a store reconcile inside the write window (commit → noteWritten) already put this
+    // exact record on the wire — publishing again would double the frame.
+    if (route.kind === "docMetaSet" && written.metaChanged === true && !fold.metaAlreadyAnnounced) {
       runtime.hub.publish("doc.meta", { docId: written.target.relative });
     }
     return written.reply;
