@@ -14,6 +14,9 @@ const CHROME_CANDIDATES: readonly string[] = [
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   "/usr/bin/google-chrome",
   "/usr/bin/chromium",
+  "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+  "/usr/bin/microsoft-edge",
+  "/usr/bin/microsoft-edge-stable",
 ];
 
 const DEVTOOLS_LINE = /DevTools listening on (ws:\/\/\S+)/u;

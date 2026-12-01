@@ -344,6 +344,53 @@ describe("usage · literal inventory", () => {
     expect(text).toContain(`用法：hr ${topic}`);
     expect(text.endsWith("\n")).toBe(true);
   });
+
+  it("should name the probed browsers without a stale count in the pdf section", () => {
+    expect(usageText("pdf")).toContain("缺省探测 Chrome、Chromium 和 Edge 的标准安装路径");
+    expect(usageText("pdf")).not.toContain("三个标准路径");
+  });
+});
+
+describe("usage · --home on template commands", () => {
+  const TEMPLATE_LINES = [
+    "hr template list [--home <dir>] [--json]",
+    "hr template show <id> [--home <dir>] [--json]",
+    "hr template new <file> --template <id> [--title <标题>] [--home <dir>] [--json]",
+    "hr template save <file> --id <id> [--global] [--name <名字>] [--description <说明>] [--home <dir>] [--json]",
+  ];
+
+  it("should show [--home <dir>] on every template subcommand synopsis", () => {
+    for (const line of TEMPLATE_LINES) {
+      expect(usageText(undefined)).toContain(line);
+      expect(usageText("template")).toContain(line);
+    }
+  });
+
+  it("should show [--home <dir>] on the hr new --template alias but not the skeleton synopsis", () => {
+    const alias = "hr new <file> --template <id> [--title <标题>] [--home <dir>] [--json]";
+    expect(usageText(undefined)).toContain(alias);
+    expect(usageText("new")).toContain(alias);
+    // The plain skeleton path rejects --home (args-template.test.ts pins it): its synopsis must not gain the flag.
+    expect(usageText("new")).toContain(
+      "hr new <file> [--kind <形态>] [--title <标题>] [--visual <id>] [--force] [--json]",
+    );
+  });
+});
+
+describe("usage · --home on install-browser-host", () => {
+  it("should show [--home <dir>] on every install-browser-host form that accepts it", () => {
+    for (const line of [
+      "hr install-browser-host [--browser chrome|edge|all] [--uninstall] [--home <dir>] [--json]",
+      "hr install-browser-host --workspace <dir> [--browser chrome|edge|all] [--home <dir>]",
+      "hr install-browser-host --remove-workspace <id> [--home <dir>]",
+      "hr install-browser-host --status [--home <dir>] [--json]",
+    ]) {
+      expect(usageText("install-browser-host")).toContain(line);
+    }
+    expect(usageText(undefined)).toContain(
+      "hr install-browser-host [--browser chrome|edge|all] [--workspace <dir> | --remove-workspace <id>] [--uninstall] [--status] [--home <dir>] [--json]",
+    );
+  });
 });
 
 describe("exit-codes · frozen table", () => {
