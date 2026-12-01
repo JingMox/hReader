@@ -619,6 +619,7 @@ const bootForeign = (
           },
     reportGate: reportDocGate,
     annotate: deps.annotate,
+    schedule: deps.schedule,
   });
   // The foreign shell also wires the keyboard and the immersive toggle: block-navigation intents
   // like j/k harmlessly no-op on empty blocks; only immersive and conn state have an outlet.

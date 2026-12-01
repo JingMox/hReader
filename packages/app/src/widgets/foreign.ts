@@ -5,6 +5,7 @@
 // reach it.
 
 import type { Host } from "../dom.ts";
+import type { Schedule } from "../flash.ts";
 import { releaseFocusInside } from "../focus.ts";
 import { mountAnnotate, type AnnPanelIo, type AnnotateEnv, type AnnotateIo } from "./annotate.ts";
 import { COPY } from "./copy.ts";
@@ -92,6 +93,8 @@ export interface ForeignDeps {
         readonly panel?: { readonly io: AnnPanelIo } | undefined;
       }
     | undefined;
+  /** The timer the annotate nav guard runs on; defaults to the real `setTimeout` (tests inject a manual clock). */
+  readonly schedule?: Schedule | undefined;
 }
 
 export interface ForeignHandle {
@@ -108,6 +111,14 @@ export interface ForeignHandle {
   readonly focusAnnotation: (id: string) => void;
   readonly destroy: () => void;
 }
+
+/** The real-clock `Schedule`: cancel-returning `setTimeout` (same contract as boot's default). */
+const defaultSchedule: Schedule = (ms, run) => {
+  const handle = setTimeout(run, ms);
+  return () => {
+    clearTimeout(handle);
+  };
+};
 
 export const mountForeign = (deps: ForeignDeps): ForeignHandle => {
   const { host, parent } = deps;
@@ -148,10 +159,23 @@ export const mountForeign = (deps: ForeignDeps): ForeignHandle => {
     host.attr(FRAME, "src", src);
   };
 
+  /**
+   * The text currently in the error slot — every write funnels through
+   * `setError` so the loop-exit notice can hold the slot: while the notice is
+   * the current text, nav-blocked writes must not replace it. The hold ends
+   * whenever another writer takes the slot (any `setError` call), and the
+   * decided clears are annotate re-entry and reader-driven frame navigation.
+   */
+  let errorText = "";
+  const setError = (text: string): void => {
+    errorText = text;
+    host.text(ERROR, text);
+  };
+
   const reportError = (cause: unknown): void => {
     // The banner must be present on failure: normalize's re-entry path hides it first, so errors must bring it back.
     host.attr(BANNER, "hidden", undefined);
-    host.text(ERROR, cause instanceof Error ? cause.message : String(cause));
+    setError(cause instanceof Error ? cause.message : String(cause));
   };
 
   /**
@@ -181,6 +205,10 @@ export const mountForeign = (deps: ForeignDeps): ForeignHandle => {
           sandboxOff: sandboxOf,
           docSrc: () => srcOf(undefined),
           onError: reportError,
+          clearError: () => {
+            setError("");
+          },
+          schedule: deps.schedule ?? defaultSchedule,
           panel: deps.annotate.panel,
         });
   /** In annotate mode sandbox is always allow-scripts: syncInfo/applyPerms repaints must not write it back to the permission value. */
@@ -247,6 +275,11 @@ export const mountForeign = (deps: ForeignDeps): ForeignHandle => {
 
   const refresh = (revision?: string): void => {
     if (dead) return;
+    // A reader-driven navigation (doc.changed / reload): the decided clear for
+    // a held loop-exit notice — the slot resets and nav-blocked may write
+    // again. Skipped when the slot is already empty: a plain reload must not
+    // add a gratuitous clear-write the write-counting pins would see.
+    if (errorText !== "") setError("");
     // In annotate mode doc.changed is not a src swap: the token is single-use, so re-mint and reload with the new frameUrl.
     if (annotate?.isActive() === true) {
       annotate.refresh();
@@ -265,13 +298,25 @@ export const mountForeign = (deps: ForeignDeps): ForeignHandle => {
   const onFrameLoad = (): void => {
     if (expectedLoads > 0) {
       expectedLoads -= 1;
+      // D89 known limitation: a navigation whose commit reaches the reader
+      // before the annotate navigation's `load` event dispatches commits on
+      // this credit — a parse-time `location=` or an immediate on-load redirect
+      // (`load` + `setTimeout(0)`) supersedes the annotate navigation so its
+      // `load` never fires — indistinguishable here from the intended
+      // navigation's commit, so no pull-back is counted. The cost is bounded:
+      // annotate mode stays on over a document without the annotator — no
+      // annotation can land, nothing leaks, and the user can turn the mode
+      // off. Every later uncredited load still counts toward the pull-back
+      // limit below.
       return;
     }
     if (perms?.network === true) return;
     host.attr(BANNER, "hidden", undefined);
-    host.text(ERROR, COPY.foreignNavBlocked);
+    // The loop-exit notice holds the slot until the user acts: the page keeps
+    // looping after the exit, so nav-blocked would overwrite it ~instantly.
+    if (errorText !== COPY.annotateLoopExit) setError(COPY.foreignNavBlocked);
     if (annotate?.isActive() === true) {
-      annotate.refresh();
+      annotate.pullBack();
       return;
     }
     frameNavigate(srcOf(undefined));
@@ -300,7 +345,7 @@ export const mountForeign = (deps: ForeignDeps): ForeignHandle => {
 
   const writePerms = (patch: PermissionPatch): void => {
     pending = true;
-    host.text(ERROR, "");
+    setError("");
     void deps.setPermissions(patch).then(
       (next) => {
         pending = false;
@@ -317,7 +362,7 @@ export const mountForeign = (deps: ForeignDeps): ForeignHandle => {
 
   const runAction = (): void => {
     if (pending) return;
-    host.text(ERROR, "");
+    setError("");
     if (info.cls === "normalizable") {
       pending = true;
       void deps.normalize().then(
@@ -365,7 +410,7 @@ export const mountForeign = (deps: ForeignDeps): ForeignHandle => {
       return;
     }
     pending = true;
-    host.text(ERROR, "");
+    setError("");
     const previous = selected;
     selected = next;
     void theme.apply(next).then(
