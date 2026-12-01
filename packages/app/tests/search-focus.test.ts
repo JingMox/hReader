@@ -172,7 +172,7 @@ describe("search widget · focus lifecycle", () => {
     expect(rig.doc.activeElement).toBe(button);
   });
 
-  it("should move focus off the input when the pre-open element was removed while open", () => {
+  it("should move focus off the input to the body when the pre-open element was removed while open", () => {
     const rig = mountPanel();
     const button = rig.doc.element("button");
     button.focus?.();
@@ -180,7 +180,9 @@ describe("search widget · focus lifecycle", () => {
     button.isConnected = false;
     esc(rig);
 
-    expect(rig.doc.activeElement).not.toBe(rig.input);
+    // The detached restore target silently cannot take focus; the unconditional
+    // blur then lands focus on body — the exact target, not merely "not input".
+    expect(rig.doc.activeElement).toBe(rig.doc.body);
   });
 
   it("should move focus off the input when a hit is chosen with Enter", async () => {
@@ -195,7 +197,9 @@ describe("search widget · focus lifecycle", () => {
 
     expect(rig.opened).toHaveLength(1);
     expect(isOpen(rig)).toBe(false);
-    expect(rig.doc.activeElement).not.toBe(rig.input);
+    // No pre-open element was focused (the panel was opened from body): the
+    // restore falls through to the unconditional blur → body, the exact target.
+    expect(rig.doc.activeElement).toBe(rig.doc.body);
   });
 
   it("should keep a single focused empty panel when opened twice in a row", () => {
