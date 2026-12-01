@@ -11,7 +11,7 @@ import { diffText, DIFF_CHAR_LIMIT, type TextChunk } from "../../src/annotations
 const kindsOf = (chunks: readonly TextChunk[]): string[] =>
   chunks.map((chunk) => `${chunk.kind}:${chunk.text}`);
 
-describe("diffText · 七种形态", () => {
+describe("diffText · seven shapes", () => {
   it("should yield one same chunk for identical input", () => {
     expect(diffText("同一段文字", "同一段文字")).toEqual({
       chunks: [{ kind: "same", text: "同一段文字" }],
@@ -54,7 +54,7 @@ describe("diffText · 七种形态", () => {
 const long = "a".repeat(DIFF_CHAR_LIMIT);
 const longer = "a".repeat(DIFF_CHAR_LIMIT + 1);
 
-describe("diffText · 20 000 字符上限", () => {
+describe("diffText · 20 000 character limit", () => {
   it("should pin the limit at exactly 20 000", () => {
     expect(DIFF_CHAR_LIMIT).toBe(20_000);
   });
@@ -76,7 +76,7 @@ describe("diffText · 20 000 字符上限", () => {
 
 describe("diffText · degradation past the limits", () => {
   it("should degrade a single-sided 20k edit (char gate is per side)", () => {
-    // 单侧超 20 000 就降级：`tooLong` 看的是两侧各自长度，不是总和。
+    // One side past 20 000 degrades: `tooLong` looks at each side's own length, not the sum.
     const result = diffText(longer, "b");
 
     expect(result.degraded).toBe(true);
@@ -84,7 +84,8 @@ describe("diffText · degradation past the limits", () => {
   });
 
   it("should degrade on the cell budget while both sides stay under 20 000", () => {
-    // 3 000 × 3 000 → (3001)² = 9 006 001 > 8M；两侧都远低于字符闸，只有格子闸能拦住。
+    // 3 000 × 3 000 → (3001)² = 9 006 001 > 8M; both sides stay far below the char gate, so
+    // only the cell gate can trip.
     const result = diffText("x".repeat(3_000), "y".repeat(3_000));
 
     expect(result.degraded).toBe(true);
@@ -100,7 +101,7 @@ describe("diffText · degradation past the limits", () => {
   });
 });
 
-describe("diffText · 回填分支", () => {
+describe("diffText · backfill branches", () => {
   it("should prefer a pure insertion when it keeps more characters", () => {
     expect(diffText("b", "ab")).toEqual({
       chunks: [

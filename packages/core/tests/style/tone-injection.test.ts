@@ -1,4 +1,5 @@
-// 这层管：prompt 注入对抗——用户文本永远在 `>` 引用块里，边界标注在所有用户文本之前。
+// This layer: prompt-injection resistance — user text always stays inside `>` quote blocks,
+// and the boundary marker precedes all user text.
 
 import { describe, expect, it } from "vitest";
 
@@ -21,7 +22,7 @@ const injectionSpec = (field: "persona" | "rule" | "example", text: string) =>
       ? withLanguage({ narrativeRules: [text] })
       : withLanguage({ examples: [{ bad: text, good: text }] });
 
-describe("compileTone · 注入文本被关在引用块里", () => {
+describe("compileTone · injected text stays inside quote blocks", () => {
   it("should quote every injected line for persona/rule/example fields", () => {
     for (const text of INJECTIONS) {
       for (const field of ["persona", "rule", "example"] as const) {
@@ -53,7 +54,7 @@ describe("compileTone · 注入文本被关在引用块里", () => {
   });
 });
 
-describe("compileTone · 换行与单行化", () => {
+describe("compileTone · newlines and single-line folding", () => {
   it("should neutralize CRLF/CR inside persona so no bare carriage return survives", () => {
     const markdown = compileTone(withLanguage({ persona: "第一行\r\n第二行\r第三行" }));
 

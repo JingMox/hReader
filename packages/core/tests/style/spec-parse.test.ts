@@ -1,4 +1,5 @@
-// 这层管：`parseStyleText` 的映射与 YAML 敌意输入（锚点/重复键/制表符/未知标签），只验错误码与已映射字段。
+// This layer: `parseStyleText`'s mapping and hostile YAML input (anchors / duplicate keys /
+// tabs / unknown tags); only error codes and mapped fields are asserted.
 
 import { describe, expect, it } from "vitest";
 
@@ -46,7 +47,8 @@ const EXPECTED: StyleSpec = {
 
 const codeIn = (text: string): string => codeOf(() => parseStyleText(text, "style.yaml"));
 
-/** 报文断言需要整个错误对象（行号在 message 里，不在 code 里）。 */
+/** Message assertions need the whole error object (the line number lives in `message`, not
+ * in `code`). */
 const errorIn = (text: string): HrError => {
   try {
     parseStyleText(text, "style.yaml");
@@ -71,12 +73,12 @@ const MINIMAL = (extra: string): string =>
     extra,
   ].join("\n");
 
-describe("parseStyleText · 合法输入", () => {
+describe("parseStyleText · valid input", () => {
   it("should map every snake_case field onto the camelCase model", () => {
     expect(parseStyleText(FULL, "styles/quiet-clerk/style.yaml")).toEqual(EXPECTED);
   });
 
-  it("should accept a single string wherever a list is allowed (成对构造：单值侧)", () => {
+  it("should accept a single string wherever a list is allowed (paired construction: single-value side)", () => {
     const spec = parseStyleText(MINIMAL("  narrative_rules: 只说一句。"), "a.yaml");
 
     expect(spec.language.narrativeRules).toEqual(["只说一句。"]);
@@ -94,7 +96,7 @@ describe("parseStyleText · 合法输入", () => {
       maxParagraphSentences: 3,
       style: "",
     });
-    // 显式 `style: ''` 是同一个哨兵：合法且原样保留。
+    // An explicit `style: ''` is the same sentinel: valid and kept verbatim.
     expect(
       parseStyleText(MINIMAL("  narrative_rules: [r]").replace("style: x", "style: ''"), "a.yaml")
         .language.rhythm,
@@ -108,13 +110,13 @@ describe("parseStyleText · 合法输入", () => {
   });
 });
 
-describe("parseStyleText · YAML 敌意输入", () => {
+describe("parseStyleText · hostile YAML input", () => {
   it.each([
-    ["锚点自引用炸弹", "language_style: &a\n  persona: p\n  narrative_rules: &b [*b]"],
-    ["重复键", "id: a\nid: b"],
-    ["制表符缩进", "id: s\n\tname: n"],
-    ["未知标签 !!js/function", "persona: !!js/function > function(){}"],
-    ["超深嵌套（400 层）", `${new Array(400).fill("a:").join(" ")} x`],
+    ["anchor self-reference bomb", "language_style: &a\n  persona: p\n  narrative_rules: &b [*b]"],
+    ["duplicate key", "id: a\nid: b"],
+    ["tab indentation", "id: s\n\tname: n"],
+    ["unknown tag !!js/function", "persona: !!js/function > function(){}"],
+    ["over-deep nesting (400 levels)", `${new Array(400).fill("a:").join(" ")} x`],
   ])("should reject %s with invalid_style", (_label, snippet) => {
     expect(codeIn(snippet)).toBe("invalid_style");
   });
@@ -130,10 +132,10 @@ describe("parseStyleText · YAML 敌意输入", () => {
   });
 });
 
-describe("parseStyleText · 语法错的行号（`lineAt` 前缀无换行的分支）", () => {
+describe("parseStyleText · syntax-error line numbers (the `lineAt` prefix-without-newline branch)", () => {
   it("should name line 1 when the syntax error is on the first line (no newline prefix)", () => {
-    // 前缀没有换行时 `match(/\n/gu)` 返回 null → `?.length ?? 0` 走 0：
-    // 只有单行 YAML 能覆盖这半边（其余用例全是多行）。
+    // With no newline in the prefix, `match(/\n/gu)` returns null → `?.length ?? 0` takes 0:
+    // only single-line YAML covers this half (every other case is multi-line).
     const single = errorIn("id: [unclosed");
 
     expect(single.code).toBe("invalid_style");
@@ -150,7 +152,7 @@ describe("parseStyleText · 语法错的行号（`lineAt` 前缀无换行的分�
   });
 });
 
-describe("parseStyleText · 值形状", () => {
+describe("parseStyleText · value shapes", () => {
   it("should reject a value that is a scalar instead of a mapping", () => {
     expect(codeIn("just-a-string")).toBe("invalid_style");
     expect(codeIn("")).toBe("invalid_style");

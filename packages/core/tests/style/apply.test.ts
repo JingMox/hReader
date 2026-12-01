@@ -1,4 +1,5 @@
-// 这层管：`replaceTheme` 的源码区间拼接——只动 `<style id="hr-theme">` 内部，块外逐字节不动。
+// This layer: `replaceTheme`'s source-range splicing — only the inside of
+// `<style id="hr-theme">` changes; every byte outside the block stays put.
 
 import { describe, expect, it } from "vitest";
 
@@ -27,7 +28,7 @@ const errorOf = (run: () => unknown): HrError => {
   throw new Error("期望抛 HrError 但没有抛");
 };
 
-describe("replaceTheme · 注入（原文档没有主题块）", () => {
+describe("replaceTheme · injection (document has no theme block)", () => {
   it("should splice the style block into the end of <head> and keep every other byte", () => {
     const result = replaceTheme(DOC, CSS);
     const headEnd = DOC.indexOf("</head>");
@@ -63,7 +64,7 @@ const startedWithDoctype = (html: string, doctypeAtZero = true): string => {
   return result.html;
 };
 
-describe("replaceTheme · 畸形文档的 doctype 不得被挤走", () => {
+describe("replaceTheme · a malformed document's doctype must not be pushed out", () => {
   it("should keep the doctype at byte 0 for a document with only <body>", () => {
     const out = startedWithDoctype("<!doctype html><body><p>x</p></body>");
 
@@ -81,7 +82,7 @@ describe("replaceTheme · 畸形文档的 doctype 不得被挤走", () => {
   });
 });
 
-describe("replaceTheme · doctype 与注释序", () => {
+describe("replaceTheme · doctype and comment order", () => {
   it("should keep the doctype at byte 0 when the document is doctype-only", () => {
     const out = startedWithDoctype("<!doctype html>");
 
@@ -107,7 +108,8 @@ describe("replaceTheme · doctype 与注释序", () => {
   it("should treat a comment-only document as an empty document , not a 0-byte one", () => {
     const out = replaceTheme("<!-- x -->", CSS).html;
 
-    // 只有 doctype/注释的文档属合法“空文档”；0 字节才抛 invalid_html（见上一 describe）。
+    // A document with only a doctype/comment is a legal "empty document"; only 0 bytes
+    // throws invalid_html (see the previous describe).
     expect(out.startsWith(`<head><style id="hr-theme">${CSS}</style></head>`)).toBe(true);
     expect(out).toContain("<!-- x -->");
   });
@@ -115,14 +117,15 @@ describe("replaceTheme · doctype 与注释序", () => {
   it("should document the fragment case: no <head> in source, no doctype synthesized", () => {
     const out = replaceTheme("<div>x</div>", CSS).html;
 
-    // 范围只保证“已有 doctype 不被挤走”；纯片段不合成 doctype。
+    // The scope only guarantees "an existing doctype is not pushed out"; a bare fragment
+    // gets no synthesized doctype.
     expect(out.startsWith("<head>")).toBe(true);
     expect(out).toContain(`<style id="hr-theme">${CSS}</style>`);
     expect(out).toContain("<div>x</div>");
   });
 });
 
-describe("replaceTheme · 替换（已有主题块）", () => {
+describe("replaceTheme · replacement (theme block already exists)", () => {
   const WITH_BLOCK = DOC.replace(
     "</head>",
     '<style id="hr-theme" media="print">:root{--hr-bg:#000}</style>\r\n</head>',
@@ -155,7 +158,7 @@ describe("replaceTheme · 替换（已有主题块）", () => {
   });
 });
 
-describe("replaceTheme · 静态防线与解析模式", () => {
+describe("replaceTheme · static defenses and parse modes", () => {
   it("should refuse unsafe css before touching the html", () => {
     const error = errorOf(() => replaceTheme(DOC, "@import 'x.css';"));
 
@@ -184,7 +187,7 @@ describe("replaceTheme · 静态防线与解析模式", () => {
   });
 });
 
-describe("replaceTheme · 单锚点收敛", () => {
+describe("replaceTheme · single-anchor convergence", () => {
   it("should collapse duplicate anchors to exactly one block", () => {
     const two = DOC.replace(
       "</head>",
@@ -197,7 +200,8 @@ describe("replaceTheme · 单锚点收敛", () => {
     expect(result.html).not.toContain("a{}");
     expect(result.html).not.toContain("b{}");
     expect(result.removed).toBe(1);
-    // 块外字节不变：把主题块整段挖掉后应与原文一致。
+    // Bytes outside the block are unchanged: cutting the theme block out entirely must
+    // match the original.
     expect(result.html.replace(`<style id="hr-theme">${CSS}</style>`, "")).toBe(
       two.replace(`<style id="hr-theme">a{}</style><style id="hr-theme">b{}</style>`, ""),
     );
@@ -210,7 +214,7 @@ describe("replaceTheme · 单锚点收敛", () => {
   });
 });
 
-describe("replaceTheme · 锚点身份与 prologue", () => {
+describe("replaceTheme · anchor identity and prologue", () => {
   it("should not treat a non-style element carrying id=hr-theme as an anchor", () => {
     const doc = '<html><head></head><body><div id="hr-theme">x</div></body></html>';
     const result = replaceTheme(doc, CSS);

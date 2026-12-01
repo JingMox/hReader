@@ -1,5 +1,6 @@
-// 这层管：`annotations/store.ts` 的读回容错与写回"只拼区间"（纯函数侧）。
-// 每个诊断都断**文本内容**：只说"有诊断"等于没测。
+// This layer: the read-back tolerance and the write-back "splice only the range" of
+// `annotations/store.ts` (the pure-function side). Every diagnostic asserts the **text
+// content**: saying only "a diagnostic exists" is no test at all.
 
 import { describe, expect, it } from "vitest";
 
@@ -33,7 +34,7 @@ const annotationOf = (patch: Partial<Annotation> = {}): Annotation => ({
   ...patch,
 });
 
-describe("readAnnotations · 旧字段映射", () => {
+describe("readAnnotations · legacy field mapping", () => {
   it("should read legacy names: targetId, comment and pending_ai", () => {
     const read = readAnnotations(
       docWith(
@@ -66,7 +67,7 @@ describe("readAnnotations · 旧字段映射", () => {
   });
 });
 
-describe("readAnnotations · 字段归一", () => {
+describe("readAnnotations · field normalization", () => {
   it("should treat a missing status as pending and keep resolved metadata", () => {
     const read = readAnnotations(
       docWith(
@@ -101,7 +102,7 @@ describe("readAnnotations · 字段归一", () => {
   });
 });
 
-describe("readAnnotations · 整块脏 meta 的三种容错", () => {
+describe("readAnnotations · three tolerations for a wholly dirty meta", () => {
   it("should return empty with one diagnostic when the payload is not JSON", () => {
     expect(readAnnotations(docWith("{不是 JSON"))).toEqual({
       annotations: [],
@@ -129,7 +130,7 @@ describe("readAnnotations · 整块脏 meta 的三种容错", () => {
   });
 });
 
-describe("readAnnotations · 单条脏数据", () => {
+describe("readAnnotations · per-entry dirty data", () => {
   it("should skip each dirty entry with its own diagnostic", () => {
     const read = readAnnotations(
       docWith(
@@ -170,7 +171,7 @@ describe("readAnnotations · 单条脏数据", () => {
   });
 });
 
-describe("readAnnotations · 超限截断", () => {
+describe("readAnnotations · over-limit truncation", () => {
   it("should truncate every over-limit field and report each truncation", () => {
     const read = readAnnotations(
       docWith(
@@ -238,7 +239,7 @@ describe("readAnnotations · 超限截断", () => {
   });
 });
 
-describe("writeAnnotations · 只拼元数据区间", () => {
+describe("writeAnnotations · splices only the meta range", () => {
   it("should replace only the meta script body and keep every other byte", () => {
     const html = docWith("__PAYLOAD__");
     const written = writeAnnotations(html, [annotationOf()]);
@@ -256,7 +257,7 @@ describe("writeAnnotations · 只拼元数据区间", () => {
   });
 });
 
-describe("writeAnnotations · 边界", () => {
+describe("writeAnnotations · boundaries", () => {
   it("should escape </ so a note cannot close the script element", () => {
     const written = writeAnnotations(docWith("{}"), [
       annotationOf({ note: "</script><img onerror=alert(1)>" }),

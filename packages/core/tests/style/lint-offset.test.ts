@@ -1,4 +1,5 @@
-// 这层管：归一化（大小写/全角/零宽）与偏移语义——偏移是块内 UTF-16 码元，切片必须落在原文本上。
+// This layer: normalization (case / full-width / zero-width) and offset semantics — offsets
+// are UTF-16 code units inside the block, and slices must land on the original text.
 
 import { describe, expect, it } from "vitest";
 
@@ -12,7 +13,7 @@ const VOCAB = (forbidden: readonly string[], recommended: readonly string[] = []
 
 const node = (id: string, text: string): DocumentModel => ({ id, tag: "p", text, children: [] });
 
-describe("lintByStyle · 归一化", () => {
+describe("lintByStyle · normalization", () => {
   it("should match Latin case-insensitively and keep the original offset", () => {
     const report = lintByStyle([node("n1", "a BOOM here")], VOCAB(["boom"]));
 
@@ -52,7 +53,7 @@ describe("lintByStyle · 归一化", () => {
   });
 });
 
-describe("lintByStyle · 偏移语义（UTF-16 码元）", () => {
+describe("lintByStyle · offset semantics (UTF-16 code units)", () => {
   it("should count CJK characters as one unit each", () => {
     expect(lintByStyle([node("n1", "一二三禁用")], VOCAB(["禁用"])).hits[0]?.offset).toBe(3);
   });

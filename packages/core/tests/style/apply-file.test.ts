@@ -1,4 +1,5 @@
-// 这层管：`applyStyle` 的落盘编排——锁、原子写、幂等与失败不留痕；用假 fs 复现每一种故障。
+// This layer: `applyStyle`'s disk-writing orchestration — locking, atomic writes, idempotency,
+// and no trace left on failure; a fake fs reproduces every kind of failure.
 
 import { describe, expect, it } from "vitest";
 
@@ -35,7 +36,7 @@ const htmlOf = (env: ReturnType<typeof styleEnv>): string =>
 const styleBytes = (html: string): string =>
   html.slice(html.indexOf(">", html.indexOf("<style")) + 1, html.indexOf("</style>"));
 
-describe("applyStyle · 字节保真", () => {
+describe("applyStyle · byte fidelity", () => {
   it("should replace only the theme block and keep all other bytes", async () => {
     const env = styleEnv(seed());
     const before = htmlOf(env);
@@ -56,7 +57,7 @@ describe("applyStyle · 字节保真", () => {
   });
 });
 
-describe("applyStyle · 幂等与插入", () => {
+describe("applyStyle · idempotency and insertion", () => {
   it("should be idempotent: second apply reports changed:false without writing", async () => {
     const env = styleEnv(seed());
     await applyStyle(
@@ -94,7 +95,7 @@ describe("applyStyle · 幂等与插入", () => {
   });
 });
 
-describe("applyStyle · 失败不留痕（tmp / 原字节 / 锁）", () => {
+describe("applyStyle · failure leaves no trace (tmp / original bytes / lock)", () => {
   it("should leave no tmp and keep the original bytes when the atomic write fails", async () => {
     const env = styleEnv(seed());
     const before = new Uint8Array(env.fake.state.files.get(FILE) ?? new Uint8Array());
@@ -116,7 +117,7 @@ describe("applyStyle · 失败不留痕（tmp / 原字节 / 锁）", () => {
   });
 });
 
-describe("applyStyle · 锁与静态防线", () => {
+describe("applyStyle · locking and static defenses", () => {
   it("should report locked and not write when another live process holds the lock", async () => {
     const lockPath = `/work/.hreader/locks/${sha1Of("article.html")}.lock`;
     const env = styleEnv(seed());
@@ -142,7 +143,7 @@ describe("applyStyle · 锁与静态防线", () => {
   });
 });
 
-describe("applyStyle · 主题校验失败不留痕", () => {
+describe("applyStyle · theme-validation failure leaves no trace", () => {
   it("should surface invalid_theme and unknown_style without touching the document", async () => {
     const env = styleEnv({
       ...seed(),
@@ -163,7 +164,7 @@ describe("applyStyle · 主题校验失败不留痕", () => {
   });
 });
 
-describe("applyStyle · 路径与读取失败", () => {
+describe("applyStyle · path and read failures", () => {
   it("should refuse a target outside the workspace and not create it", async () => {
     const env = styleEnv(seed());
 
@@ -177,7 +178,7 @@ describe("applyStyle · 路径与读取失败", () => {
   });
 });
 
-describe("applyStyle · 文档读取失败", () => {
+describe("applyStyle · document read failure", () => {
   it("should map a document read failure to io_failure", async () => {
     const env = styleEnv(seed());
     env.fake.fail(
@@ -208,7 +209,7 @@ describe("applyStyle · 文档读取失败", () => {
   });
 });
 
-describe("resolveStyle 单一解析链", () => {
+describe("resolveStyle · the single resolution chain", () => {
   it("should apply a builtin visual that loadStyle can resolve", async () => {
     const env = styleEnv(seed());
     const loaded = await loadStyle({ id: "atelier-editorial" }, env.deps);
@@ -222,7 +223,7 @@ describe("resolveStyle 单一解析链", () => {
   });
 });
 
-describe("resolveStyle 单一解析链 · 用户路径", () => {
+describe("resolveStyle · the single resolution chain · user path", () => {
   it("should apply a user style that loadStyle resolves from an explicit path", async () => {
     const env = styleEnv(
       seed({

@@ -1,4 +1,5 @@
-// 这层管：`saveStyleText` 的写入契约（先校验后落盘、覆盖守卫、父目录不代建、workspace 边界）。
+// This layer: `saveStyleText`'s write contract (validate before writing, overwrite guard, no
+// auto-created parents, workspace boundary).
 
 import { describe, expect, it } from "vitest";
 
@@ -28,7 +29,8 @@ const TARGET = `${ROOT}/out/corpus.yaml`;
 
 const OLD = "旧内容";
 
-/** 假 fs 只认精确目录集合：种一个文件让 `out/` 成为已存在的目录（不代建判据的前提）。 */
+/** The fake fs only recognizes exact directory sets: seed a file so `out/` counts as an
+ * existing directory (the precondition of the no-autocreate rule). */
 const envWithOut = () => styleEnv({ ...builtinSeed(), [`${ROOT}/out/seed.txt`]: "" });
 
 const failureOf = async (promise: Promise<unknown>): Promise<string> => {
@@ -45,7 +47,7 @@ const save = async (input: SaveStyleTextInput): Promise<string> => {
   return failureOf(saveStyleText(input, deps));
 };
 
-describe("saveStyleText · 正常写入", () => {
+describe("saveStyleText · normal writes", () => {
   it("should write the file and report the parsed spec", async () => {
     const { fake, deps } = envWithOut();
 
@@ -69,7 +71,7 @@ describe("saveStyleText · 正常写入", () => {
   });
 });
 
-describe("saveStyleText · 校验先于写入", () => {
+describe("saveStyleText · validation before writing", () => {
   it("should keep the original bytes untouched when the text does not parse", async () => {
     const { fake, deps } = envWithOut();
     fake.state.files.set(TARGET, new Uint8Array(Buffer.from(OLD, "utf8")));
@@ -103,7 +105,7 @@ describe("saveStyleText · 校验先于写入", () => {
   });
 });
 
-describe("saveStyleText · 路径守卫", () => {
+describe("saveStyleText · path guard", () => {
   it("should refuse a path outside the workspace", async () => {
     expect(
       await save({ path: "/elsewhere/corpus.yaml", workspace: ROOT, text: YAML, force: true }),

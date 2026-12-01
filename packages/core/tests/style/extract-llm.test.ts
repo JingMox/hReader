@@ -1,4 +1,5 @@
-// 这层管：`extractStyleWithLlm` 的编排契约（建议不可用即失败、建议照合并、统计层不被影响）。
+// This layer: `extractStyleWithLlm`'s orchestration contract (unusable suggestions fail,
+// usable ones get merged, the stats layer stays untouched).
 
 import { describe, expect, it } from "vitest";
 
@@ -18,7 +19,8 @@ const INPUT = {
   inheritsVisual: "atelier-editorial",
 };
 
-/** 只回放一份响应：组合层不该关心传输细节，这正是 `LlmPort` 的边界。 */
+/** Replays just one response: the composition layer should not care about transport details —
+ * that is exactly the `LlmPort` boundary. */
 const portOf = (content: string): LlmPort => ({
   complete: () => Promise.resolve(JSON.stringify({ choices: [{ message: { content } }] })),
 });
@@ -33,7 +35,7 @@ const failureOf = async (content: string): Promise<HrError> => {
   throw new Error("期望抛错，但调用成功了");
 };
 
-describe("extractStyleWithLlm · 判据", () => {
+describe("extractStyleWithLlm · failure criteria", () => {
   it("should fail with llm_failure when the response has no usable field", async () => {
     const error = await failureOf("{}");
 
@@ -48,7 +50,7 @@ describe("extractStyleWithLlm · 判据", () => {
   });
 });
 
-describe("extractStyleWithLlm · 合并", () => {
+describe("extractStyleWithLlm · merging", () => {
   it("should take the suggestion, keep the statistics and stay parseable", async () => {
     const stat = extractStyle(INPUT);
     const result = await extractStyleWithLlm({
@@ -71,7 +73,8 @@ describe("extractStyleWithLlm · 合并", () => {
       stat.stats.maxParagraphSentences,
     );
     expect(result.stats).toEqual(stat.stats);
-    // 统计层已占满 `MAX_FORBIDDEN=24`，所以追加词只能落成一条聚合的 `too_long`（不是静默丢弃）。
+    // The stats layer already fills `MAX_FORBIDDEN=24`, so the appended word can only land as
+    // one aggregate `too_long` (not a silent drop).
     expect(result.dropped).toEqual([
       { field: "vibes", reason: "not_owned" },
       { field: "forbidden", reason: "too_long" },

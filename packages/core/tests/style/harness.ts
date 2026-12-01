@@ -1,4 +1,5 @@
-// 这层管：风格测试的公共装配（假 fs + 假时钟 + 三级根），不碰真盘、不读真 HOME。
+// This layer: shared wiring for the style tests (fake fs + fake clock + the three roots) —
+// never the real disk, never the real HOME.
 
 import type { LanguageSpec, StyleDeps, StyleSpec } from "../../src/style/contracts";
 import { depsOf, fakeFs, fixedClock, recordingSleep, type FakeFs } from "../io/harness";
@@ -14,7 +15,8 @@ export interface StyleEnv {
   readonly advance: (ms: number) => void;
 }
 
-/** 种子里的文件 ⇒ 补齐所有祖先目录（假 fs 的 readdir 只认精确的 dirs 集合）。 */
+/** Every file in the seed ⇒ fill in all ancestor dirs (the fake fs's readdir only knows the
+ * exact `dirs` set). */
 const ancestorsOf = (path: string): readonly string[] => {
   const parts = path.split("/");
   return parts.slice(1, -1).map((_, index) => parts.slice(0, index + 2).join("/"));
@@ -37,7 +39,8 @@ export const styleEnv = (seed: Readonly<Record<string, string>>): StyleEnv => {
 
 export const THEME_CSS = ":root{--hr-bg:#faf8f5}\nbody{color:#1b1a17}\n";
 
-/** 内置主题的最小种子：`inheritsVisual` 去重后每个 visual 一份 theme.css（deck-noir 独立成目录）。 */
+/** Minimal seed for the builtin themes: one theme.css per deduplicated `inheritsVisual`
+ * (deck-noir lives in its own directory). */
 export const builtinSeed = (css: string = THEME_CSS): Record<string, string> => ({
   [`${STYLES}/atelier-editorial/theme.css`]: css,
   [`${STYLES}/deck-noir/theme.css`]: css,
@@ -68,7 +71,8 @@ export const STYLE_YAML = (
     "",
   ].join("\n");
 
-/** 调性编译的最小规格：语言五组全都非空，单测再按需覆盖成 `withLanguage`。 */
+/** Minimal spec for tone compilation: all five language groups non-empty; tests override
+ * fields via `withLanguage` as needed. */
 export const TONE_SPEC: StyleSpec = {
   id: "quiet-clerk",
   name: "安静的书记员",

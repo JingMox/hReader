@@ -1,4 +1,5 @@
-// 这层管：加载优先级（显式 > 项目 > 用户 > 内置）与主题定位（自身 theme.css > inherits_visual）。
+// This layer: load precedence (explicit > project > user > builtin) and theme location
+// (own theme.css > inherits_visual).
 
 import { describe, expect, it } from "vitest";
 
@@ -22,7 +23,7 @@ const codeWith = async (seed: Record<string, string>, id: string): Promise<strin
   return codeOfAsync(() => loadStyle({ id }, env.deps));
 };
 
-describe("loadStyle · 四级优先级", () => {
+describe("loadStyle · the four-level precedence", () => {
   it("should prefer the project file over user and builtin for the same id", async () => {
     const env = styleEnv({
       ...builtinSeed(),
@@ -56,7 +57,7 @@ describe("loadStyle · 四级优先级", () => {
   });
 });
 
-describe("loadStyle · 优先级边界", () => {
+describe("loadStyle · precedence edges", () => {
   it("should ignore a project file that declares a different id", async () => {
     const env = styleEnv({
       ...builtinSeed(),
@@ -77,7 +78,7 @@ describe("loadStyle · 优先级边界", () => {
   });
 });
 
-describe("loadStyle · 显式路径", () => {
+describe("loadStyle · explicit path", () => {
   const EXPLICIT = `${HOME}/exports/my-style.yaml`;
 
   it("should win over every other source", async () => {
@@ -113,7 +114,7 @@ describe("loadStyle · 显式路径", () => {
   });
 });
 
-describe("loadStyle · 显式路径的故障面", () => {
+describe("loadStyle · explicit-path failure surface", () => {
   it("should reject a user directory whose file declares another id", async () => {
     const env = styleEnv({
       ...builtinSeed(),
@@ -126,7 +127,7 @@ describe("loadStyle · 显式路径的故障面", () => {
   });
 });
 
-describe("loadThemeCss · 主题定位与静态防线", () => {
+describe("loadThemeCss · theme location and the static line of defense", () => {
   it("should prefer a theme.css next to the style over inherits_visual", async () => {
     const env = styleEnv({
       ...builtinSeed(),
@@ -155,7 +156,7 @@ describe("loadThemeCss · 主题定位与静态防线", () => {
   });
 });
 
-describe("loadThemeCss · 静态防线与失败映射", () => {
+describe("loadThemeCss · static defense and failure mapping", () => {
   it("should refuse an unsafe theme before it can reach the HTML", async () => {
     const env = styleEnv(builtinSeed("@import 'x.css';"));
 

@@ -1,4 +1,5 @@
-// 这层管：`fixtures/extract/` 三篇真语料跑通统计层（字节、真值、产物自洽）；口径本身见 extract-stats。
+// This layer: the three real corpora in `fixtures/extract/` run through the stats layer
+// (bytes, ground truth, self-consistent artifacts); the rules themselves live in extract-stats.
 
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -13,14 +14,16 @@ const REPO_ROOT = decodeURIComponent(new URL("../../../../", import.meta.url).pa
 
 const pathOf = (name: string): string => `${REPO_ROOT}fixtures/extract/${name}`;
 
-/** 语料是独立的中立文本，不依赖任何仓库文档——所以这里钉的是语料自己的字节。 */
+/** The corpora are independent neutral texts that depend on no repo document — so what is
+ * pinned here is the corpora's own bytes. */
 const CORPUS_FILES = [
   "engineering-playbook.md",
   "plugin-usage-notes.md",
   "style-authoring.md",
 ] as const;
 
-/** 真值钉在字节上：语料一改，统计量就没有"真值"可言了。 */
+/** Ground truth is pinned to bytes: once a corpus changes, the stats have no "ground truth"
+ * left to speak of. */
 const SHA256: Readonly<Record<string, string>> = {
   "engineering-playbook.md": "bdd2b964bb09c4cd380643efece3b270889ab04f9847f5eacc97847ec34222cd",
   "plugin-usage-notes.md": "02b98afc10f659f3f0adf7b3c300d24ebe3e6e26cee279d6de831df95f569cf0",
@@ -41,7 +44,7 @@ const EXTRACTED = extractStyle({
   inheritsVisual: "atelier-editorial",
 });
 
-describe("fixtures/extract · 语料字节", () => {
+describe("fixtures/extract · corpus bytes", () => {
   it("should keep the three corpora byte-identical to their pinned bytes", () => {
     for (const name of CORPUS_FILES) {
       const digest = createHash("sha256")
@@ -52,7 +55,7 @@ describe("fixtures/extract · 语料字节", () => {
   });
 });
 
-describe("extractStyle · 真语料的统计量", () => {
+describe("extractStyle · stats over the real corpus", () => {
   it("should report exactly the pinned stats", () => {
     expect(EXTRACTED.stats).toEqual({
       paragraphs: 55,
@@ -74,7 +77,7 @@ describe("extractStyle · 真语料的统计量", () => {
   });
 });
 
-describe("extractStyle · 真语料的产物", () => {
+describe("extractStyle · artifacts over the real corpus", () => {
   it("should emit yaml that the strict parser reads back unchanged", () => {
     const spec = parseStyleText(EXTRACTED.yaml, "提取产物");
     expect(spec.id).toBe("fixture-style");

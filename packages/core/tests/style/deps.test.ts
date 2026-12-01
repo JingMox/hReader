@@ -1,4 +1,5 @@
-// 这层管：默认依赖装配（HOME/项目根/内置主题根）与错误文本兜底；不碰真盘。
+// This layer: default dependency wiring (HOME / project root / builtin theme root) and the
+// error-text fallback; no real disk.
 
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -54,10 +55,11 @@ describe("messageOf", () => {
   });
 });
 
-describe("loadThemeCss · 探路与读取之间的竞态", () => {
+describe("loadThemeCss · the race between probing and reading", () => {
   it("should map a vanished theme file to style_io_failure", async () => {
     const env = styleEnv({ "/work/styles/t/theme.css": "body{}" });
-    // 探路成功后文件消失：`existsOf` 看到有，随后 readFile 报 ENOENT（不是 style_io_failure 的常规路径）。
+    // The file vanishes right after probing: `existsOf` saw it, then readFile reports ENOENT
+    // (not the usual style_io_failure path).
     env.fake.once(
       "lstat",
       (path) => path === "/work/styles/t/theme.css",
@@ -70,7 +72,7 @@ describe("loadThemeCss · 探路与读取之间的竞态", () => {
   });
 });
 
-describe("existsOf · 非缺文件异常冒泡", () => {
+describe("existsOf · non-ENOENT errors bubble up", () => {
   it("should map an EACCES lstat to style_io_failure instead of 'missing'", async () => {
     const env = styleEnv({ "/work/styles/t/theme.css": "body{}" });
     env.fake.fail("lstat", systemError("EACCES"), (path) => path === "/work/styles/t/theme.css");

@@ -1,4 +1,5 @@
-// 这层管：提示词的字节稳定性、语料截断与字段齐备；模型响应另见 llm-suggest。
+// This layer: prompt byte-stability, corpus truncation and field completeness; the model
+// response see llm-suggest.
 
 import { describe, expect, it } from "vitest";
 
@@ -26,7 +27,7 @@ const INPUT: PromptInput = { stats: STATS, corpus: CORPUS };
 
 const bytesOf = (text: string): number => new TextEncoder().encode(text).length;
 
-describe("promptOf · 字节稳定", () => {
+describe("promptOf · byte stability", () => {
   it("should be byte-identical across calls and carry no clock or random id", () => {
     const first = promptOf(INPUT);
     const second = promptOf(INPUT);
@@ -37,7 +38,7 @@ describe("promptOf · 字节稳定", () => {
   });
 });
 
-describe("promptOf · 语料截断", () => {
+describe("promptOf · corpus truncation", () => {
   it("should truncate an oversized corpus at the byte limit and report it", () => {
     const filler = "长".repeat(PROMPT_MAX_CORPUS_BYTES);
     const block: CorpusBlock = corpusBlockOf([{ format: "markdown", text: `${filler}尾部标记` }]);
@@ -55,7 +56,7 @@ describe("promptOf · 语料截断", () => {
   });
 });
 
-describe("promptOf · 字段齐备", () => {
+describe("promptOf · field completeness", () => {
   it("should carry every stat value, both documents in order, and the allowed keys", () => {
     const prompt = promptOf(INPUT);
 

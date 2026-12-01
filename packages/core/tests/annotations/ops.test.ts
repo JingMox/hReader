@@ -1,5 +1,5 @@
-// 这层管：`ops/annotation-ops.ts` + `ops/revert-op.ts` 的落盘编排。
-// 全部走真盘：篇幅断言用 sha256，不靠"看起来没变"。
+// This layer: the disk-writing orchestration of `ops/annotation-ops.ts` + `ops/revert-op.ts`.
+// Everything goes through the real disk: size assertions use sha256, not "looks unchanged".
 
 import { join } from "node:path";
 
@@ -37,7 +37,8 @@ const DOC = [
 ].join("\r\n");
 
 const ANCHOR = { exact: "正文一", prefix: "", suffix: "", start: 0 };
-// 快照名按时间戳排序：注入时钟必须比真实时钟"更新"，否则 undo 会挑到旧快照。
+// Snapshot names sort by timestamp: the injected clock must be "newer" than the real clock,
+// otherwise undo would pick an old snapshot.
 const AT = Date.now() + 60_000;
 const AT_ISO = new Date(AT).toISOString();
 
@@ -67,7 +68,7 @@ const addOne = async (dir: string): Promise<string> => {
   return added.annotation.id;
 };
 
-describe("addAnnotation · 正文包络", () => {
+describe("addAnnotation · body envelope", () => {
   it("should keep every body byte and add exactly one meta entry", async () => {
     await withWorkspace(async (dir) => {
       const path = await seed(dir);
@@ -103,14 +104,14 @@ describe("addAnnotation · 正文包络", () => {
   });
 });
 
-describe("addAnnotation · 重复提交与拒绝", () => {
+describe("addAnnotation · repeated submits and rejection", () => {
   it("should give a repeated submit a second id instead of swallowing it", async () => {
     await withWorkspace(async (dir) => {
       const path = await seed(dir);
       const first = await addAnnotation(addInput({ workspace: dir }), depsAt());
       const second = await addAnnotation(addInput({ workspace: dir }), depsAt());
 
-      // 同位置同句也必须是两条（重复提交不能被吞）。
+      // Same position and same sentence must still be two entries (a repeated submit must not be swallowed).
       expect(second.annotation.id).not.toBe(first.annotation.id);
       const listed = await listAnnotations({ workspace: dir, file: FILE }, depsAt());
       expect(listed.annotations.map((item) => item.id)).toEqual([
@@ -140,7 +141,7 @@ describe("addAnnotation · 重复提交与拒绝", () => {
   });
 });
 
-describe("addAnnotation · 超长即截断", () => {
+describe("addAnnotation · over-long gets truncated", () => {
   it("should clamp an over-long exact to 500 instead of rejecting", async () => {
     await withWorkspace(async (dir) => {
       const path = await seed(dir);
@@ -155,7 +156,7 @@ describe("addAnnotation · 超长即截断", () => {
   });
 });
 
-describe("resolve · 状态机", () => {
+describe("resolve · state machine", () => {
   it("should mark an annotation resolved with the injected timestamp", async () => {
     await withWorkspace(async (dir) => {
       const id = await addOne(dir);
@@ -214,7 +215,7 @@ describe("reopen / list", () => {
   });
 });
 
-describe("revertLast · 与 patch 共用一条快照链", () => {
+describe("revertLast · shares one snapshot chain with patch", () => {
   it("should restore the exact original bytes and then report nothing_to_undo", async () => {
     await withWorkspace(async (dir) => {
       const path = await seed(dir);
@@ -254,7 +255,7 @@ describe("revertLast · 与 patch 共用一条快照链", () => {
   });
 });
 
-describe("addAnnotation · anchor 结构缺失", () => {
+describe("addAnnotation · missing anchor structure", () => {
   it("should reject an empty exact with invalid_payload and leave bytes alone", async () => {
     await withWorkspace(async (dir) => {
       const path = await seed(dir);
@@ -304,9 +305,10 @@ const input = (patch: Readonly<Record<string, unknown>> = {}) => ({
   ...patch,
 });
 
-describe("normalizeAnchor · 形状拒绝", () => {
+describe("normalizeAnchor · shape rejection", () => {
   it("should return undefined when exact is not a string", () => {
-    // `stringOf` 只认字符串：数字/对象/null 都不是"作者写短了"，而是**输入形状错**。
+    // `stringOf` only accepts strings: number/object/null are not "the author kept it short"
+    // but a **wrong input shape**.
     expect(normalizeAnchor({ exact: 42 })).toBeUndefined();
     expect(normalizeAnchor({ exact: null })).toBeUndefined();
     expect(normalizeAnchor({ exact: { text: "x" } })).toBeUndefined();
@@ -317,7 +319,7 @@ describe("normalizeAnchor · 形状拒绝", () => {
   });
 });
 
-describe("addAnnotation · anchor 不是对象", () => {
+describe("addAnnotation · anchor is not an object", () => {
   it("should reject a string anchor with invalid_payload and keep the bytes", async () => {
     await withWorkspace(async (dir) => {
       const path = await seedTwoPara(dir);
@@ -333,7 +335,7 @@ describe("addAnnotation · anchor 不是对象", () => {
   });
 });
 
-describe("resolveAnnotation · 多条批注里只动目标那条", () => {
+describe("resolveAnnotation · only the target entry among several", () => {
   it("should leave the other annotations byte-identical", async () => {
     await withWorkspace(async (dir) => {
       await seedTwoPara(dir);
@@ -356,7 +358,8 @@ describe("resolveAnnotation · 多条批注里只动目标那条", () => {
       expect(result.changed).toBe(true);
       expect(result.annotation.id).toBe(second.annotation.id);
       expect(result.annotation.status).toBe("resolved");
-      // 第一条必须原样保留（不是"整体重写后碰巧一样"）：id/note/anchor 逐字段比对。
+      // The first entry must be preserved as-is (not "coincidentally identical after a
+      // wholesale rewrite"): compare id/note/anchor field by field.
       const text = (await readBytesAt(join(dir, FILE))).toString("utf8");
       const meta = text.slice(text.indexOf(META.slice(0, 24)));
       expect(meta).toContain(`"id":"${first.annotation.id}"`);
@@ -366,7 +369,7 @@ describe("resolveAnnotation · 多条批注里只动目标那条", () => {
   });
 });
 
-describe("revertLast · 非 undo 错误原样抛出", () => {
+describe("revertLast · non-undo errors rethrown untouched", () => {
   it("should rethrow a path error untouched instead of masking it as nothing_to_undo", async () => {
     await withWorkspace(async (dir) => {
       await seedTwoPara(dir);

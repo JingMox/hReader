@@ -1,5 +1,6 @@
-// 这层管：`suggestionsOf` 的长度边界（200/201、120/121、24/25、2/3）、编码容忍（``` 围栏、BOM）
-// 与 `llmUsableOf` 对外部直构对象的容忍；字段丢弃见 llm-suggest。
+// This layer: `suggestionsOf`'s length boundaries (200/201, 120/121, 24/25, 2/3), encoding
+// tolerance (``` fences, BOM) and `llmUsableOf`'s tolerance of externally hand-built objects;
+// per-field drops see llm-suggest.
 
 import { describe, expect, it } from "vitest";
 
@@ -10,7 +11,7 @@ const responseOf = (content: string): string =>
 
 const contentOf = (body: unknown): string => JSON.stringify(body);
 
-describe("suggestionsOf · 超长", () => {
+describe("suggestionsOf · over-length", () => {
   it("should refuse a content body beyond the byte limit", () => {
     const { suggestions, dropped } = suggestionsOf(responseOf("a".repeat(65 * 1024)));
 
@@ -29,7 +30,7 @@ describe("suggestionsOf · 超长", () => {
   });
 });
 
-describe("suggestionsOf · 围栏与 BOM", () => {
+describe("suggestionsOf · fences and BOM", () => {
   it("should read a content wrapped in a ```json fence", () => {
     const raw = responseOf(`\`\`\`json\n${contentOf({ persona: "冷峻。" })}\n\`\`\``);
 
@@ -49,8 +50,9 @@ describe("suggestionsOf · 围栏与 BOM", () => {
   });
 });
 
-// `llmUsableOf` 从 barrel 导出，外部可能传没 trim 过的对象：空白不算 owned。
-describe("llmUsableOf · 外部直构对象", () => {
+// `llmUsableOf` is exported from the barrel, so external callers may pass untrimmed objects:
+// whitespace alone does not count as owned.
+describe("llmUsableOf · externally hand-built objects", () => {
   it("should treat a hand-built set with only blank strings as unusable", () => {
     expect(
       llmUsableOf({ persona: "   ", forbidden: ["x"], narrativeRules: [], examples: [] }),

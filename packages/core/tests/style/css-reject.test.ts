@@ -1,4 +1,5 @@
-// 这层管：`assertThemeSafe` 的拒绝面——外链/逃逸 <style> 的一律 invalid_theme，且错误信息点名证据。
+// This layer: `assertThemeSafe`'s reject side — external links or escaped <style> are always
+// invalid_theme, and the error message names the evidence.
 
 import { describe, expect, it } from "vitest";
 
@@ -15,14 +16,14 @@ const errorFor = (css: string): HrError => {
   throw new Error("期望 invalid_theme 但没有抛");
 };
 
-describe("assertThemeSafe · @import 与逃逸", () => {
+describe("assertThemeSafe · @import and escapes", () => {
   it.each([
-    ["@import（原样）", '@import "x.css";'],
-    ["@IMPORT（大写）", '@IMPORT url("x.css");'],
-    ["注释粘连的 @import", "/*x*/@import 'y.css';"],
-    ["无空格的 @import", "@import'z.css';"],
-    ["</style 逃逸", "body{color:red}</style><script>alert(1)</script>"],
-    ["< 在字符串里", '.a::after{content:"<"}'],
+    ["@import (verbatim)", '@import "x.css";'],
+    ["@IMPORT (uppercase)", '@IMPORT url("x.css");'],
+    ["@import glued to a comment", "/*x*/@import 'y.css';"],
+    ["@import without a space", "@import'z.css';"],
+    ["</style escape", "body{color:red}</style><script>alert(1)</script>"],
+    ["< inside a string", '.a::after{content:"<"}'],
   ])("should reject %s with invalid_theme", (_label, css) => {
     const error = errorFor(css);
 
@@ -32,33 +33,39 @@ describe("assertThemeSafe · @import 与逃逸", () => {
   });
 });
 
-describe("assertThemeSafe · 远程与危险 url()", () => {
+describe("assertThemeSafe · remote and dangerous url()", () => {
   it.each([
-    ["javascript:（小写）", ".a{background:url(javascript:alert(1))}"],
-    ["JaVaScRiPt:（混合大小写）", ".a{background:url('JaVaScRiPt:alert(1)')}"],
-    ["javascript: 无 url()", ".a{background:javascript:alert(1)}"],
+    ["javascript: (lowercase)", ".a{background:url(javascript:alert(1))}"],
+    ["JaVaScRiPt: (mixed case)", ".a{background:url('JaVaScRiPt:alert(1)')}"],
+    ["javascript: without url()", ".a{background:javascript:alert(1)}"],
     ["url(http://)", ".a{background:url(http://evil.example/x.png)}"],
-    ["uRl(HTTP://) 大小写", ".a{background:uRl(HTTP://evil.example/x.png)}"],
+    ["uRl(HTTP://) mixed case", ".a{background:uRl(HTTP://evil.example/x.png)}"],
     ["url('https://')", ".a{background:url('https://evil.example/x.png')}"],
-    ["协议相对 url(//evil)", ".a{background:url(//evil.example/x.png)}"],
-    ["协议相对带引号", '.a{background:url("//evil.example/x.png")}'],
-    ["@font-face 外链", "@font-face{font-family:x;src:url(https://cdn.example/x.woff2)}"],
+    ["protocol-relative url(//evil)", ".a{background:url(//evil.example/x.png)}"],
+    ["protocol-relative with quotes", '.a{background:url("//evil.example/x.png")}'],
+    ["@font-face external link", "@font-face{font-family:x;src:url(https://cdn.example/x.woff2)}"],
     ["data:text/html", ".a{background:url(data:text/html,<svg onload=alert(1)>)}"],
     ["mailto:", ".a{background:url(mailto:a@b.c)}"],
     ["blob:", ".a{background:url(blob:https://x/y)}"],
     ["file:", ".a{background:url(file:///etc/passwd)}"],
-    ["未闭合的 url(", ".a{background:url(https://evil.example/x"],
-    ["未闭合的 http url(", ".a{background:url(http://evil.example/x"],
-    ["未闭合的协议相对 url(", ".a{background:url(//evil.example/x"],
-    ["未闭合带引号与空白的 url(", ".a{background:url( 'http://evil.example/x"],
-    ["url 与 ( 之间带空格的非 http scheme", ".a{background:url (ftp://evil.example/x)}"],
-    ["带引号的非 http scheme", '.a{background:url("ftp://evil.example/x")}'],
-    ["外链 scheme 尾巴带锚点", ".a{background:url(ftp://evil.example/x#)}"],
-    ["未闭合带单引号的 http url(", ".a{background:url('http://evil.example/x"],
-    ["引号内含空白的 http url(", '.a{background:url(" http://evil.example/x")}'],
-    ["url 与 ( 之间带空格的伪协议", ".a{background:url (javascript:alert(1))}"],
-    ["大写伪协议 scheme", ".a{background:url(JAVASCRIPT:alert(1))}"],
-    ["url( 与参数间多个空白的伪协议", ".a{background:url(  javascript:alert(1)  )}"],
+    ["an unclosed url(", ".a{background:url(https://evil.example/x"],
+    ["an unclosed http url(", ".a{background:url(http://evil.example/x"],
+    ["an unclosed protocol-relative url(", ".a{background:url(//evil.example/x"],
+    ["an unclosed url( with quote and whitespace", ".a{background:url( 'http://evil.example/x"],
+    [
+      "a non-http scheme with a space between url and (",
+      ".a{background:url (ftp://evil.example/x)}",
+    ],
+    ["a quoted non-http scheme", '.a{background:url("ftp://evil.example/x")}'],
+    ["an external scheme ending in an anchor", ".a{background:url(ftp://evil.example/x#)}"],
+    ["an unclosed http url( with a single quote", ".a{background:url('http://evil.example/x"],
+    ["an http url( with whitespace inside quotes", '.a{background:url(" http://evil.example/x")}'],
+    ["a pseudo-scheme with a space between url and (", ".a{background:url (javascript:alert(1))}"],
+    ["an uppercase pseudo-scheme", ".a{background:url(JAVASCRIPT:alert(1))}"],
+    [
+      "a pseudo-scheme with several blanks between url( and the argument",
+      ".a{background:url(  javascript:alert(1)  )}",
+    ],
   ])("should reject %s with invalid_theme", (_label, css) => {
     expect(errorFor(css).code).toBe("invalid_theme");
   });
@@ -78,18 +85,18 @@ describe("assertThemeSafe · 远程与危险 url()", () => {
   });
 });
 
-describe("assertThemeSafe · 转义先反转义再判", () => {
+describe("assertThemeSafe · escapes are unescaped before judging", () => {
   it.each([
-    ["十六进制转义的 http", ".a{background:url(\\68 ttp://evil.example/x.png)}"],
-    ["十六进制转义的 @import", "@im\\70 ort 'x.css';"],
-    ["十六进制转义的 javascript:", ".a{background:url(java\\73 cript:alert(1))}"],
-    ["十六进制转义的 url(", ".a{background:u\\72l(http://evil.example/x.png)}"],
-    ["转义后的协议相对地址", ".a{background:\\75 rl(//evil.example/x.png)}"],
-    ["转义后的 @import（无空格）", "\\40 import 'y.css';"],
-    ["大小写混合 + 转义", ".a{background:URL(\\68 ttp://evil.example/x.png)}"],
-    ["单字符转义的 javascript:", ".a{background:url(javascript\\:alert(1))}"],
-    ["单字符转义的 @import", "@im\\port 'x.css';"],
-    ["单字符转义的 url(", ".a{background:u\\rl(http://evil.example/x.png)}"],
+    ["hex-escaped http", ".a{background:url(\\68 ttp://evil.example/x.png)}"],
+    ["hex-escaped @import", "@im\\70 ort 'x.css';"],
+    ["hex-escaped javascript:", ".a{background:url(java\\73 cript:alert(1))}"],
+    ["hex-escaped url(", ".a{background:u\\72l(http://evil.example/x.png)}"],
+    ["an escaped protocol-relative address", ".a{background:\\75 rl(//evil.example/x.png)}"],
+    ["an escaped @import (no space)", "\\40 import 'y.css';"],
+    ["mixed case + escape", ".a{background:URL(\\68 ttp://evil.example/x.png)}"],
+    ["single-char-escaped javascript:", ".a{background:url(javascript\\:alert(1))}"],
+    ["single-char-escaped @import", "@im\\port 'x.css';"],
+    ["single-char-escaped url(", ".a{background:u\\rl(http://evil.example/x.png)}"],
   ])("should reject %s with invalid_theme", (_label, css) => {
     expect(errorFor(css).code).toBe("invalid_theme");
   });
@@ -104,10 +111,10 @@ describe("assertThemeSafe · 转义先反转义再判", () => {
   });
 });
 
-describe("assertThemeSafe · 注释断词与续行逃逸", () => {
+describe("assertThemeSafe · comment-broken words and line-continuation escapes", () => {
   it.each([
-    ["未闭合的 url( + 协议相对", ".a{background:url('//evil.example/x"],
-    ["未闭合的 url( + 空格", ".a{background:url(  http://evil.example/x"],
+    ["unclosed url( + protocol-relative", ".a{background:url('//evil.example/x"],
+    ["unclosed url( + whitespace", ".a{background:url(  http://evil.example/x"],
   ])("should reject %s with invalid_theme", (_label, css) => {
     expect(errorFor(css).code).toBe("invalid_theme");
   });
@@ -129,7 +136,7 @@ describe("assertThemeSafe · 注释断词与续行逃逸", () => {
   });
 });
 
-describe("assertThemeSafe · 报错文案", () => {
+describe("assertThemeSafe · error wording", () => {
   it("should name the pseudo-scheme in the reason when rejecting javascript:", () => {
     expect(errorFor(".a{background:url(javascript:alert(1))}").message).toContain("javascript:");
   });

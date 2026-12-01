@@ -289,8 +289,8 @@ describe("listWorkspaceAnnotations · store-record discovery", () => {
 
     const result = await scan(fs);
 
-    // A `file 逃出了 workspace：…` style message would carry the resolved absolute, which no
-    // elision can fold back: the diagnostic carries the code and the claimed name, that's all.
+    // A "file escaped the workspace: …" style message would carry the resolved absolute, which
+    // no elision can fold back: the diagnostic carries the code and the claimed name, that's all.
     expect(
       result.diagnostics.some((line) => line.includes("指向不可达文档 gone.html（not_a_file）")),
     ).toBe(true);

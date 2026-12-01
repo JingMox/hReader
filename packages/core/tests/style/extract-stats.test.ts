@@ -1,4 +1,5 @@
-// 这层管：统计层每条口径（段落切分、句数、P75、禁用/推荐词、YAML 形状）；真语料另见 extract-fixtures。
+// This layer: every rule of the stats layer (paragraph splitting, sentence count, P75,
+// forbidden/recommended words, YAML shape); the real corpus lives in extract-fixtures.
 
 import { describe, expect, it } from "vitest";
 
@@ -34,14 +35,15 @@ const STRUCTURAL = [
   "正文二段。",
 ].join("\n");
 
-describe("markdownParagraphsOf · 排除结构行", () => {
+describe("markdownParagraphsOf · structural lines excluded", () => {
   it("should drop headings, tables, rules, fences and reference definitions", () => {
     expect(markdownParagraphsOf(STRUCTURAL)).toEqual(["正文一段。", "正文二段。"]);
   });
 
   it("should drop lines that are nothing but an html tag", () => {
-    // 正则要求整行只有标签，所以语料取"整行标签 + 前后正文"：单行 `<div>噪声</div>` 配正文不成行，
-    // 打不中这条分支。
+    // The regex requires the whole line to be just a tag, so the corpus uses "a whole-line
+    // tag + text around it": a one-line `<div>noise</div>` next to text does not qualify and
+    // cannot hit this branch.
     const text = ['<div class="note">', "", "正文一段。", "", "</div>"].join("\n");
 
     expect(markdownParagraphsOf(text)).toEqual(["正文一段。"]);
@@ -53,7 +55,7 @@ describe("markdownParagraphsOf · 排除结构行", () => {
   });
 });
 
-describe("markdownParagraphsOf · 段落边界", () => {
+describe("markdownParagraphsOf · paragraph boundaries", () => {
   it("should split list items into their own paragraphs and strip the markers", () => {
     expect(markdownParagraphsOf("- 第一条\n- 第二条\n1. 第三条")).toEqual([
       "第一条",
@@ -71,7 +73,7 @@ describe("markdownParagraphsOf · 段落边界", () => {
   });
 });
 
-describe("sentenceCountOf · 句末口径", () => {
+describe("sentenceCountOf · sentence-end rules", () => {
   it("should count CJK terminators and collapse runs of them", () => {
     expect(sentenceCountOf("一。二！三？！四……")).toBe(4);
   });
@@ -86,7 +88,8 @@ describe("sentenceCountOf · 句末口径", () => {
   });
 
   it("should count a question mark as a sentence end on its own", () => {
-    // 与"？"连写的情况无关：单独一个"？"也必须收尾，否则整段被读成一句。
+    // Regardless of "？" written adjacent to text: a lone "？" must also end a sentence,
+    // otherwise the whole paragraph reads as one.
     expect(sentenceCountOf("是？否。")).toBe(2);
   });
 
@@ -100,23 +103,24 @@ describe("sentenceCountOf · 句末口径", () => {
   });
 });
 
-describe("percentileOf · 插值", () => {
+describe("percentileOf · interpolation", () => {
   it("should interpolate between neighbours", () => {
     expect(percentileOf([1, 2, 3, 4], 0.75)).toBe(3.25);
     expect(percentileOf([2], 0.75)).toBe(2);
   });
 });
 
-describe("maxParagraphSentencesOf · P75 与夹取", () => {
+describe("maxParagraphSentencesOf · P75 and clamping", () => {
   it("should take P75, floor it, and clamp into [2,5]", () => {
-    // P75 = 3.25 → floor 3（取 P25 会得到 1，与"上限"语义相反）。
+    // P75 = 3.25 → floor 3 (taking P25 would give 1, the opposite of the "upper bound" meaning).
     expect(maxParagraphSentencesOf(["一。", "一。二。", "一。二。三。", "一。二。三。四。"])).toBe(
       3,
     );
   });
 
   it("should floor an interpolated P75 that lands on .5", () => {
-    // 句数 [1,2,5] → position 1.5 → 2 + (5-2)*0.5 = 3.5：floor 得 3，round 会得 4。
+    // Sentence counts [1,2,5] → position 1.5 → 2 + (5-2)*0.5 = 3.5: floor gives 3, round
+    // would give 4.
     expect(maxParagraphSentencesOf(["一。", "一。二。", "一。二。三。四。五。"])).toBe(3);
   });
 
@@ -130,14 +134,16 @@ describe("maxParagraphSentencesOf · P75 与夹取", () => {
   });
 });
 
-describe("averageSentenceCharsOf · 均值", () => {
+describe("averageSentenceCharsOf · the mean", () => {
   it("should divide characters by sentence count and round", () => {
-    // 8 个字符 / 2 句 = 4（标点也算在句长里：它占版面的宽度）。
+    // 8 chars / 2 sentences = 4 (punctuation counts toward sentence length: it takes width
+    // on the page).
     expect(averageSentenceCharsOf(["一二。三四五六。"])).toBe(4);
   });
 
   it("should round an average that lands on .5 up", () => {
-    // 5 字 / 1 句 + 4 字 / 1 句 = 9 字 2 句 = 4.5：round 得 5，floor 会得 4。
+    // 5 chars / 1 sentence + 4 chars / 1 sentence = 9 chars over 2 sentences = 4.5: round
+    // gives 5, floor would give 4.
     expect(averageSentenceCharsOf(["一二三四。", "一二三。"])).toBe(5);
   });
 
@@ -146,7 +152,7 @@ describe("averageSentenceCharsOf · 均值", () => {
   });
 });
 
-describe("forbiddenPhrasesOf · 语料 0 次", () => {
+describe("forbiddenPhrasesOf · zero corpus hits", () => {
   it("should drop phrases the corpus actually uses and keep the table order", () => {
     const phrases = forbiddenPhrasesOf("其实这事儿很简单");
     expect(phrases).not.toContain("其实");
@@ -154,23 +160,26 @@ describe("forbiddenPhrasesOf · 语料 0 次", () => {
   });
 
   it("should fill exactly the pinned cap when the corpus uses no filler at all", () => {
-    // 统计层由套话表长度本身兜底；LLM 追加才真正考验这条上限。
+    // The stats layer is bounded by the filler-phrase table's own length; the LLM append is
+    // what really exercises this cap.
     expect(forbiddenPhrasesOf("").length).toBe(MAX_FORBIDDEN);
   });
 });
 
-describe("recommendedWordsOf · 实词 top16", () => {
+describe("recommendedWordsOf · content-word top16", () => {
   it("should rank by frequency, then by codepoint", () => {
     expect(recommendedWordsOf("必须 必须 文件")).toEqual(["必须", "文件"]);
   });
 
   it("should order ties by codepoint so every machine agrees", () => {
-    // 同频按码位升序：文 U+6587 < 断 U+65AD，所以"文件"在前，与出现顺序无关。
+    // Equal frequency sorts ascending by codepoint: 文 U+6587 < 断 U+65AD, so "文件" comes
+    // first regardless of appearance order.
     expect(recommendedWordsOf("文件 断言")).toEqual(["文件", "断言"]);
   });
 
   it("should order equal-frequency ties by code unit, not by locale collation", () => {
-    // "是"(U+662F) 码位小于 "最"(U+6700)，ICU 排序却把 "最" 放前面：两种口径在这里分叉。
+    // "是" (U+662F) has a smaller codepoint than "最" (U+6700), yet ICU collation puts "最"
+    // first: the two orderings diverge right here.
     expect(recommendedWordsOf("是最，最是。")).toEqual(["是最", "最是"]);
   });
 
@@ -193,7 +202,7 @@ const RESULT = extractStyle({
   inheritsVisual: "atelier-editorial",
 });
 
-describe("styleYamlOf · 形状", () => {
+describe("styleYamlOf · shape", () => {
   it("should quote every scalar and keep a fixed key order", () => {
     const keys = RESULT.yaml
       .split("\n")
@@ -217,7 +226,7 @@ describe("styleYamlOf · 形状", () => {
   });
 });
 
-describe("byFrequencyThenCodepoint · 排序契约", () => {
+describe("byFrequencyThenCodepoint · ordering contract", () => {
   type Entry = readonly [string, number];
 
   const pair = (left: Entry, right: Entry): readonly [number, number] => [
@@ -226,12 +235,13 @@ describe("byFrequencyThenCodepoint · 排序契约", () => {
   ];
 
   it("should put the more frequent entry first regardless of codepoint", () => {
-    // 比较器返回差值（`sort` 只要求正负），正好卡邻频时差为 1。
+    // The comparator returns a difference (`sort` only needs the sign), landing exactly on
+    // a frequency gap of 1 between neighbours.
     expect(pair(["最是", 2], ["是最", 3])).toEqual([1, -1]);
   });
 
   it("should order equal-frequency entries by codepoint", () => {
-    // "是" U+662F < "最" U+6700：与 `localeCompare` 在部分语言环境下给出的次序相反。
+    // "是" U+662F < "最" U+6700: the opposite of what `localeCompare` yields in some locales.
     expect(pair(["最是", 3], ["是最", 3])).toEqual([1, -1]);
   });
 
@@ -240,7 +250,7 @@ describe("byFrequencyThenCodepoint · 排序契约", () => {
   });
 });
 
-describe("styleYamlOf · examples 与确定性", () => {
+describe("styleYamlOf · examples and determinism", () => {
   it("should reject a corpus with no prose at all", () => {
     expect(() =>
       extractStyle({
