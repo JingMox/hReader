@@ -14,6 +14,7 @@ import type { IncomingMessage } from "../src/widgets/annotate.ts";
 import { mountAnnotate } from "../src/widgets/annotate.ts";
 import type { SidecarEntry } from "../src/annotate-proto.ts";
 import { createDomHost, type DocumentLike } from "../src/dom.ts";
+import { releaseFocusInside } from "../src/focus.ts";
 import { intentOf } from "../src/keys.ts";
 import { renderNotes, wireNotes } from "../src/notes-wire.ts";
 import { mountForeign, type DocPermissions } from "../src/widgets/foreign.ts";
@@ -433,6 +434,57 @@ describe("immersive mode · focus lifecycle", () => {
 
     expect(rig.win.document.activeElement).toBe(rig.win.document.body);
   });
+
+  it("should release the exit button's focus to the body when its click exits immersive", () => {
+    const rig = immersiveRig();
+    rig.store.dispatch({ kind: "immersiveToggled" });
+    // The exit is a direct child of the root, display:none only outside
+    // immersive — it can hold focus exactly when the mode is on.
+    const exit = must(q(rig.win, "#hr-immersive-exit"), "immersive exit");
+    exit.focus();
+    expect(activeId(rig.win)).toBe("hr-immersive-exit");
+
+    exit.click();
+
+    expect(rig.store.get().immersive).toBe(false);
+    expect(must(q(rig.win, "#hr-root"), "root").getAttribute("data-hr-immersive")).toBeNull();
+    expect(rig.win.document.activeElement).toBe(rig.win.document.body);
+  });
+
+  it("should release the exit button's focus when the i key exits immersive", () => {
+    const rig = immersiveRig();
+    rig.store.dispatch({ kind: "immersiveToggled" });
+    // Tab reaches the exit inside immersive; `i` then exits through the same
+    // immersiveToggled the click emits — focus must still leave the now-hidden
+    // button (it is not inside any IMMERSIVE_HIDDEN container).
+    const exit = must(q(rig.win, "#hr-immersive-exit"), "immersive exit");
+    exit.focus();
+    expect(activeId(rig.win)).toBe("hr-immersive-exit");
+
+    const intent = intentOf(
+      { key: "i", target: { tagName: "BUTTON", isContentEditable: false } },
+      rig.store.get(),
+    );
+    expect(intent).toEqual({ kind: "immersiveToggled" });
+    rig.store.dispatch(must(intent, "immersive intent"));
+
+    expect(rig.win.document.activeElement).toBe(rig.win.document.body);
+  });
+
+  it("should not re-enter immersive when a Space/Enter activation lands after exit", () => {
+    const rig = immersiveRig();
+    rig.store.dispatch({ kind: "immersiveToggled" });
+    const exit = must(q(rig.win, "#hr-immersive-exit"), "immersive exit");
+    exit.focus();
+    exit.click();
+
+    // Chrome activates the focused element on Space/Enter: clicking whatever
+    // holds focus now is the faithful stand-in for that activation — a leaked
+    // focus on the hidden exit button would silently re-enter immersive.
+    (rig.win.document.activeElement as unknown as El).click();
+
+    expect(rig.store.get().immersive).toBe(false);
+  });
 });
 
 /* ---------------------------------------------------------------- present mode */
@@ -622,5 +674,45 @@ describe("foreign shell · focus lifecycle", () => {
 
     expect(button.hidden).toBe(true);
     expect(rig.win.document.activeElement).toBe(rig.win.document.body);
+  });
+});
+
+/* ------------------------------------------------- releaseFocusInside · focusables */
+
+describe("releaseFocusInside · focusable coverage", () => {
+  /** A real DOM host over happy-dom: the helper's own selector set is what's under test. */
+  const releaseRig = (inner: string) => {
+    const { win, doc } = docOf(`<div id="hr-root"><div id="box">${inner}</div></div>`);
+    return { win, host: createDomHost(doc) };
+  };
+
+  it("should release an iframe descendant's focus when its container hides", () => {
+    const { win, host } = releaseRig(`<iframe id="frame"></iframe>`);
+    must(q(win, "#frame"), "iframe").focus();
+    expect(activeId(win)).toBe("frame");
+
+    releaseFocusInside(host, "#box");
+
+    expect(win.document.activeElement).toBe(win.document.body);
+  });
+
+  it("should release a contenteditable descendant's focus when its container hides", () => {
+    const { win, host } = releaseRig(`<div id="ed" contenteditable>body</div>`);
+    must(q(win, "#ed"), "editable").focus();
+    expect(activeId(win)).toBe("ed");
+
+    releaseFocusInside(host, "#box");
+
+    expect(win.document.activeElement).toBe(win.document.body);
+  });
+
+  it("should release a summary descendant's focus when its container hides", () => {
+    const { win, host } = releaseRig(`<details open><summary id="sum">caption</summary></details>`);
+    must(q(win, "#sum"), "summary").focus();
+    expect(activeId(win)).toBe("sum");
+
+    releaseFocusInside(host, "#box");
+
+    expect(win.document.activeElement).toBe(win.document.body);
   });
 });
