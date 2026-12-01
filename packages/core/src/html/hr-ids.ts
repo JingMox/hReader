@@ -1,4 +1,4 @@
-// 这层管：`data-hr-id` 的读写与去重（取值、计数、生成不冲突的 id）；不懂节点语义、不扣 id 规则。
+// This layer owns: reading/writing and deduplicating `data-hr-id` (reading values, counting, generating conflict-free ids); it knows no node semantics and doesn't judge id rules.
 
 import { HR_ID_ATTRIBUTE, HR_ID_PATTERN, type HtmlAttribute, type HtmlNode } from "./constants";
 import { drainStack } from "./stack";
@@ -16,8 +16,9 @@ export const attributeValue = (
 };
 
 /**
- * 全文合法 id 的出现次数：只回答"这个 id 合法且出现过几次"，而"能不能原样留下"
- * 取决于它是否**只出现一次**（重复 id 里第一个保留、其余重分配）。
+ * Counts of each legal id in the whole document: only answers "this id is legal and occurs N times";
+ * whether it may stay as-is depends on it occurring **exactly once** (among duplicates the first
+ * is kept, the rest get reassigned).
  */
 export const collectValidIdCounts = (root: HtmlNode): Map<string, number> => {
   const counts = new Map<string, number>();
@@ -38,7 +39,7 @@ export const collectValidIdCounts = (root: HtmlNode): Map<string, number> => {
   return counts;
 };
 
-/** 后缀按文档顺序递增：同一文档两次调用逐字节一致，且与遍历起点无关。 */
+/** Suffixes grow in document order: two calls on the same document are byte-identical and independent of the traversal start. */
 export const uniqueId = (base: string, used: Set<string>): string => {
   if (!used.has(base)) {
     return base;

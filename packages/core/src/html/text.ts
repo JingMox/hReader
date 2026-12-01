@@ -1,4 +1,4 @@
-// 这层管：把一棵子树的文本按文档序收集到上限为止（meta 校验要全文，ID 种子只要前缀）。
+// This layer: collects a subtree's text in document order up to a limit (meta validation wants the full text, ID seeds only a prefix).
 
 import type { HtmlNode } from "./constants";
 
@@ -10,13 +10,16 @@ const childNodesOf = (node: HtmlNode): readonly HtmlNode[] => {
 };
 
 /**
- * 全树一次性求"每个节点的文本前缀"（后序迭代，不用递归：40k 层文档不能爆栈）。
+ * Compute "each node's text prefix" for the whole tree in one pass (post-order iteration, no recursion:
+ * a 40k-deep document can't blow the stack).
  *
- * 单独调 `textSampleOf` 是 O(子树到首个文本的深度)：深嵌套文档里每个祖先都要下沉到底才能取到 1 个字符，
- * 逐个调用退化成 O(n²)。后序一次算完是 O(n·limit)：节点前缀 = 子节点前缀依次拼到 `limit` 为止，
- * 与"先序遍历取前 limit 个字符"逐字节相同（注释/doctype 不产生文本，与 `textSampleOf` 同口径）。
+ * Calling `textSampleOf` alone is O(depth of subtree to first text): in deep documents every ancestor must
+ * sink to the bottom to fetch 1 character, so per-node calls degrade to O(n²). One post-order pass is
+ * O(n·limit): a node's prefix = child prefixes concatenated up to `limit`, byte-identical to "pre-order
+ * traversal taking the first limit characters" (comments/doctype produce no text, same accounting as
+ * `textSampleOf`).
  */
-/** 逆序压入子节点：栈是后进先出，逆序压才能按文档序出栈。 */
+/** Push children in reverse: the stack is LIFO, so pushing in reverse pops them in document order. */
 const pushUnvisited = (
   children: readonly HtmlNode[],
   pending: { readonly node: HtmlNode; readonly childrenDone: boolean }[],
@@ -34,7 +37,7 @@ export const textSamplesOf = (root: HtmlNode, limit: number): Map<HtmlNode, stri
   ];
   while (pending.length > 0) {
     const frame = pending.pop();
-    // 循环条件已保证非空；`pop` 的 `undefined` 只是 `Array#pop` 的签名，这条分支跑不到。
+    // The loop condition already guarantees non-empty; `pop`'s `undefined` is just `Array#pop`'s signature — this branch is unreachable.
     /* v8 ignore next */
     if (frame === undefined) break;
     const children = childNodesOf(frame.node);
@@ -48,7 +51,7 @@ export const textSamplesOf = (root: HtmlNode, limit: number): Map<HtmlNode, stri
   return samples;
 };
 
-/** 单节点前缀：文本节点截断，容器拼子节点前缀直到够长，注释/doctype 无文本。 */
+/** Single-node prefix: text nodes truncate, containers join child prefixes until long enough, comments/doctype have no text. */
 const sampleFromChildren = (
   node: HtmlNode,
   children: readonly HtmlNode[],
@@ -58,7 +61,7 @@ const sampleFromChildren = (
   if (node.kind === "text") return node.value.slice(0, limit);
   let acc = "";
   for (const child of children) {
-    // 后序遍历保证每个子节点在轮到父节点时都已写进 `samples`；`?? ""` 只是 `Map#get` 的签名，跑不到。
+    // Post-order traversal guarantees every child is already written into `samples` when the parent's turn comes; `?? ""` is just `Map#get`'s signature — unreachable.
     /* v8 ignore next */
     acc += samples.get(child) ?? "";
     if (acc.length >= limit) break;
@@ -67,11 +70,11 @@ const sampleFromChildren = (
 };
 
 /**
- * 收集文本前缀——就是 `textSamplesOf` 的整树后序一次算满（逐个节点下沉求和在大文档上是 O(n²)）。
- * `limit` 传 `Infinity` 即全文（meta 校验的口径）。
+ * Collect the text prefix — exactly `textSamplesOf`'s whole-tree post-order pass (per-node sinking sums are
+ * O(n²) on large documents). Passing `Infinity` as `limit` means the full text (meta validation's accounting).
  */
 const textSampleOf = (node: HtmlNode, limit: number): string => {
-  // `textSamplesOf` 会给根帧自己也写一条，因此 `get(node)` 必有值；`?? ""` 只是 `Map#get` 的签名。
+  // `textSamplesOf` also writes an entry for the root frame itself, so `get(node)` always has a value; `?? ""` is just `Map#get`'s signature.
   /* v8 ignore next */
   return textSamplesOf(node, limit).get(node) ?? "";
 };
@@ -79,5 +82,5 @@ const textSampleOf = (node: HtmlNode, limit: number): string => {
 export const textContentOf = (node: HtmlNode): string =>
   textSampleOf(node, Number.POSITIVE_INFINITY);
 
-/** 空白归一：连续空白（含换行/制表/全角空格/NBSP）压成单空格，首尾 trim。 */
+/** Whitespace normalization: runs of whitespace (including newlines/tabs/full-width spaces/NBSP) collapse to a single space, with trim at both ends. */
 export const normalizeWhitespace = (text: string): string => text.replace(/\s+/gu, " ").trim();

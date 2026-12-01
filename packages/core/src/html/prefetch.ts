@@ -1,7 +1,8 @@
-// 这层管：联网关时从**下发字节**里精确摘掉 `<link rel="dns-prefetch|preconnect|prefetch|
-// prerender|modulepreload">` 这类预取/预连接提示——CSP 管不到资源提示，它们照样让
-// 外来文档向外部主机发出 DNS/TCP 探测。删的是字符串区间（parse5 源码位置），不是序列化，
-// 落盘文件一个字节不动。
+// This layer owns: with networking off, precisely removing prefetch/preconnect hints like
+// `<link rel="dns-prefetch|preconnect|prefetch|prerender|modulepreload">` from the **served bytes** —
+// CSP can't govern resource hints and they still let a foreign document send DNS/TCP probes to
+// external hosts. Removal works on string ranges (parse5 source locations), not serialization;
+// the on-disk file doesn't change by one byte.
 
 import { attributeOf } from "../model/attrs";
 import type { HtmlElementNode, HtmlNode } from "./constants";
@@ -18,8 +19,9 @@ const PREFETCH_RELS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * `<link>` 的 `rel` 是空格分隔 token 列表（大小写不敏感）：命中任一会话 token 即删整元素。
- * 反向白名单（只删"整 rel 都预取"的）会漏 `rel="preconnect stylesheet"` 这种混合写法。
+ * A `<link>`'s `rel` is a space-separated token list (case-insensitive): any listed token hit
+ * deletes the whole element. An inverse whitelist (only removing rels that are *all* prefetch)
+ * would miss mixed spellings like `rel="preconnect stylesheet"`.
  */
 const hasPrefetchRel = (node: HtmlElementNode): boolean => {
   if (node.tag !== "link") return false;
@@ -39,7 +41,7 @@ const prefetchSpansOf = (root: HtmlNode): readonly { start: number; end: number 
       if (node.kind === "element" && hasPrefetchRel(node)) {
         const span = spanOf(node);
         if (span.end > span.start) spans.push({ start: span.start, end: span.end });
-        // <link> 是 void 元素不会有子树，但删掉后其子节点位置已失效，不必再下去。
+        // <link> is a void element with no subtree, but once deleted its children's positions are stale — no need to descend.
         continue;
       }
       for (const child of node.children) stack.push(child);
@@ -49,8 +51,9 @@ const prefetchSpansOf = (root: HtmlNode): readonly { start: number; end: number 
 };
 
 /**
- * 返回去掉全部预取 `<link>` 后的 HTML；没有命中时原样返回（同一字符串，调用方可复用）。
- * 从后往前删区间：先删后面的，前面的 offset 不失效。
+ * Returns the HTML with every prefetch `<link>` removed; when nothing matches the input is returned
+ * as-is (the same string, callers may reuse). Ranges are deleted back-to-front: removing the later
+ * ones first keeps earlier offsets valid.
  */
 export const stripPrefetchLinks = (html: string): string => {
   const { root } = parseHtml(html, { locations: true });

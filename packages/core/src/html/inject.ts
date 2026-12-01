@@ -1,4 +1,4 @@
-// 这层管：给 `<article>` 内的块级元素分配稳定 `data-hr-id`；不解析、不序列化、不改入参。
+// This layer: assigns stable `data-hr-id` to block-level elements inside `<article>`; no parsing, no serialization, no mutation of inputs.
 
 import {
   ADDRESSABLE_TAGS,
@@ -25,16 +25,17 @@ export interface InjectedNodeIds {
 
 const TEXT_SAMPLE_LENGTH = 64;
 
-/** 注入目标：最外层 `<article>` 自身，以及 article 内的可寻址元素（嵌套 article 不另注入）。 */
+/** Injection targets: the outermost `<article>` itself, plus addressable elements inside the article (nested articles aren't injected separately). */
 const isInjectionTarget = (node: HtmlElementNode, insideArticle: boolean): boolean =>
   node.tag === ARTICLE_TAG ? !insideArticle : insideArticle && ADDRESSABLE_TAGS.has(node.tag);
 
 /**
- * 最多取 64 个字符；只按这个前缀算 ID，不看子树第 65 个字符之后。
- * 前缀由 `textSamplesOf` 一次算满全树（逐个 `textSampleOf` 在深嵌套下是 O(n²)），这里只做空白归一。
+ * Take at most 64 characters; the ID is computed from this prefix alone, ignoring anything past the 65th
+ * character of the subtree. The prefix is computed for the whole tree in one pass by `textSamplesOf`
+ * (calling `textSampleOf` per node is O(n²) under deep nesting); here we only normalize whitespace.
  */
 const seedText = (node: HtmlNode, state: WalkState): string => {
-  // `textSamplesOf` 的后序遍历给全树每个节点都写前缀（html/text.ts），`get` 必命中；`?? ""` 只是签名。
+  // `textSamplesOf`'s post-order traversal writes a prefix for every node of the tree (html/text.ts), so `get` always hits; `?? ""` is just the signature.
   /* v8 ignore next */
   const sample = state.samples.get(node) ?? "";
   return sample.replace(/\s+/gu, " ").trim();
@@ -44,11 +45,11 @@ interface AssignContext {
   readonly used: Set<string>;
   readonly injected: string[];
   readonly diagnostics: Diagnostic[];
-  /** 全文合法 id 的出现次数：判"重复 id 只保留第一个"用。 */
+  /** Occurrence count of each legal id in the whole document: used to decide "keep only the first of duplicate ids". */
   readonly idCounts: ReadonlyMap<string, number>;
-  /** 已经原样留下的重复 id：第二次遇到它才重分配（先序，先到先得）。 */
+  /** Duplicate ids already kept as-is: only the second occurrence gets reassigned (pre-order, first come first served). */
   readonly kept: Set<string>;
-  /** `replace` 的片段根要继承的目标 id：id 归产品所有，片段自己算出来的不算数。 */
+  /** The target id that a `replace` fragment root should inherit: ids belong to the product; what the fragment computes itself doesn't count. */
   readonly rootId: string | undefined;
 }
 
@@ -56,15 +57,16 @@ interface WalkState {
   readonly stack: Task[];
   readonly path: string[];
   readonly context: AssignContext;
-  /** 每个节点的文本前缀：`seedOf` 要用，一次算满全树（见 `textSamplesOf`）。 */
+  /** Text prefix of each node: needed by `seedOf`, computed for the whole tree in one pass (see `textSamplesOf`). */
   readonly samples: ReadonlyMap<HtmlNode, string>;
-  /** 祖先路径的滚动摘要：只带一个数走，避免每层元素都去拼整条路径（那是 O(n²)）。 */
+  /** Rolling digest of the ancestor path: carry a single number along, avoiding each element level re-joining the whole path (that's O(n²)). */
   digest: number;
 }
 
 /**
- * 种子 = 标签 + 同标签兄弟序号 + 归一化文本前缀 + 祖先路径摘要。
- * 路径摘要用续算的 FNV 值而不是整串祖先路径：深度不再进入单次成本。
+ * Seed = tag + same-tag sibling ordinal + normalized text prefix + ancestor-path digest.
+ * The path digest uses a continued FNV value rather than the full ancestor-path string: depth no longer
+ * enters the per-node cost.
  */
 const seedOf = (
   node: HtmlElementNode,
@@ -74,8 +76,9 @@ const seedOf = (
 ): string => [node.tag, String(siblingIndex), text, digest.toString(16)].join("\u0000");
 
 /**
- * 显式 id 能不能原样留下：格式合法**且**（全文只出现一次，或是重复 id 里的第一个）。
- * 先序遍历保证“第一个”就是文档里第一个——其余重分配。
+ * Whether an explicit id can be kept as-is: the format is legal **and** (it occurs only once in the document,
+ * or it's the first among duplicate ids). Pre-order traversal guarantees "first" is literally the first in
+ * the document — the rest get reassigned.
  */
 const isKeepableId = (id: string, state: WalkState): boolean =>
   HR_ID_PATTERN.test(id) && (state.context.idCounts.get(id) === 1 || !state.context.kept.has(id));
@@ -105,7 +108,7 @@ const assignId = (
       message: duplicated
         ? `重复的 data-hr-id="${existing}"（只保留第一个），已改名为 ${id}`
         : `data-hr-id="${existing}" 不合法（应为 ${HR_ID_PATTERN.source}），已改写为 ${id}`,
-      // 路径串只在真要发诊断时拼：正常文档一个诊断都没有，不该为它付遍历成本。
+      // The path string is only joined when actually emitting a diagnostic: a normal document has no diagnostics and shouldn't pay traversal cost for it.
       path: joinPath(state.path.join(">"), pathSegment(node.tag, entry.childIndex)),
     });
   }
@@ -119,14 +122,14 @@ type Task =
       readonly sink: Sink;
       readonly insideArticle: boolean;
       readonly siblingIndex: number;
-      /** 父 `children` 里的原始下标，诊断路径用。 */
+      /** Original index in the parent's `children`, for diagnostic paths. */
       readonly childIndex: number;
-      /** 父节点的路径摘要；进入节点时再续算自己的。 */
+      /** The parent node's path digest; the node's own is continued on entry. */
       readonly parentDigest: number;
     }
   | { readonly kind: "exit"; readonly parentDigest: number };
 
-/** 子节点收集口：普通情况用数组；根节点用一个回写变量，省掉“根节点是否存在”的死分支。 */
+/** Child collection point: an array in the normal case; the root uses a write-back variable, eliminating the dead "does the root exist" branch. */
 interface Sink {
   readonly push: (node: HtmlNode) => void;
 }
@@ -156,8 +159,9 @@ const openChildren = (
 };
 
 /**
- * 这个节点写不写 id：根任务（`childIndex === -1`）只可能是遍历起点，`replace` 给它的目标 id
- * 优先于"按片段内容再算一个"——id 归产品所有，换内容不该换锚点。
+ * Whether this node gets an id written: a root task (`childIndex === -1`) can only be the traversal start,
+ * and the target id `replace` gives it takes priority over "recompute one from fragment content" — ids
+ * belong to the product; changing content must not change the anchor.
  */
 const idOf = (
   task: Extract<Task, { kind: "enter" }>,
@@ -201,29 +205,31 @@ const enterNode = (task: Extract<Task, { kind: "enter" }>, state: WalkState): vo
 };
 
 /**
- * `reserved` 是调用方已知占用的 ID（如补丁片段要避开整篇文档已有 ID）；`insideArticle` 用于把
- * 片段本身当作注入根。两者都只在 patch 路径上出现，默认值与普通注入路径逐字一致。
- * `rootSeed` 同属 patch 路径：给了它，片段根就按它在文档里的原位置复算 ID（`replace` 的锚点保持）。
+ * `reserved` holds IDs the caller already knows are taken (e.g. a patch fragment must avoid IDs already in
+ * the whole document); `insideArticle` treats the fragment itself as the injection root. Both only appear
+ * on the patch path; the defaults are verbatim-identical to the normal injection path.
+ * `rootSeed` also belongs to the patch path: given it, the fragment root recomputes its ID by its original
+ * position in the document (`replace`'s anchor is preserved).
  */
-/** 一次注入遍历的启动状态：`result()` 取遍历后写回的根（外壳层可能被替换）。 */
+/** Start state of one injection traversal: `result()` takes the root written back after traversal (the shell level may be replaced). */
 interface Walk {
   readonly state: WalkState;
   readonly result: () => HtmlNode;
 }
 
-/** 注入选项：`reserved`/`insideArticle`/`rootSeed`/`rootId` 只在 patch 路径出现，缺省与普通注入逐字一致。 */
+/** Injection options: `reserved`/`insideArticle`/`rootSeed`/`rootId` only appear on the patch path; defaults are verbatim-identical to normal injection. */
 interface InjectOptions {
-  /** 调用方已知占用的 ID（如补丁片段要避开整篇文档已有 ID）。 */
+  /** IDs the caller already knows are taken (e.g. a patch fragment must avoid IDs already in the whole document). */
   readonly reserved?: readonly string[];
-  /** 把片段自身当作注入根。 */
+  /** Treat the fragment itself as the injection root. */
   readonly insideArticle?: boolean;
-  /** 片段根在文档里的原位置：给了它就按原位置复算 ID。 */
+  /** The fragment root's original position in the document: given it, the ID is recomputed by that position. */
   readonly rootSeed?: InjectSeed | undefined;
-  /** `replace` 的新根直接继承目标 id（id 归产品所有，不跟内容重算）。 */
+  /** `replace`'s new root directly inherits the target id (ids belong to the product, not recomputed from content). */
   readonly rootId?: string | undefined;
 }
 
-/** 遍历起点：`used` 预置全文已有 id（含重复的，重分配时不能再撞上），`kept` 记录已保留的重复 id。 */
+/** Traversal start: `used` is preset with all ids already in the document (including duplicates, which reassignment must not collide with); `kept` records already-kept duplicate ids. */
 const assignContextOf = (parsed: ParsedHtml, options: InjectOptions): AssignContext => {
   const idCounts = collectValidIdCounts(parsed.root);
   return {

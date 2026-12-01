@@ -1,11 +1,12 @@
-// 这层管：文档里有没有 `<article>`（"这是不是一篇文档"的最小判据）；不建模型、不改入参。
+// This layer owns: whether the document contains an `<article>` (the minimal "is this a document" test); it builds no model and mutates no input.
 
 import { ARTICLE_TAG, type HtmlNode, type ParsedHtml } from "./constants";
 import { drainStack } from "./stack";
 
 /**
- * 只看标签，不看 id 也不看结构：`<article>` 在但缺 `data-hr-id` 与"根本不是文档"是两件事，
- * 前者一条命令能修（`hr normalize`），后者修不了。
+ * Only the tag is checked, not id or structure: an `<article>` present but missing `data-hr-id`
+ * and "not a document at all" are two different things — the former is fixable with one command
+ * (`hr normalize`), the latter is not.
  */
 export const hasArticle = (parsed: ParsedHtml): boolean => {
   const stack: HtmlNode[] = [parsed.root];

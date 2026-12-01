@@ -1,9 +1,10 @@
-// 这层管：本层的词表与数据模型（元素/组件/属性/诊断码 + HTML 树与诊断类型）；不含逻辑。
-// 类型与常量放同一文件：v8 对纯类型模块记 0% 覆盖，perFile 100% 门禁下单独的类型文件永远不可达。
+// This layer owns: this layer's vocabulary and data model (element/component/attribute/diagnostic codes + HTML tree and diagnostic types); no logic.
+// Types and constants share one file: v8 reports 0% coverage for pure-type modules, so a standalone type file is unreachable under the perFile 100% gate.
 
 /**
- * `data-hr-component` 的合法取值词表（语义组件）；`media-card` 是后加的（音视频统一外壳）。
- * 每个取值的结构规约在 `layout/components.ts`，两边必须一一对应。
+ * The vocabulary of legal `data-hr-component` values (semantic components); `media-card` was added
+ * later (a unified audio/video wrapper). Each value's structure spec lives in `layout/components.ts`;
+ * the two sides must match one-to-one.
  */
 export const COMPONENT_WHITELIST: readonly string[] = [
   "kpi-bento",
@@ -16,12 +17,14 @@ export const COMPONENT_WHITELIST: readonly string[] = [
   "media-card",
 ];
 
-/** 文档容器标签：模型根、注入目标的锚点（`<article>` 自身也注入）。 */
+/** The document container tag: model root and the anchor of injection targets (`<article>` itself gets injected too). */
 export const ARTICLE_TAG = "article";
 
 /**
- * 内容模型口径的块级标签：只回答"派生文档模型时这个元素是不是块级"，不回答"能不能被寻址/当 patch 目标"。
- * 寻址面比它宽（`div`、表格内部都要能被批注和 patch 命中），见 `ADDRESSABLE_TAGS`。
+ * Block-level tags in the content-model sense: only answers "is this element block-level when
+ * deriving the document model", not "can it be addressed / serve as a patch target". The
+ * addressable surface is wider (`div` and table internals must be reachable by annotations and
+ * patch) — see `ADDRESSABLE_TAGS`.
  */
 export const BLOCK_TAGS: ReadonlySet<string> = new Set([
   "section",
@@ -43,12 +46,17 @@ export const BLOCK_TAGS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * 可寻址集合：`hr normalize` 会给这些元素分配 `data-hr-id`，因此也是 `read`/`patch`/批注的可达面。
- * = 内容模型块级（`BLOCK_TAGS`）∪ 常见块级容器 ∪ 表格结构。
+ * The addressable set: `hr normalize` assigns `data-hr-id` to these elements, so this is also the
+ * surface reachable by `read`/`patch`/annotations.
+ * = content-model block tags (`BLOCK_TAGS`) ∪ common block containers ∪ table structures.
  *
- * 与 `BLOCK_TAGS` 的关系（三者不是同一个集合，别合并）：`BLOCK_TAGS` 管内容模型投影，本集合管"有没有 id"，
- * `PATCHABLE_TAGS` 管"能不能被改"。加了一个块级容器却忘了加在这里，症状就是它拿不到 id、批注无处可挂。
- * `<article>` 放在这里是为了让 `PATCHABLE_TAGS` 能按 id 命中 `<article>`；最外层/嵌套 article 的注入判定由 `html/inject.ts:39` 的 tag 分支直接做（tag 为 article 时走第一分支，本集合的 has("article") 不被求值）。
+ * Relationship to `BLOCK_TAGS` (the three are not the same set — don't merge): `BLOCK_TAGS` governs
+ * the content-model projection, this set governs "does it get an id", and `PATCHABLE_TAGS` governs
+ * "can it be modified". Adding a block container but forgetting to add it here shows up as: it gets
+ * no id and annotations have nothing to attach to.
+ * `<article>` sits here so `PATCHABLE_TAGS` can hit `<article>` by id; the outermost/nested article
+ * injection decision is made directly by the tag branch at `html/inject.ts:39` (when the tag is
+ * article it takes the first branch, and this set's `has("article")` is never evaluated).
  */
 export const ADDRESSABLE_TAGS: ReadonlySet<string> = new Set([
   ...BLOCK_TAGS,
@@ -73,14 +81,18 @@ export const ADDRESSABLE_TAGS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * 可作 `hr patch` 目标的标签：默认与 `ADDRESSABLE_TAGS` 同集（能拿到 id 的都能被改）。
- * "可寻址但不可作目标"只能在这里表达（从集合里减掉 + 写清理由），不许在 `isPatchableTarget` 里加 if 链。
- * 当前例外为空：目标里面能装什么由 `ops/patch-node/content.ts` 的内容模型判，与"能不能当目标"正交。
+ * Tags that may serve as an `hr patch` target: defaults to the same set as `ADDRESSABLE_TAGS`
+ * (anything that can hold an id can be modified).
+ * "Addressable but not a valid target" can only be expressed here (subtract from the set + give the
+ * reason) — do not add an if-chain in `isPatchableTarget`.
+ * Currently the exception list is empty: what a target may contain is judged by the content model in
+ * `ops/patch-node/content.ts`, which is orthogonal to "can it be a target".
  */
-// 独立实例（不是 `ADDRESSABLE_TAGS` 的别名）：两套口径要能分开演进，减项不许传染寻址面。
+// A standalone instance (not an alias of `ADDRESSABLE_TAGS`): the two conventions must evolve
+// separately, and removals must not bleed into the addressable surface.
 export const PATCHABLE_TAGS: ReadonlySet<string> = new Set(ADDRESSABLE_TAGS);
 
-/** 内容不解析字符引用、也不解析标签的元素：序列化时原样输出，绝不转义。 */
+/** Elements whose content parses neither character references nor tags: serialize verbatim, never escaped. */
 export const RAW_TEXT_TAGS: ReadonlySet<string> = new Set([
   "script",
   "style",
@@ -90,10 +102,10 @@ export const RAW_TEXT_TAGS: ReadonlySet<string> = new Set([
   "noframes",
 ]);
 
-/** 内容是文本但字符引用仍会解析（RCDATA）：序列化按普通文本转义，否则会掉 `&amp;`。 */
+/** Elements whose content is text but character references still parse (RCDATA): serialize with normal text escaping, otherwise `&amp;` is lost. */
 export const RCDATA_TAGS: ReadonlySet<string> = new Set(["textarea", "title"]);
 
-/** HTML 规范的空元素：没有闭合标签，序列化必须自闭合。 */
+/** HTML-spec void elements: no closing tag, must serialize self-closed. */
 export const VOID_TAGS: ReadonlySet<string> = new Set([
   "area",
   "base",
@@ -114,13 +126,14 @@ export const COMPONENT_ATTRIBUTE = "data-hr-component";
 export const HR_ID_ATTRIBUTE = "data-hr-id";
 export const META_SCRIPT_ID = "hr-meta";
 
-/** 合法 `data-hr-id`：字母打头，余下字母/数字/`_`/`-`，总长 ≤ 64。 */
+/** A valid `data-hr-id`: starts with a letter, then letters/digits/`_`/`-`, total length ≤ 64. */
 export const HR_ID_PATTERN = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 
 /**
- * 开局这些块级标签时 `<p>` 的隐式结束（HTML5 “in body” 插入模式）：
- * parse5 只在 no-quirks 下把 `<table>` 移出 `<p>`，quirks 文档（无 doctype）会把 `p > table` 整棵留下来，
- * 那种树会被后续内容模型判为非法。收尾按本集合统一补隐式结束。
+ * Tags whose opening implicitly closes `<p>` (HTML5 "in body" insertion mode):
+ * parse5 only moves `<table>` out of `<p>` in no-quirks mode; quirks documents (no doctype) keep a
+ * whole `p > table` tree, which later content-model checks reject as illegal. Closing follows this
+ * set uniformly to supply the implicit ends.
  */
 export const P_CLOSING_TAGS: ReadonlySet<string> = new Set([
   "p",
@@ -150,7 +163,7 @@ export const P_CLOSING_TAGS: ReadonlySet<string> = new Set([
   "address",
 ]);
 
-/** ---------------------------- 数据模型 ---------------------------- */
+/** ---------------------------- Data model ---------------------------- */
 
 export type HtmlAttribute = readonly [name: string, value: string];
 
@@ -159,7 +172,7 @@ interface HtmlDocumentNode {
   readonly children: readonly HtmlNode[];
 }
 
-/** doctype 保留 public/system 标识，否则往返会把带标识的文档降级成 `<!DOCTYPE html>`。 */
+/** The doctype keeps its public/system identifiers, otherwise round-tripping demotes an identified document to `<!DOCTYPE html>`. */
 export interface HtmlDoctypeNode {
   readonly kind: "doctype";
   readonly name: string;
@@ -167,16 +180,16 @@ export interface HtmlDoctypeNode {
   readonly systemId: string;
 }
 
-/** attrs 保序且允许重名（重名诊断由解析层发，树不偷偷去重）。 */
-/** 元素在**原始输入字符串**中的区间（仅 `locations: true` 时填充）：区间拼接只碰这三段边界。 */
+/** attrs keep their order and allow duplicate names (the duplicate-name diagnostic comes from the parse layer; the tree doesn't dedupe silently). */
+/** The element's range in the **original input string** (filled only under `locations: true`): range splicing only touches these three boundaries. */
 export interface SourceSpan {
-  /** `<p` 的起始 offset。 */
+  /** Start offset of `<p`. */
   readonly start: number;
-  /** `</p>` 之后的 offset（含结束标签）。 */
+  /** Offset after `</p>` (includes the end tag). */
   readonly end: number;
-  /** 开始标签末尾，即子节点区域的起点。 */
+  /** End of the start tag, i.e. the start of the children region. */
   readonly innerStart: number;
-  /** 结束标签起点，即子节点区域的终点；无结束标签时等于 `end`。 */
+  /** Start of the end tag, i.e. the end of the children region; equals `end` when there is no end tag. */
   readonly innerEnd: number;
 }
 
@@ -185,7 +198,7 @@ export interface HtmlElementNode {
   readonly tag: string;
   readonly attrs: readonly HtmlAttribute[];
   readonly children: readonly HtmlNode[];
-  /** 隐含生成的骨架元素没有源码位置，`parseHtml` 在 locations 模式下给零宽区间。 */
+  /** Implicitly generated skeleton elements have no source location; `parseHtml` gives a zero-width range under locations mode. */
   readonly span?: SourceSpan;
 }
 
@@ -234,7 +247,7 @@ export type DiagnosticCode =
   | "ambiguous_selector"
   | "stripped_shell"
   | "truncated_output"
-  // 排版约束（`layout/check.ts`）：组件根标签不对 / 组件结构不全 / 内联 style
+  // Layout constraints (`layout/check.ts`): wrong component root tag / incomplete component structure / inline style
   | "component_root"
   | "component_shape"
   | "inline_style";
@@ -242,8 +255,9 @@ export type DiagnosticCode =
 export type DiagnosticSeverity = "error" | "warning";
 
 /**
- * 按码定级：错嵌套是结构被外力改写（后续语义层必须知道），未闭合多由容错解析吸收。
- * 分档表放这里，避免各处自己写 `severity: "warning"` 让 `"error"` 成为死值。
+ * Severity per code: misnesting means structure was rewritten by an outside force (later semantic
+ * layers must know); most unclosed tags are absorbed by error-tolerant parsing. The tier table lives
+ * here so no site writes `severity: "warning"` itself and leaves `"error"` a dead value.
  */
 export const DIAGNOSTIC_SEVERITY: Readonly<Record<DiagnosticCode, DiagnosticSeverity>> = {
   unclosed_tag: "warning",
@@ -275,7 +289,7 @@ export interface Diagnostic {
   readonly code: DiagnosticCode;
   readonly severity: DiagnosticSeverity;
   readonly message: string;
-  /** 节点定位串（`article[0]>section[1]>p[2]`）；解析器级错误没有定位。 */
+  /** Node locator string (`article[0]>section[1]>p[2]`); parser-level errors have no location. */
   readonly path?: string;
 }
 

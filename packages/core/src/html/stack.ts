@@ -1,8 +1,9 @@
-// 这层管：LIFO 栈的遍历写法；不知道栈里装什么，也不改变遍历顺序。
+// This layer owns: the LIFO stack traversal idiom; it doesn't know what the stack holds and doesn't change traversal order.
 
 /**
- * 边遍历边 push 的栈遍历。用 `for` 条件而不是 `while (stack.length > 0) { pop(); if (x === undefined) break; }`：
- * 后者那个 `break` 永远不可达，覆盖率上是死分支，也会骗人以为"有防御"。
+ * Stack traversal that pushes while iterating. A `for` condition rather than
+ * `while (stack.length > 0) { pop(); if (x === undefined) break; }`: in the latter that `break`
+ * is unreachable — a dead branch for coverage, and it lies about there being a defense.
  */
 export function* drainStack<T>(stack: T[]): Generator<T> {
   for (let item = stack.pop(); item !== undefined; item = stack.pop()) {
