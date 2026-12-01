@@ -106,18 +106,18 @@ const snapshotOf = (
   };
 };
 
-const emitSelection = (env: AnnotatorEnv): void => {
+const emitSelection = (env: AnnotatorEnv, postOnce: (message: Record<string, unknown>) => void): void => {
   try {
     if (env.body === null) return;
     const map = domBodyMapOf(env.body);
     const snapshot = snapshotOf(env, map);
     if (snapshot === "empty") {
-      env.post({ type: "hr-annotator/selection-cleared" });
+      postOnce({ type: "hr-annotator/selection-cleared" });
       return;
     }
     if (snapshot === undefined) return;
     if (snapshot.tooLong) {
-      env.post({ type: "hr-annotator/selection-too-long" });
+      postOnce({ type: "hr-annotator/selection-too-long" });
       return;
     }
     const message: Record<string, unknown> = {
@@ -127,7 +127,7 @@ const emitSelection = (env: AnnotatorEnv): void => {
       rect: rectPayload(snapshot.rect),
     };
     if (snapshot.selector !== undefined) message["selector"] = snapshot.selector;
-    env.post(message);
+    postOnce(message);
   } catch {
     // A poisoned capture must degrade silently — never throw through the page's stack.
   }
@@ -235,13 +235,27 @@ export const runAnnotator = (env: AnnotatorEnv): void => {
   const applied: AppliedTable = { byId: new Map(), list: [] };
   installStyles(env);
 
+  // Identical consecutive emits post once: the host treats every selection
+  // message as a fresh intent (it resets the draft), so a duplicate would only
+  // re-show a cancelled popover or wipe a note mid-typing. Any different
+  // message in between — cleared, too-long, another anchor — re-arms it.
+  let lastEmit = "";
+  const postOnce = (message: Record<string, unknown>): void => {
+    const key = JSON.stringify(message);
+    if (key === lastEmit) return;
+    lastEmit = key;
+    env.post(message);
+  };
+
   let scheduled = false;
+  let ticket = 0;
   const queueSelection = (): void => {
     if (scheduled) return;
     scheduled = true;
+    const mine = ++ticket;
     const flush = (): void => {
       scheduled = false;
-      emitSelection(env);
+      if (mine === ticket) emitSelection(env, postOnce);
     };
     if (env.raf === undefined) flush();
     else env.raf(flush);
@@ -250,8 +264,15 @@ export const runAnnotator = (env: AnnotatorEnv): void => {
   env.onDocument("selectionchange", () => {
     queueSelection();
   });
+  // The selection is complete at mouseup, so the emit posts in the event's own
+  // task: a throttled or non-intersecting frame can starve rAF for seconds and
+  // the popover would never open. Bumping the ticket supersedes a still-queued
+  // coalesced flush — its late emit would post a stale selection that resets
+  // the widget's draft mid-typing.
   env.onDocument("mouseup", () => {
-    queueSelection();
+    ticket += 1;
+    scheduled = false;
+    emitSelection(env, postOnce);
   });
   env.onDocument("click", (event) => {
     if (typeof event.clientX !== "number" || typeof event.clientY !== "number") return;
