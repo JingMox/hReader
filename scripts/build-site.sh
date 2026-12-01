@@ -27,8 +27,18 @@ if [ "${1:-}" = "--shots" ]; then
     echo "build-site: Google Chrome not found; skipping screenshots" >&2
     exit 1
   fi
+  # A scratch HOME leaves Chrome hanging on exit until its teardown watchdog fires: pin HOME to
+  # the passwd home (getpwuid via ~user expansion, not the env) and give it a throwaway profile.
+  profile="$(mktemp -d)"
+  trap 'rm -rf "$profile"' EXIT
+  home="$(eval "echo ~$(id -un)")"
+  if [ -n "$home" ]; then
+    export HOME="$home"
+  fi
   "$chrome" --headless=new --hide-scrollbars --force-device-scale-factor=1 \
-    --allow-file-access-from-files --window-size=1800,1320 \
+    --allow-file-access-from-files --window-size=1800,1320 --user-data-dir="$profile" \
     --screenshot="$root/site/img/compare.png" "file://$root/site/compare/index.html" >/dev/null 2>&1
+  rm -rf "$profile"
+  trap - EXIT
   echo "build-site: site/img/compare.png updated"
 fi

@@ -6,8 +6,8 @@
 // 0 — a silent skip would fake a pass. CI that must really run sets `CHROME_BIN` explicitly.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 
 import { skipLineOf, skipReasonOf } from "../packages/cli/src/commands/print-skip.ts";
@@ -73,22 +73,49 @@ const printableHtmlOf = (dir: string): string => {
   return readFileSync(join(dir, "print.html"), "utf8");
 };
 
+/** Same contract as `chromeHomeOf` in packages/cli/src/chrome/process.ts: the Chrome child's
+ *  `HOME` is the passwd home, never the inherited `$HOME` — a scratch HOME leaves the browser's
+ *  machine-state bootstrap (`~/Library`, keychain) stuck, and teardown only ends when Chrome's
+ *  watchdog kills it. `userInfo()` goes through getpwuid; where no entry exists (scratch images)
+ *  the ambient `HOME` is left alone. */
+const passwdHomeOf = (): string | undefined => {
+  try {
+    return userInfo().homedir;
+  } catch {
+    return undefined;
+  }
+};
+
 const pdfOf = (html: string, dir: string, name = "print"): Buffer => {
   const htmlPath = join(dir, `${name}.html`);
   const pdfPath = join(dir, `${name}.pdf`);
   writeFileSync(htmlPath, html);
-  execFileSync(
-    chromeOf(),
-    [
-      "--headless=new",
-      "--disable-gpu",
-      "--no-sandbox",
-      "--no-pdf-header-footer",
-      `--print-to-pdf=${pdfPath}`,
-      `file://${htmlPath}`,
-    ],
-    { stdio: "pipe", timeout: 60_000 },
-  );
+  // Under a scratch HOME, Chrome finishes the print but hangs on exit until its teardown watchdog
+  // kills it (exit 2): pin HOME and give it a fresh --user-data-dir so nothing about the profile
+  // or machine state depends on the inherited home. Deleted in `finally`, failure included.
+  const profile = mkdtempSync(join(tmpdir(), "hr-e2e-profile-"));
+  const home = passwdHomeOf();
+  try {
+    execFileSync(
+      chromeOf(),
+      [
+        "--headless=new",
+        "--disable-gpu",
+        "--no-sandbox",
+        `--user-data-dir=${profile}`,
+        "--no-pdf-header-footer",
+        `--print-to-pdf=${pdfPath}`,
+        `file://${htmlPath}`,
+      ],
+      {
+        stdio: "pipe",
+        timeout: 60_000,
+        env: { ...process.env, ...(home === undefined ? {} : { HOME: home }) },
+      },
+    );
+  } finally {
+    rmSync(profile, { recursive: true, force: true });
+  }
   return readFileSync(pdfPath);
 };
 

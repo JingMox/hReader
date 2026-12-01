@@ -9,8 +9,8 @@
 // script's scope; verified here is the half the attribute layer can promise.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 
 import { skipLineOf, skipReasonOf } from "../packages/cli/src/commands/print-skip.ts";
@@ -37,6 +37,19 @@ const chromeOf = (): string => {
     process.exit(0);
   }
   return env["CHROME_BIN"] ?? "";
+};
+
+/** Same contract as `chromeHomeOf` in packages/cli/src/chrome/process.ts: the Chrome child's
+ *  `HOME` is the passwd home, never the inherited `$HOME` — a scratch HOME leaves the browser's
+ *  machine-state bootstrap (`~/Library`, keychain) stuck, and teardown only ends when Chrome's
+ *  watchdog kills it. `userInfo()` goes through getpwuid; where no entry exists (scratch images)
+ *  the ambient `HOME` is left alone. */
+const passwdHomeOf = (): string | undefined => {
+  try {
+    return userInfo().homedir;
+  } catch {
+    return undefined;
+  }
 };
 
 /** Attack script: each attack's result goes into `results`, finally postMessage'd back to the
@@ -118,18 +131,36 @@ const main = (): void => {
   const htmlPath = join(dir, "fixture.html");
   writeFileSync(htmlPath, FIXTURE);
 
-  const dom = execFileSync(
-    chrome,
-    [
-      "--headless=new",
-      "--disable-gpu",
-      "--no-sandbox",
-      "--virtual-time-budget=8000",
-      `--dump-dom`,
-      `file://${htmlPath}`,
-    ],
-    { stdio: "pipe", timeout: 60_000, encoding: "utf8", maxBuffer: 8 * 1024 * 1024 },
-  );
+  // Same scratch-HOME hazard as print-e2e: Chrome finishes the dump but hangs on exit until its
+  // teardown watchdog kills it. Pin HOME to the passwd home (same contract as chromeHomeOf in
+  // packages/cli/src/chrome/process.ts) and hand it a fresh --user-data-dir; removed in
+  // `finally`, failure included.
+  const profile = mkdtempSync(join(tmpdir(), "hr-e2e-profile-"));
+  const home = passwdHomeOf();
+  let dom: string;
+  try {
+    dom = execFileSync(
+      chrome,
+      [
+        "--headless=new",
+        "--disable-gpu",
+        "--no-sandbox",
+        `--user-data-dir=${profile}`,
+        "--virtual-time-budget=8000",
+        `--dump-dom`,
+        `file://${htmlPath}`,
+      ],
+      {
+        stdio: "pipe",
+        timeout: 60_000,
+        encoding: "utf8",
+        maxBuffer: 8 * 1024 * 1024,
+        env: { ...process.env, ...(home === undefined ? {} : { HOME: home }) },
+      },
+    );
+  } finally {
+    rmSync(profile, { recursive: true, force: true });
+  }
 
   // Circumstantial evidence of pierced top navigation: the whole page is replaced by about:blank, marker included.
   check(
