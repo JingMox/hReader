@@ -214,7 +214,9 @@ describe("browserHostStatus", () => {
   });
 
   it("should fail closed on a manifest that cannot be parsed or is not an object", async () => {
-    for (const body of ["{corrupt", "[1,2]", '"just a string"', "{}"]) {
+    // `null` parses fine yet is not a record — dropping the null conjunct in
+    // manifestInstalled/launcherOkOf would throw instead of answering false.
+    for (const body of ["{corrupt", "[1,2]", '"just a string"', "null", "{}"]) {
       const fake = fakeFs({ [`${CHROME_DIR}/${MANIFEST_FILE}`]: body });
       fake.state.files.set(LAUNCHER, bytes("x"));
       const status = await browserHostStatus(
