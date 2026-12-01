@@ -1,13 +1,13 @@
-// 这层管：包的公开面（`src/index.ts`）——导出集合是契约，少一个都算破坏。
-// 断言一律钉**具名集合**，不钉数目：数目涨了只能告诉你"变了多少"，说不出"变的是什么"；
-// 具名集合增删任何一个都会红，且红的时候直接读出名字。
+// This layer tests: the package's public surface (`src/index.ts`) — the export set is a contract; one missing is breakage.
+// Assertions pin the **named set**, not the count: a changed count only says "how many changed", not "what changed";
+// any add/remove in the named set goes red, and the red output reads the names directly.
 
 import { describe, expect, it } from "vitest";
 
 import * as publicApi from "../src/index.ts";
 
-/** 公共面导出的具名清单（`src/index.ts` 的 `export` 语句逐条对应）。
- *  新增导出 = 声称"配对侧要用它"：在这里加名字，并在下面补一条 `toBeTypeOf` 检查具体形状。 */
+/** Named list of public-surface exports (one-to-one with `src/index.ts`'s `export` statements).
+ *  Adding an export = claiming "the pairing side needs it": add the name here and a `toBeTypeOf` check for its shape below. */
 const PUBLIC_SURFACE: readonly string[] = [
   "REQUIRED_ANCHORS",
   "boot",
@@ -20,9 +20,9 @@ const PUBLIC_SURFACE: readonly string[] = [
   "reduce",
 ];
 
-/** 模板锚点清单的具名快照（`src/anchors.ts` 的 `REQUIRED_ANCHORS`）。
- *  锚点少一个，`boot` 会在状态栏可见地失败——所以这份清单就是"UI 必须存在的元素"契约。
- *  改模板/加交互 = 改这里；删锚点同理。 */
+/** Named snapshot of the template-anchor list (`src/anchors.ts`'s `REQUIRED_ANCHORS`).
+ *  One missing anchor and `boot` visibly fails on the statusbar — so this list is the "elements the UI must have" contract.
+ *  Changing the template / adding interactions = changing here; deleting anchors likewise. */
 const REQUIRED_ANCHOR_IDS: readonly string[] = [
   "#hr-ann-empty",
   "#hr-ann-error",
@@ -113,11 +113,11 @@ const REQUIRED_ANCHOR_IDS: readonly string[] = [
   "#hr-version",
 ];
 
-describe("index · 公共面", () => {
+describe("index · public surface", () => {
   it("should export exactly the named public surface, with every name callable as declared", () => {
     expect(Object.keys(publicApi).sort()).toEqual([...PUBLIC_SURFACE].sort());
 
-    // 逐个点名检查形状：增删一个导出上面就会红，这里保证"名字在、东西也对"。
+    // Call each name and check its shape: adding/removing an export goes red above; here we ensure "the name exists and the thing is right".
     for (const name of PUBLIC_SURFACE) {
       expect(publicApi).toHaveProperty(name);
     }

@@ -1,5 +1,5 @@
 // This layer owns the foreign-document annotation panel (annotate mode, D55):
-// three groups (待处理 / 已解决 / 找不到位置), per-card actions (reply / resolve /
+// three groups (pending / resolved / cannot locate), per-card actions (reply / resolve /
 // reopen / delete-with-confirm), click → `focus` post + selection mark, and
 // `open` → select + scroll-into-view. Annotate mode drives open/close and feeds
 // `render` with the same sidecar list that paints the highlights.

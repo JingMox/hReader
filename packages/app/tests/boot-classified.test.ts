@@ -1,5 +1,5 @@
-// 这层管：`bootDocument` 的分流契约——info 先分档，managed 走原 `boot`、
-// normalizable/foreign 走 iframe 壳（SSE 刷新、normalize 重进、destroy 三条路都钉住）。
+// This layer tests: `bootDocument`'s routing contract — info is classified first, managed takes the original `boot`,
+// normalizable/foreign take the iframe shell (SSE refresh, normalize re-entry, destroy — all three paths pinned).
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -67,7 +67,7 @@ const classifiedOf = (
 const managedInfo: DocInfo = { revision: "r1", cls: "managed" };
 const normalizableInfo: DocInfo = { revision: "r1", cls: "normalizable" };
 
-/** 外来文档生效视图的默认夹具：两维全关、逐文档模式。 */
+/** Default fixture of a foreign document's effective view: both dimensions off, per-doc mode. */
 const permsOf = (over: Partial<DocPermissions> = {}): DocPermissions => ({
   scripts: false,
   network: false,
@@ -89,7 +89,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("bootDocument · 三类分流", () => {
+describe("bootDocument · three-way routing", () => {
   it("should run the original boot path unchanged for a managed document", async () => {
     const h = harnessOf(true);
     const { deps, pageCalls } = classifiedOf(h, () => managedInfo);
@@ -97,13 +97,13 @@ describe("bootDocument · 三类分流", () => {
     const booted = await bootDocument(deps);
     await flush();
 
-    // managed 的装配事实：正文 html 注入一次、主题下拉画过、水合拉过 model、键已绑定。
+    // managed assembly facts: body html injected once, theme dropdown painted, model hydrated, keys bound.
     expect(h.fake.ops()).toContain("html");
     expect(h.fake.ops()).toContain("children");
     expect(h.fetched.model).toBe(1);
     expect(h.keysBound()).toBe(1);
     expect(pageCalls.count).toBe(1);
-    // iframe 路径的东西一个都没出现。
+    // Nothing from the iframe path appeared.
     expect(attrsOf(h, FRAME, "src")).toEqual([]);
 
     booted.destroy();
@@ -120,8 +120,8 @@ describe("bootDocument · 三类分流", () => {
     expect(attrsOf(h, FRAME, "sandbox")).toEqual([""]);
     expect(lastText(h, TEXT)).toContain("这是普通 HTML 页面，脚本和联网默认关闭");
     expect(lastText(h, `${ROOT} #hr-shortcuts`)).toBe("HTML 页面 · i 沉浸");
-    // model 系功能不接线：正文不注入、model/outline 不拉、主题不选。
-    // 键盘只绑一条（沉浸 i/Esc 与面板键共用的入口；块导航意图对空 blocks 自然空转）。
+    // model-side features are not wired: no body injection, no model/outline fetch, no theme selection.
+    // Only one key bound (the entry shared by immersive i/Esc and the panel keys; block-nav intents no-op on empty blocks).
     expect(h.fake.ops()).not.toContain("html");
     expect(h.fetched.model).toBe(0);
     expect(h.fetched.outline).toBe(0);
@@ -160,10 +160,10 @@ describe("bootDocument · 三类分流", () => {
         )
         .map((call) => call.args[2] ?? "<removed>")
         .at(-1);
-    // 外来壳没有首个派发：syncView 尚未跑，attr 还没写过（非沉浸即无属性）。
+    // No first dispatch in the foreign shell: syncView has not run, no attr written yet (not immersive = no attribute).
     expect(attrs() ?? "<removed>").toBe("<removed>");
 
-    // 外来壳的沉浸与托管同源：i 进、Esc 出，意图走的还是 store.dispatch。
+    // Immersive in the foreign shell shares its source with managed: i to enter, Esc to leave, the intent still goes through store.dispatch.
     h.type("i");
     expect(h.store.get().immersive).toBe(true);
     expect(attrs()).toBe("");
@@ -173,8 +173,8 @@ describe("bootDocument · 三类分流", () => {
     expect(attrs()).toBe("<removed>");
   });
 
-  // 外来壳的兜底出口：iframe 拿焦时 Esc/i 全被页面吃掉，壳收不到 keydown。
-  // 顶边热区浮出的"退出沉浸"按钮必须走同一个 immersiveToggled 意图。
+  // The foreign shell's fallback exit: while the iframe holds focus, Esc/i are eaten by the page and the shell sees no keydown.
+  // The "exit immersive" button floated by the top hot zone must emit the same immersiveToggled intent.
   it("should exit immersive through the edge button in the foreign shell", async () => {
     const h = harnessOf(true);
     const { deps } = classifiedOf(h, () => foreignInfo);
@@ -222,7 +222,7 @@ describe("bootDocument · frameUrl", () => {
   });
 });
 
-describe("bootDocument · 桌面桥门栏上报", () => {
+describe("bootDocument · desktop-bridge gate reporting", () => {
   const stubBridge = (token?: string): string[] => {
     const assigned: string[] = [];
     vi.stubGlobal("window", {
@@ -243,7 +243,7 @@ describe("bootDocument · 桌面桥门栏上报", () => {
       "http://hr-desktop.local/doc-state?doc=doc.html&foreign=1&net=0&t=tok",
     ]);
 
-    // 生效联网被打开后门栏重推：net 从 0 变 1，桌面壳立刻放宽外部导航。
+    // Gate re-pushed once effective network turns on: net goes 0 → 1 and the desktop shell immediately relaxes external navigation.
     info = { ...foreignInfo, permissions: permsOf({ network: true }) };
     handlers.current?.onEvent({ id: 1, type: "doc.changed", payload: { revision: "r2" } });
     await flush();
@@ -251,7 +251,7 @@ describe("bootDocument · 桌面桥门栏上报", () => {
       "http://hr-desktop.local/doc-state?doc=doc.html&foreign=1&net=1&t=tok",
     );
 
-    // 卸载时把门栏清成"非外来"：桌面壳据此恢复 open-external 默认规则。
+    // On teardown the gate is cleared to "non-foreign": the desktop shell restores its default open-external rules.
     booted.destroy();
     expect(assigned.at(-1)).toBe(
       "http://hr-desktop.local/doc-state?doc=doc.html&foreign=0&net=0&t=tok",
@@ -279,7 +279,7 @@ describe("bootDocument · 桌面桥门栏上报", () => {
   });
 });
 
-describe("bootDocument · SSE 与状态", () => {
+describe("bootDocument · SSE and state", () => {
   it("should reload the iframe on doc.changed / doc.reloaded and ignore other events", async () => {
     const h = harnessOf(true);
     const { deps, handlers } = classifiedOf(h, () => foreignInfo);
@@ -391,7 +391,7 @@ describe("bootDocument · SSE 与状态", () => {
   });
 });
 
-describe("bootDocument · 权限开关", () => {
+describe("bootDocument · permission toggles", () => {
   it("should POST the scripts patch and re-sandbox + reload the iframe", async () => {
     const h = harnessOf(true);
     const asked: { scripts?: boolean; network?: boolean }[] = [];
@@ -412,7 +412,7 @@ describe("bootDocument · 权限开关", () => {
   });
 });
 
-describe("bootDocument · normalize 重进", () => {
+describe("bootDocument · normalize re-entry", () => {
   it("should re-boot as managed after a successful normalize", async () => {
     const h = harnessOf(true);
     let info = normalizableInfo;
@@ -431,13 +431,13 @@ describe("bootDocument · normalize 重进", () => {
     await flush();
 
     expect(posted).toBe(1);
-    // 重进 managed：正文注入、model 水合、键盘绑定、外来壳拆掉（attr 摘除 + iframe 隐藏）。
+    // Re-enter managed: body injected, model hydrated, keys bound, foreign shell torn down (attr removed + iframe hidden).
     expect(h.fetched.model).toBe(1);
     expect(h.keysBound()).toBe(1);
     expect(h.fake.ops()).toContain("html");
     expect(attrsOf(h, ROOT, "data-hr-doc").at(-1)).toBe("<removed>");
     expect(attrsOf(h, FRAME, "hidden").at(-1)).toBe("");
-    // destroy 转给 managed 实例：关掉的是重开后那条 SSE。
+    // destroy is forwarded to the managed instance: the SSE closed is the one opened by the re-entry.
     booted.destroy();
     expect(h.closed()).toBe(true);
   });
@@ -453,7 +453,7 @@ describe("bootDocument · normalize 重进", () => {
     await flush();
 
     expect(lastText(h, ERROR)).toBe("normalize: locked");
-    // 壳还在：iframe 没被隐藏，也没有 managed 装配发生。
+    // The shell stays: the iframe is not hidden and no managed assembly happened.
     expect(attrsOf(h, FRAME, "hidden")).toEqual(["<removed>"]);
     expect(h.fake.ops()).not.toContain("html");
   });
@@ -475,7 +475,7 @@ describe("bootDocument · normalize 重进", () => {
     h.fake.fire(ACTION, "click", {});
     await flush();
 
-    // normalize 在途时 destroy：壳拆掉；重进完成后新实例必须立刻销毁（不挂孤儿 SSE）。
+    // destroy while normalize is in flight: tear down the shell; once re-entry completes the new instance must be destroyed at once (no orphan SSE).
     booted.destroy();
     expect(h.closed()).toBe(true);
     release();
@@ -511,7 +511,7 @@ const optionSpecsOf = (h: Harness): readonly OptionSpec[] => {
   return call === undefined ? [] : (JSON.parse(call.args[1] ?? "[]") as OptionSpec[]);
 };
 
-describe("bootDocument · 权限对账", () => {
+describe("bootDocument · permission reconciliation", () => {
   it("should re-pull info on doc.changed and re-sandbox when the grant dropped server-side", async () => {
     let current: DocInfo = {
       revision: "r1",
@@ -525,7 +525,7 @@ describe("bootDocument · 权限对账", () => {
     const booted = await bootDocument(deps);
     expect(attrsOf(h, FRAME, "sandbox").at(-1)).toBe("allow-scripts");
 
-    // 外部改盘（比如改名）：按路径记的授权随之失效。
+    // External disk change (e.g. a rename): the path-keyed grant is invalidated.
     current = {
       revision: "r2",
       cls: "foreign",
@@ -538,7 +538,7 @@ describe("bootDocument · 权限对账", () => {
 
     expect(attrsOf(h, FRAME, "sandbox").at(-1)).toBe("");
     expect(lastText(h, TEXT)).toContain(COPY.foreignScriptsOff);
-    // 事件刷新一次 + sandbox 收紧必须重载一次。
+    // One event refresh + a tightened sandbox must trigger one reload.
     expect(attrsOf(h, FRAME, "src")).toEqual([
       "/s/doc.html",
       "/s/doc.html?r=r2",
@@ -638,7 +638,7 @@ describe("bootDocument · 权限对账", () => {
     await bootDocument(deps);
     expect(pulls).toBe(1);
 
-    // 全局模式变更：只回拉 info；生效组合真变了（这次没变）才由 syncInfo 决定重载。
+    // Global-mode change: only re-fetch info; syncInfo decides a reload only if the effective combo really changed (it did not here).
     handlers.current?.onEvent({
       id: 1,
       type: "permissions.changed",
@@ -662,7 +662,7 @@ describe("bootDocument · 权限对账", () => {
     const { deps, handlers } = classifiedOf(h, () => current);
     await bootDocument(deps);
 
-    // 全局脚本改"全部允许"：生效组合 0→1，syncInfo 必须重载 iframe。
+    // Global scripts set to "allow all": effective combo 0 → 1, syncInfo must reload the iframe.
     current = {
       ...current,
       permissions: permsOf({
@@ -698,7 +698,7 @@ describe("bootDocument · 权限对账", () => {
     const { deps, handlers } = classifiedOf(h, () => foreignInfo, {
       fetchInfo: () => {
         pulls += 1;
-        // 第一次是分流那次；之后每次对账都取队列头。
+        // The first one was the routing call; every later reconciliation takes the queue head.
         return Promise.resolve(
           queue.shift() ?? {
             revision: "r3",
@@ -716,14 +716,14 @@ describe("bootDocument · 权限对账", () => {
     handlers.current?.onEvent({ id: 2, type: "doc.changed", payload: { revision: "r3" } });
     await flush();
 
-    // 两次对账都跑完，最终状态以最后一次服务端值为准。
+    // Both reconciliations ran to completion; the final state follows the last server value.
     expect(pulls).toBe(3);
     expect(attrsOf(h, FRAME, "sandbox").at(-1)).toBe("allow-scripts");
     expect(lastText(h, TEXT)).toContain(COPY.foreignScriptsOn);
   });
 });
 
-describe("bootDocument · 外来主题", () => {
+describe("bootDocument · foreign theme", () => {
   it("should list the server themes in the select for foreign docs", async () => {
     const h = harnessOf(true);
     const { deps } = classifiedOf(h, () => foreignInfo, {
@@ -763,7 +763,7 @@ describe("bootDocument · 外来主题", () => {
     await flush();
 
     expect(posted).toEqual(["deck-noir"]);
-    // 写盘成功后重载 iframe：新主题随 /s/ 文档一起进壳。
+    // Reload the iframe after the write succeeds: the new theme enters the shell with the /s/ document.
     expect(attrsOf(h, FRAME, "src")).toEqual(["/s/doc.html", "/s/doc.html?r=n1"]);
   });
 
@@ -784,7 +784,7 @@ describe("bootDocument · 外来主题", () => {
 
     expect(attrsOf(h, SELECT, "value").at(-1)).toBe("atelier-editorial");
     expect(lastText(h, ERROR)).toBe("写盘失败");
-    // 失败路径不重载 iframe。
+    // The failure path does not reload the iframe.
     expect(attrsOf(h, FRAME, "src")).toEqual(["/s/doc.html"]);
   });
 
@@ -802,7 +802,7 @@ describe("bootDocument · 外来主题", () => {
   });
 });
 
-describe("bootDocument · 外来主题（补充分支）", () => {
+describe("bootDocument · foreign theme (extra branches)", () => {
   it("should restore the select value and skip the write on no-op changes", async () => {
     const posted: string[] = [];
     const h = harnessOf(true);
@@ -814,7 +814,7 @@ describe("bootDocument · 外来主题（补充分支）", () => {
     });
     await bootDocument(deps);
 
-    // 空值与"还是当前档"都不该写盘：回执把显示值拨回 selected。
+    // Neither an empty value nor "still the current one" should write: the reply snaps the displayed value back to selected.
     h.fake.fire(SELECT, "change", { value: "" });
     h.fake.fire(SELECT, "change", { value: "atelier-editorial" });
     await flush();
@@ -837,7 +837,7 @@ describe("bootDocument · 外来主题（补充分支）", () => {
     await bootDocument(deps);
     expect(attrsOf(h, FRAME, "sandbox").at(-1)).toBe("allow-scripts");
 
-    // 服务端 info 没带 permissions 字段时按最保守档处理。
+    // When server info omits the permissions field, fall back to the most conservative level.
     current = { revision: "r2", cls: "foreign" };
     handlers.current?.onEvent({ id: 1, type: "doc.changed", payload: { revision: "r2" } });
     await flush();
@@ -851,7 +851,7 @@ describe("bootDocument · 外来主题（补充分支）", () => {
     const booted = await bootDocument(deps);
     booted.destroy();
 
-    // 销毁后到达的 doc.changed：泵跑但早退，不再 syncInfo/重载/报错。
+    // A doc.changed arriving after destroy: the pump runs but exits early — no syncInfo/reload/error.
     handlers.current?.onEvent({ id: 1, type: "doc.changed", payload: { revision: "r2" } });
     await flush();
 

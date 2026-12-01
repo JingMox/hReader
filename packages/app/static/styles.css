@@ -1,6 +1,6 @@
-/* 这层管：三栏骨架的布局事实——栅格列宽、68ch 正文宽、1100px 折点、
-   以及栅格子项上的 min-width:0 / overflow-wrap:anywhere（防长 URL 撑破）。
-   transition 只允许 color/background（例外：`.hr-flash` 的 2s background 过渡）。 */
+/* This layer owns: layout facts of the three-column skeleton — grid column widths, the 68ch measure, the 1100px breakpoint,
+   and min-width:0 / overflow-wrap:anywhere on grid items (so long URLs cannot blow out the grid).
+   transitions are only allowed on color/background (exception: `.hr-flash`'s 2s background transition). */
 
 :root {
   --hr-side: 280px;
@@ -280,7 +280,7 @@ body {
   font-size: 12px;
 }
 
-/* 正文宽：只读约 68ch，长链接不撑破（overflow-wrap 在栅格子项上兜底）。 */
+/* Measure: ~68ch of reading width; long links cannot blow out (overflow-wrap backstops on grid items). */
 #hr-doc {
   max-width: 68ch;
   margin: 0 auto;
@@ -326,9 +326,9 @@ body {
   padding-left: 28px;
 }
 
-/* 批注面板/提示样式：开关只靠 class。规则只保证"挂上的 class 看得见"，不做主题系统。 */
+/* Annotation panel/notice styles: switched by class only. Rules only guarantee "an attached class is visible" — no theme system. */
 .note-btn {
-  /* 不用 display：作者层的 display 会压掉 UA 的 `[hidden]{display:none}`。 */
+  /* No display: an author-layer display would override the UA's `[hidden]{display:none}`. */
   cursor: pointer;
   padding: 2px 8px;
 }
@@ -343,7 +343,7 @@ body {
   display: none;
 }
 
-/* 编辑器与 diff 面板默认不占位，`--open` 才展开。 */
+/* Editor and diff panels take no space by default; only `--open` expands them. */
 #hr-note-editor {
   display: none;
 }
@@ -361,12 +361,12 @@ body {
   margin-top: 12px;
 }
 
-/* 右栏开着时给一条左侧强调线（`syncView` 是唯一写点）。 */
+/* A left accent line while the side rail is open (`syncView` is the only writer). */
 #hr-notes.sidenotes--open {
   border-left-color: var(--hr-ink);
 }
 
-/* 划词命中的块与 `doc.changed` 的闪烁块。 */
+/* The block hit by text selection and blocks flashed by `doc.changed`. */
 #hr-doc .hr-note-target {
   outline: 2px solid #b8860b;
   outline-offset: 2px;
@@ -377,8 +377,8 @@ body {
   transition: background 2000ms ease-out;
 }
 
-/* 演示模式：JS 只翻 data 属性（`data-hr-present` / `data-hr-slide-state` / `data-hr-step-state`），
-   出现动画全归主题；这层只保底三件事——其它栏不显示、非当前页不显示、当前页撑满视口。 */
+/* Present mode: JS only flips data attributes (`data-hr-present` / `data-hr-slide-state` / `data-hr-step-state`);
+   all entrance animation belongs to themes; this layer guarantees only three things — other rails hidden, non-current pages hidden, current page fills the viewport. */
 #hr-root[data-hr-present] {
   display: block;
   height: 100vh;
@@ -418,7 +418,7 @@ body {
   visibility: hidden;
 }
 
-/* 逐字稿/深挖组件是演讲者备注，演示态不给观众看。 */
+/* Transcript/deep-dive components are speaker notes: not shown to the audience in present mode. */
 #hr-root[data-hr-present] [data-hr-component="deep-dive"] {
   display: none;
 }
@@ -430,7 +430,7 @@ body {
 #hr-root[data-hr-present] #hr-present {
   display: flex;
   position: fixed;
-  /* 主题会给当前页定位加 z-index，不抬高的话页码与退出按钮会被整页盖住。 */
+  /* Themes give the current page a z-index for positioning; without a boost the page number and exit button would be covered by the whole page. */
   z-index: 10;
   right: var(--hr-gap);
   bottom: var(--hr-gap);
@@ -446,9 +446,9 @@ body {
   }
 }
 
-/* 外来/未规范化文档模式（`#hr-root[data-hr-doc]`，foreign widget 是唯一写点）：
-   侧栏与演示壳退场，正文区让给 iframe；控制条只留主题位——外来文档也能换主题，
-   其余控件（专注、演示入口）没有接线意义。 */
+/* Foreign/unnormalized document mode (`#hr-root[data-hr-doc]`, the foreign widget is the only writer):
+   sidebar and present shell leave; the content area goes to the iframe; the control bar keeps only the theme slot — foreign docs can change theme too,
+   the other controls (focus, present entry) have nothing to wire to. */
 #hr-root[data-hr-doc] #hr-library,
 #hr-root[data-hr-doc] #hr-notes,
 #hr-root[data-hr-doc] #hr-present {
@@ -471,7 +471,7 @@ body {
   display: none;
 }
 
-/* `.foreign-banner` 不设 display：作者层 display 会压掉 UA 的 `[hidden]{display:none}`。 */
+/* `.foreign-banner` sets no display: an author-layer display would override the UA's `[hidden]{display:none}`. */
 .foreign-banner {
   padding: 6px 0;
   border-bottom: 1px solid var(--hr-rule);
@@ -487,7 +487,7 @@ body {
   display: none;
 }
 
-/* iframe 承载原页：白底与阅读器的纸色互不串染；`flex:1` 只在 `#hr-canvas` 变 flex 时生效。 */
+/* The iframe hosts the original page: its white background and the reader's paper color don't bleed into each other; `flex:1` only takes effect once `#hr-canvas` becomes flex. */
 .foreign-frame {
   flex: 1;
   min-height: 0;
@@ -681,8 +681,8 @@ body {
   margin-top: 4px;
 }
 
-/* 单文档权限开关（`#hr-perms` 不设 display：作者层 display 会压掉 UA 的 `[hidden]`）。
-   `data-on` 是生效态的唯一事实源——全局模式接管时 `disabled` + "由设置统一控制"提示。 */
+/* Per-document permission toggles (`#hr-perms` sets no display: an author-layer display would override the UA's `[hidden]`).
+   `data-on` is the sole source of truth for the effective state — when a global mode takes over: `disabled` + the "controlled by settings" hint. */
 .perm-toggle {
   font-size: 12px;
   padding: 0 6px;
@@ -713,9 +713,9 @@ body {
   margin-left: auto;
 }
 
-/* 沉浸模式（`#hr-root[data-hr-immersive]`，`syncView` 是唯一写点）：
-   隐藏全部外壳——侧栏、底栏、控制条、外来横幅、演示壳——阅读面铺满窗口。
-   与 `data-hr-present` 正交：两态叠加时演示版式继续生效，只剩没有底栏与页码壳。 */
+/* Immersive mode (`#hr-root[data-hr-immersive]`, `syncView` is the only writer):
+   hide the entire shell — sidebar, statusbar, control bar, foreign banner, present shell — the reading surface fills the window.
+   Orthogonal to `data-hr-present`: when both apply, the present layout keeps working, minus the statusbar and page-number shell. */
 #hr-root[data-hr-immersive] {
   display: block;
   height: 100vh;
@@ -742,10 +742,10 @@ body {
   box-sizing: border-box;
 }
 
-/* 沉浸兜底出口（`#hr-immersive-exit`）：iframe 拿焦时 Esc/i 到不了壳，这是唯一的
-   退出通道。非沉浸态整颗不画（不占 tab 序）；沉浸态它是一条横跨顶边的 8px 透明
-   热区——悬停或键盘聚焦（`:focus`）时长成顶栏按钮。不用 `visibility:hidden`：
-   那样它会被移出 tab 序，"键盘也要能聚焦"就断了；`opacity:0` 保持可聚焦。 */
+/* Immersive fallback exit (`#hr-immersive-exit`): while the iframe holds focus, Esc/i never reach the shell — this is the only
+   exit. Outside immersive it is not painted at all (and out of tab order); in immersive it is an 8px transparent
+   hot zone across the top edge — on hover or keyboard focus (`:focus`) it grows into a top-bar button. Not `visibility:hidden`:
+   that would remove it from tab order and break "keyboard must be able to focus"; `opacity:0` keeps it focusable. */
 #hr-immersive-exit {
   display: none;
 }
@@ -776,7 +776,7 @@ body {
   opacity: 1;
 }
 
-/* 1100px 折点：两栏（书库折叠成抽屉），旁注落到正文下方。 */
+/* 1100px breakpoint: two columns (the library folds into a drawer), sidenotes drop below the body. */
 @media (max-width: 1100px) {
   #hr-root {
     grid-template-columns: minmax(0, 1fr) var(--hr-side);

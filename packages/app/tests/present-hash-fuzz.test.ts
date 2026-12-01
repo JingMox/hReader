@@ -1,7 +1,7 @@
-// 这层管：`#p=` hash 解析/序列化的属性测试——不引入 fast-check，
-// 用固定种子的 mulberry32 跑确定性小 fuzz（种子不变 → 每轮输入不变 → 可复现）。
-// 覆盖的维度：畸形输入（任意字节串）、字符集（CJK/emoji/NUL/反斜杠）、
-// 边界（0/负数/大数/小数）、属性不变量（往返一致、单参数、不抛异常）。
+// This layer tests: property tests of `#p=` hash parsing/serialization — no fast-check;
+// a fixed-seed mulberry32 runs a deterministic small fuzz (same seed → same inputs → reproducible).
+// Dimensions covered: malformed inputs (arbitrary byte strings), charset (CJK/emoji/NUL/backslash),
+// boundaries (0/negative/huge/fractional), property invariants (round-trip, single param, no throw).
 
 import { describe, expect, it } from "vitest";
 
@@ -9,7 +9,7 @@ import { escapeAttr } from "../src/escape-attr.ts";
 import { changedNodesOf } from "../src/flash.ts";
 import { hashOfPage, pageOfHash } from "../src/widgets/present.ts";
 
-/** 确定性 PRNG：同一个种子产出同一串输入，失败用例可以逐字复现。 */
+/** Deterministic PRNG: same seed produces the same input stream, so a failing case reproduces verbatim. */
 const mulberry32 = (seed: number): (() => number) => {
   let a = seed >>> 0;
   return () => {
@@ -20,7 +20,7 @@ const mulberry32 = (seed: number): (() => number) => {
   };
 };
 
-/** 字符池：普通 ASCII + hash 元字符 + CJK + emoji + NUL + 反斜杠 + 引号 + 方括号。 */
+/** Character pool: plain ASCII + hash metachars + CJK + emoji + NUL + backslash + quotes + brackets. */
 const POOL = 'abcp=&%#?/\\"[]<>0123456789.-文档演示🚀\ud800\u0000\t eE+';
 
 const fuzzString = (rand: () => number, maxLen: number): string => {
@@ -32,7 +32,7 @@ const fuzzString = (rand: () => number, maxLen: number): string => {
 
 const SAMPLES = 2000;
 
-describe("pageOfHash · 任意输入只给 undefined 或合法页码", () => {
+describe("pageOfHash · arbitrary input yields only undefined or a legal page", () => {
   it("should never produce NaN, negative, or non-integer pages from fuzzed hashes", () => {
     const rand = mulberry32(20261125);
     for (let i = 0; i < SAMPLES; i += 1) {
@@ -64,7 +64,7 @@ describe("pageOfHash · 任意输入只给 undefined 或合法页码", () => {
   });
 });
 
-describe("hashOfPage · 与 pageOfHash 的往返一致性", () => {
+describe("hashOfPage · round-trip consistency with pageOfHash", () => {
   it("should round-trip every representable page", () => {
     const rand = mulberry32(42);
     for (let i = 0; i < SAMPLES; i += 1) {
@@ -80,7 +80,7 @@ describe("hashOfPage · 与 pageOfHash 的往返一致性", () => {
       const hash = `${fuzzString(rand, 8)}&${fuzzString(rand, 8)}`;
       const written = hashOfPage(hash, page);
       expect(pageOfHash(written)).toBe(page);
-      // 其余参数一个不少、顺序不变。
+      // All other params present, order unchanged.
       const rest = hash.split("&").filter((part) => part !== "" && !part.startsWith("p="));
       expect(written.split("&").filter((part) => !part.startsWith("p="))).toEqual(rest);
     }
@@ -103,12 +103,12 @@ describe("hashOfPage · 与 pageOfHash 的往返一致性", () => {
   });
 });
 
-describe("escapeAttr · 输出永不含未转义的选择器元字符", () => {
+describe("escapeAttr · output never contains unescaped selector metachars", () => {
   it("should satisfy the quoted-attr grammar for every fuzzed input", () => {
     const rand = mulberry32(31337);
     for (let i = 0; i < SAMPLES; i += 1) {
       const out = escapeAttr(fuzzString(rand, 20));
-      // 允许集：普通字符 | `\`+任意字符 的转义对。等价于"没有裸的 " \ ]"。
+      // Allowed set: ordinary chars | escape pairs `\`+any char — equivalent to "no bare \" \\ \]".
       expect(out).toMatch(/^([^\\"\]]|\\.)*$/s);
     }
   });
@@ -122,7 +122,7 @@ describe("escapeAttr · 输出永不含未转义的选择器元字符", () => {
   });
 });
 
-describe("changedNodesOf · SSE 载荷只收字符串数组", () => {
+describe("changedNodesOf · SSE payload accepts only string arrays", () => {
   it("should always return a string array or reject cleanly on fuzzed JSON", () => {
     const rand = mulberry32(64);
     for (let i = 0; i < SAMPLES; i += 1) {

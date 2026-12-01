@@ -1,5 +1,5 @@
-// 这层测：`measureSelection()`（`packages/app/src/measure.ts`）——浏览器 `Range` 的最小包装。
-// 直接替换全局 `document` / `window`：偏移换算只依赖这两个全局，不需要真 DOM。
+// This layer tests: `measureSelection()` (`packages/app/src/measure.ts`) — a minimal wrapper over the browser `Range`.
+// Replaces the global `document` / `window` directly: the offset math only depends on those two globals, no real DOM needed.
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { BlockElementLike, MeasureLike, SelectionLike } from "../src/widgets/selection.ts";
@@ -11,7 +11,7 @@ interface FakeRange {
   toString: () => string;
 }
 
-/** `Range.toString()` 的语义就是"从块头到 offset"——假 range 照抄这条，测的才是真换算。 */
+/** `Range.toString()` semantics is exactly "from block head to offset" — the fake range copies that, so the real math is what gets tested. */
 const rangeOf = (): FakeRange => ({
   text: "",
   selectNodeContents(node) {
@@ -25,7 +25,7 @@ const rangeOf = (): FakeRange => ({
   },
 });
 
-/** `closest` 必须返回**同一个对象**：`measure.ts` 用 `!==` 比较两次 `closest()` 的结果。 */
+/** `closest` must return **the same object**: `measure.ts` compares the two `closest()` results with `!==`. */
 const blockOf = (id: string, text = "正文"): BlockElementLike => {
   const element = {
     textContent: text,
@@ -77,7 +77,7 @@ const SAME: RangeEnds = {
   endOffset: 5,
 };
 
-describe("measureSelection · 正常换算", () => {
+describe("measureSelection · normal conversion", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
@@ -85,7 +85,7 @@ describe("measureSelection · 正常换算", () => {
   it("should measure both ends when the selection is ordered", async () => {
     withRange({ ...SAME, startOffset: 4, endOffset: 2 });
 
-    // 反序的 range（浏览器允许）必须被摆正，而不是把 start/end 直接透传出去。
+    // A reversed range (which browsers allow) must be normalized, not passed through with start/end verbatim.
     expect(await offsetsOf()).toEqual({ start: 2, end: 4 });
   });
 
@@ -109,7 +109,7 @@ describe("measureSelection · 正常换算", () => {
   });
 });
 
-describe("measureSelection · 拿不到 selection / range 时给零", () => {
+describe("measureSelection · zeros when selection/range unavailable", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
@@ -139,14 +139,14 @@ describe("measureSelection · 拿不到 selection / range 时给零", () => {
   });
 
   it("should return zeros when document has no createRange", async () => {
-    // 不能给 `withRange` 传 `undefined`：那会命中它的默认参数（换成假 range）。
+    // Cannot pass `undefined` to `withRange`: that would hit its default parameter (swapping in the fake range).
     install({ selection: { rangeCount: 1, getRangeAt: () => SAME }, createRange: undefined });
 
     expect(await offsetsOf()).toEqual({ start: 0, end: 0 });
   });
 });
 
-describe("measureSelection · 没有块祖先", () => {
+describe("measureSelection · no block ancestor", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
@@ -191,7 +191,7 @@ describe("measureSelection · crossBlock", () => {
   });
 });
 
-describe("measureSelection · 焦点容器缺失的退化", () => {
+describe("measureSelection · degraded focus-container missing", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
@@ -204,7 +204,7 @@ describe("measureSelection · 焦点容器缺失的退化", () => {
     expect(rest).not.toHaveProperty("focusNodeParent");
     const selection: SelectionLike = rest;
 
-    // `focusNodeParent ?? null`：缺失时必须当"没有块"处理，否则 `blockOf(undefined)` 会抛。
+    // `focusNodeParent ?? null`: a missing one must be treated as "no block", or `blockOf(undefined)` throws.
     expect(measure.crossBlock(selection)).toBe(true);
   });
 
@@ -222,7 +222,7 @@ describe("measureSelection · 焦点容器缺失的退化", () => {
   });
 });
 
-describe("measureSelection · crossBlock 的起始锚点为空", () => {
+describe("measureSelection · empty anchor side for crossBlock", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
@@ -237,8 +237,8 @@ describe("measureSelection · crossBlock 的起始锚点为空", () => {
       focusOffset: 0,
     };
 
-    // `selection.anchorNode?.parentElement ?? null` 的**短路臂**：起始侧没有锚点当"无块"，
-    // 焦点侧有块 ⇒ 两侧不等 ⇒ 跨块（不是"没有选区就不判跨块"）。
+    // The **short-circuit arm** of `selection.anchorNode?.parentElement ?? null`: no anchor on the anchor side = "no block",
+    // focus side has a block ⇒ the two differ ⇒ cross-block (not "no selection ⇒ not cross-block").
     expect(measure.crossBlock(selection)).toBe(true);
   });
 
@@ -252,7 +252,7 @@ describe("measureSelection · crossBlock 的起始锚点为空", () => {
       focusOffset: 0,
     };
 
-    // 两侧都无块时 `null === null` ⇒ 不算跨块（对照组，证伪“恒 true”）。
+    // With no block on either side, `null === null` ⇒ not cross-block (control group, disproves "always true").
     expect(measure.crossBlock(selection)).toBe(false);
   });
 });

@@ -1,6 +1,8 @@
-// 这层管：批注/diff 的**接线细节**（DOM 事件 + 单出口副作用 + 右栏渲染）。
-// `boot` 只有两个出口：`before(intent)` 在 dispatch **前**求值（守卫用），`after(intent)` 在 dispatch **后**（渲染用）。
-// 两者职责写在这里，避免再出现"守卫读到 dispatch 之后的状态"。
+// This layer owns: the **wiring details** for annotations/diff (DOM events + single-exit side
+// effects + right-column rendering).
+// `boot` has only two exits: `before(intent)` is evaluated **before** dispatch (the guard),
+// `after(intent)` runs **after** dispatch (for rendering).
+// Both responsibilities live here so a guard can never again read post-dispatch state.
 
 import type { Host, TargetLike } from "./dom.ts";
 import { escapeAttr } from "./escape-attr.ts";
@@ -18,7 +20,7 @@ import { withLost } from "./notes-state.ts";
 import type { ReaderIntent, ReaderState } from "./state.ts";
 import type { Store } from "./store.ts";
 
-/** 带 try/catch 的选择器：非法 id 一律"找不到"，绝不让异常逃到回调外。 */
+/** A try/catch selector: an illegal id always means "not found" — exceptions never escape the callback. */
 const foundNodeOf = (host: Host, id: string): string | undefined => {
   try {
     return host.has?.(`#hr-root [data-hr-id="${escapeAttr(id)}"]`) === true ? id : undefined;
@@ -27,20 +29,22 @@ const foundNodeOf = (host: Host, id: string): string | undefined => {
   }
 };
 
-/** 批注相关的 IO 与文本源：全部注入，`boot` 只做接线。 */
+/** Annotation-related IO and text sources: all injected — `boot` only does the wiring. */
 export interface NotesDeps {
   readonly io: AppIo;
   readonly fetchAnnotations: () => Promise<{
     readonly annotations: readonly AnnotationCard[];
     readonly lost?: readonly string[];
-    /** 脏 meta 的人话诊断：`load` 把它们拼进 `noteError`。 */
+    /** Human-readable diagnostics for dirty meta: `load` joins them into `noteError`. */
     readonly diagnostics?: readonly string[];
   }>;
-  /** 服务端算好的 diff（浏览器里不再有第二套算法）。 */
+  /** The diff computed by the server (the browser has no second algorithm). */
   readonly fetchDiff?: (annotationId: string) => Promise<{
     /**
-     * **当前文档**里这块的真实 id（`contracts.ts` 的 `AnnotationDiffBody.nodeId`）：重识别成功后与
-     * 批注记录的旧 id 不同。面板按它标块，所以它只认响应，不认本地 `activeId`。
+     * The real id of this block in the **current** document (`AnnotationDiffBody.nodeId` in
+     * `contracts.ts`): after a successful re-identification it differs from the id recorded in
+     * the annotation. The panel marks blocks by it, so it trusts the response, not the local
+     * `activeId`.
      */
     readonly nodeId: string;
     readonly chunks: readonly { readonly kind: "same" | "ins" | "del"; readonly text: string }[];
@@ -82,7 +86,7 @@ interface NotesScope {
   readonly dispatch: (intent: ReaderIntent) => void;
 }
 
-/** 提交的唯一出口：乐观卡 → POST → 成功换真卡 / 失败回滚 + 提示。 */
+/** The single exit for submits: optimistic card → POST → success swaps in the real card / failure rolls back + a notice. */
 const submitFlow =
   (scope: NotesScope): ((card: AnnotationCard, anchor?: NoteAnchor) => void) =>
   (card, anchor) => {
@@ -94,9 +98,11 @@ const submitFlow =
           note: card.note,
           ...(anchor === undefined ? {} : { anchor }),
         });
-        // POST 成功 ≠ 右栏已刷新：保持 `optimistic:true`，先只结束“提交中”，
-        // 再由 `reload` 用服务端卡替换乐观卡（`listOf` 按同块同文认领）；
-        // 提前翻成确认卡的话，reload 失败时那张 `tmp-*` 卡就永远删不掉了。
+        // POST success ≠ right column refreshed: keep `optimistic:true` and only end
+        // "submitting"; the `reload` that follows replaces the optimistic card with the server
+        // card (`listOf` claims it by same-block-same-text);
+        // flipping it to confirmed early would make that `tmp-*` card undeletable if the reload
+        // fails.
         store.dispatch({ kind: "noteSettled", ok: true });
         await scope.reload();
       } catch (error: unknown) {
@@ -157,24 +163,25 @@ const wireSubmit = (
   submit: (card: AnnotationCard, anchor?: NoteAnchor) => void,
 ): void => {
   host.on(`${ROOT} #hr-note-submit`, "click", () => {
-    // 提交按钮的可用性取决于 draft；空草稿不发请求。
+    // The submit button's availability depends on the draft; an empty draft sends no request.
     const state = store.get();
     const note = state.noteDraft.trim();
     const target = state.noteTarget;
     if (target === undefined || note === "") return;
     const card = optimisticCardOf(target, note, state.noteSeq);
-    // 先发 `noteSubmitted`（乐观卡/关编辑器/清草稿/`noteBusy`/`noteSeq` 全在 reducer 里）再走 IO；
-    // 锚点必须在 dispatch **前**抓住——reducer 会把 `noteTarget` 清掉。
+    // Dispatch `noteSubmitted` first (optimistic card / close editor / clear draft / `noteBusy` /
+    // `noteSeq` all live in the reducer), then do IO;
+    // the anchor must be grabbed **before** dispatch — the reducer clears `noteTarget`.
     dispatch({ kind: "noteSubmitted", card });
     submit(card, target.anchor);
   });
 };
 
-/** 状态 → 右栏：批注两组 + diff 面板；正文 DOM 一概不碰。 */
+/** State → right column: two annotation groups + the diff panel; the body DOM is never touched. */
 export const renderNotes = (host: Host, state: ReaderState): void => {
   renderAnnotations(host, ROOT, state.annotations);
   host.text(`${ROOT} #hr-note-draft`, state.noteDraft);
-  // 空态写空串（不是 "undefined"）：错误元素常驻，只换文本。
+  // Empty state writes an empty string (not "undefined"): the error element stays mounted; only its text changes.
   host.text(`${ROOT} #hr-note-error`, state.noteError ?? "");
   const { diff } = state;
   if (!diff.open) return;
@@ -188,9 +195,9 @@ export const renderNotes = (host: Host, state: ReaderState): void => {
 
 interface NotesWire {
   readonly submit: (card: AnnotationCard, anchor?: NoteAnchor) => void;
-  /** dispatch **前**：只答"这个意图让不让过"。 */
+  /** **Before** dispatch: only answers "may this intent pass". */
   readonly before: (intent: ReaderIntent) => boolean;
-  /** dispatch **后**：只做副作用与渲染（同一意图只调一次）。 */
+  /** **After** dispatch: only side effects and rendering (called once per intent). */
   readonly after: (intent: ReaderIntent) => void;
   readonly wireDom: () => void;
   readonly load: () => Promise<void>;
@@ -198,7 +205,8 @@ interface NotesWire {
 }
 
 const revertFlow = (scope: NotesScope): (() => void) => {
-  // 面板要等成功才关（失败不该假装已关），所以飞行中的重复 `w` 在这里挡掉。
+  // The panel closes only on success (a failure must not pretend it closed), so a repeated `w`
+  // while one is in flight is blocked here.
   let inFlight = false;
   return () => {
     if (inFlight) return;
@@ -206,7 +214,7 @@ const revertFlow = (scope: NotesScope): (() => void) => {
     scope.pump(async () => {
       try {
         await revertOf(scope.notes.io, scope.store.get().docId);
-        // 撤销成功后先关面板：再按 `w` 会摸到观众看不见的下一个 revision。
+        // After a successful revert, close the panel first: pressing `w` again would otherwise reach the next revision the viewer cannot see.
         if (scope.store.get().diff.open) scope.store.dispatch({ kind: "diffToggled" });
         await scope.reload();
       } finally {
@@ -220,7 +228,7 @@ const diffFlow =
   (scope: NotesScope): (() => void) =>
   () => {
     const { notes, store } = scope;
-    // `activeId` 只用来挑"当前块上的那条批注"；标哪一块由服务端响应决定（见下）。
+    // `activeId` only picks "the annotation on the current block"; which block gets marked is decided by the server response (see below).
     const activeId = store.get().activeId;
     const fetchDiff = notes.fetchDiff;
     if (activeId === undefined || fetchDiff === undefined) return;
@@ -230,7 +238,8 @@ const diffFlow =
     if (card === undefined) return;
     scope.pump(async () => {
       const diff = await fetchDiff(card.id);
-      // 用响应里的权威 id：重识别后它和批注记录的旧 id 不同，拿本地 `activeId` 会标到已不在 DOM 的块上。
+      // Use the authoritative id from the response: after re-identification it differs from the
+      // id recorded in the annotation — the local `activeId` would mark a block no longer in the DOM.
       store.dispatch({
         kind: "diffShown",
         nodeId: diff.nodeId,
@@ -241,7 +250,7 @@ const diffFlow =
     });
   };
 
-/** 划词命中就有可见反馈：给那个块挂 `hr-note-target`，否则用户不知道自己选到了哪。 */
+/** A successful text selection gets visible feedback: mark that block with `hr-note-target` — otherwise the user cannot tell what was selected. */
 const highlightBlock = (scope: NotesScope, nodeId: string): void => {
   const target = foundNodeOf(scope.host, nodeId);
   if (target !== undefined) {
@@ -265,7 +274,7 @@ const afterOf = (scope: NotesScope): ((intent: ReaderIntent) => void) => {
   };
 };
 
-/** `w` 只在 diff 面板开着时生效——判定必须在 dispatch 之前读到真状态。 */
+/** `w` works only while the diff panel is open — the check must read the real state before dispatch. */
 const beforeOf = (scope: NotesScope): ((intent: ReaderIntent) => boolean) => {
   return (intent) => intent.kind !== "revert" || scope.store.get().diff.open;
 };
@@ -288,7 +297,7 @@ export const wireNotes = (scope: NotesScope): NotesWire => {
         list: withLost(loaded.annotations, loaded.lost ?? []),
       });
       const diagnostics = loaded.diagnostics ?? [];
-      // 脏 meta 的后果是"批注变少"，不提示就只是一次悄无声息的丢失。
+      // The consequence of dirty meta is "fewer annotations" — without a notice it is a silent loss.
       if (diagnostics.length > 0) {
         store.dispatch({ kind: "noteError", message: diagnostics.join("；") });
       }
@@ -296,12 +305,13 @@ export const wireNotes = (scope: NotesScope): NotesWire => {
     selection: (raw) => {
       const intent = annotationIntentOf(raw);
       if (intent.kind === "crossBlock") {
-        // 跨块锚定是下一版的事，但"选到了却什么都不发生"是缺陷：给一条可见提示。
+        // Cross-block anchoring is for a later version, but "selected yet nothing happens" is a
+        // defect: give a visible notice.
         dispatch({ kind: "noteError", message: "跨块选区只支持块内批注：请只选一个段落内的文字" });
         return;
       }
       if (intent.kind !== "annotate") return;
-      // 必须走 `dispatchIntent`（而不是直接 `store.dispatch`），否则 `after` 里的高亮不会执行。
+      // Must go through `dispatchIntent` (not `store.dispatch` directly), otherwise the highlight in `after` never runs.
       dispatch({ kind: "selectionMade", nodeId: intent.nodeId, anchor: intent.anchor });
     },
   };

@@ -1,4 +1,4 @@
-// 这层管：键盘 → intent 的纯映射（单键、修饰键抑制、可编辑目标抑制、c 无活动块）。
+// This layer tests: pure key → intent mapping (single keys, modifier suppression, editable-target suppression, c with no active block).
 
 import { describe, expect, it } from "vitest";
 
@@ -8,7 +8,7 @@ import { stateOf } from "./support/fake-host.ts";
 
 const key = (name: string, over: Partial<KeyLike> = {}): KeyLike => ({ key: name, ...over });
 
-describe("intentOf · 单键命令", () => {
+describe("intentOf · single-key commands", () => {
   it.each([
     ["j", { kind: "move", delta: 1 }],
     ["k", { kind: "move", delta: -1 }],
@@ -39,7 +39,7 @@ describe("intentOf · 单键命令", () => {
   });
 });
 
-describe("intentOf · 沉浸模式", () => {
+describe("intentOf · immersive mode", () => {
   const immersed = (over: Partial<ReaderState> = {}) => stateOf({ immersive: true, ...over });
 
   it("should toggle immersive on i in reading mode", () => {
@@ -52,7 +52,7 @@ describe("intentOf · 沉浸模式", () => {
   });
 
   it("should prefer exiting immersive over closing a panel on Escape", () => {
-    // 侧栏/面板在沉浸里不可见；Esc 先退沉浸，下一次 Esc 才轮到 panelClosed。
+    // Sidebar/panels are invisible in immersive; Esc exits immersive first, and only the next Esc reaches panelClosed.
     expect(intentOf(key("Escape"), immersed({ panel: "sidenote", sidenoteId: "hr-a" }))).toEqual({
       kind: "immersiveToggled",
     });
@@ -66,7 +66,7 @@ describe("intentOf · 沉浸模式", () => {
   it("should not respond to i while presenting", () => {
     const presenting = stateOf({ present: { active: true, page: 0 }, pages: ["a"] });
     expect(intentOf(key("i"), presenting)).toBeUndefined();
-    // 演示 + 沉浸叠态同样不响应：演示壳独占键盘，Esc 先退演示。
+    // Present + immersive stacked likewise do not respond: the present shell owns the keyboard, Esc exits present first.
     expect(intentOf(key("i"), { ...presenting, immersive: true })).toBeUndefined();
     expect(intentOf(key("Escape"), { ...presenting, immersive: true })).toEqual({
       kind: "presentExited",
@@ -83,7 +83,7 @@ describe("intentOf · 沉浸模式", () => {
   });
 });
 
-describe("intentOf · 演示态按键", () => {
+describe("intentOf · keys in present state", () => {
   const presenting = (over: Partial<ReaderState> = {}) =>
     stateOf({ present: { active: true, page: 1 }, pages: ["a", "b", "c"], ...over });
 
@@ -118,8 +118,8 @@ describe("intentOf · 演示态按键", () => {
   it.each(["ArrowRight", "ArrowLeft", "PageDown", "PageUp", "Home", "End", " ", "F5"])(
     "should not turn shift+%s into a nav command while presenting",
     (name) => {
-      // 阅读态放行 Shift 是给 Shift+D/Shift+J 留的；演示态没有这类命令，
-      // Shift+方向键是浏览器的原生组合键，翻页就是误触发。
+      // Shift allowed through in reading is kept for Shift+D/Shift+J; present mode has no such command,
+      // and Shift+arrow is a native browser combo — turning a page on it would be a misfire.
       expect(intentOf(key(name, { shiftKey: true }), presenting())).toBeUndefined();
     },
   );
@@ -130,7 +130,7 @@ describe("intentOf · 演示态按键", () => {
   });
 });
 
-describe("intentOf · 修饰键与可编辑目标", () => {
+describe("intentOf · modifiers and editable targets", () => {
   it.each([[{ metaKey: true }], [{ ctrlKey: true }], [{ altKey: true }]])(
     "should suppress shortcuts with modifiers %j",
     (over) => {
@@ -165,15 +165,15 @@ describe("intentOf · 修饰键与可编辑目标", () => {
   });
 });
 
-describe("intentOf · Shift+D 的 diff 快捷键", () => {
+describe("intentOf · Shift+D diff shortcut", () => {
   it("should map Shift+D (upper or lower case) to diffToggled", () => {
     expect(intentOf(key("D", { shiftKey: true }), stateOf())).toEqual({ kind: "diffToggled" });
     expect(intentOf(key("d", { shiftKey: true }), stateOf())).toEqual({ kind: "diffToggled" });
   });
 
   it("should ignore d when shiftKey is absent or false", () => {
-    // 键盘适配层会把缺失归一成 `false`；这里直接钉住纯映射本身：判定一旦放宽成
-    // `shiftKey !== false`，缺字段的 `d` 就会冒出 diffToggled，第一条断言先红。
+    // The key adapter normalizes a missing field to `false`; here we pin the pure mapping itself: if the check were loosened to
+    // `shiftKey !== false`, a `d` lacking the field would emit diffToggled — the first assertion goes red first.
     expect(intentOf(key("d"), stateOf())).toBeUndefined();
     expect(intentOf(key("d", { shiftKey: false }), stateOf())).toBeUndefined();
   });

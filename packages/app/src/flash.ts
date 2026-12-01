@@ -1,17 +1,19 @@
-// 这层管：`doc.changed` 后"改动块闪一下"——只往 DOM 加/删一个类，2 秒后由**注入的** timer 收回。
-// 纯接线：`schedule` 由 `boot` 注入（真实现是 `setTimeout`），因此这里可测且没有全局。
+// This layer owns: after `doc.changed`, "flash the changed blocks" — only add/remove a class on
+// the DOM, reclaimed 2 seconds later by the **injected** timer.
+// Pure wiring: `schedule` is injected by `boot` (the real implementation is `setTimeout`), so
+// this is testable and has no globals.
 
 import type { Host } from "./dom.ts";
 import { escapeAttr } from "./escape-attr.ts";
 
-/** 闪烁时长：2 秒。 */
+/** Flash duration: 2 seconds. */
 const FLASH_MS = 2000;
 
 const FLASH_CLASS = "hr-flash";
 
 export type Schedule = (ms: number, run: () => void) => () => void;
 
-/** `doc.changed` 载荷里的 `changedNodes`：只认字符串数组，任何偏差都当空（脏载荷不白屏）。 */
+/** `changedNodes` in a `doc.changed` payload: only accept an array of strings; any deviation counts as empty (a dirty payload must not blank the screen). */
 export const changedNodesOf = (raw: unknown): readonly string[] => {
   let parsed: unknown = raw;
   if (typeof raw === "string") {
@@ -27,7 +29,7 @@ export const changedNodesOf = (raw: unknown): readonly string[] => {
   return nodes.filter((item): item is string => typeof item === "string" && item !== "");
 };
 
-/** 给每个块加类，`FLASH_MS` 后逐个收回；返回的 cancel 供 destroy/测试使用。 */
+/** Add the class to each block, then remove them one by one after `FLASH_MS`; the returned cancel is for destroy/tests. */
 export const flashChanged = (
   host: Host,
   ids: readonly string[],

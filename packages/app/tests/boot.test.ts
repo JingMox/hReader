@@ -1,5 +1,5 @@
-// 这层管：`boot` 的接线契约——状态 → widget 更新、SSE 事件 → 串行刷新、键盘 → intent、
-// 主题选择 → IO + 落定；用假 Host / 假 Sse / 假时钟泵，全部在调用序列上断言。
+// This layer tests: `boot`'s wiring contract — state → widget updates, SSE events → serialized refresh, keys → intents,
+// theme selection → IO + settle; fake Host / fake Sse / fake clock pump, all asserted on call sequences.
 
 import { describe, expect, it } from "vitest";
 
@@ -19,7 +19,7 @@ import {
   recordingStore,
 } from "./support/boot-harness.ts";
 
-describe("boot · 首屏与 widget 更新", () => {
+describe("boot · first paint and widget updates", () => {
   it("should mount the four widgets and inject the document HTML once", () => {
     const h = harnessOf(true);
     const booted = boot(h.deps);
@@ -44,8 +44,8 @@ describe("boot · 首屏与 widget 更新", () => {
   });
 
   it("should coalesce back-to-back doc.changed events into a single reload", async () => {
-    // 泵上的任务是微任务：两条同步事件之间不会有任务起跑——后一条落在"已排队"段，
-    // 被合并掉。不合并的话补丁连发会积成全量重取串，高负载下拖过等待上限。
+    // Pump tasks are microtasks: no task can start between two synchronous events — the later one lands in the "queued" slot
+    // and gets merged. Without merging, a burst of patches would accumulate into a full-refetch chain and blow the wait cap under load.
     const h = harnessOf(true);
     boot(h.deps);
     h.emit({ id: 1, type: "doc.changed", payload: {} });
@@ -64,7 +64,7 @@ describe("boot · 首屏与 widget 更新", () => {
   });
 });
 
-describe("boot · 键盘与主题", () => {
+describe("boot · keys and theme", () => {
   it("should dispatch plain intents and ignore unknown keys", () => {
     const h = harnessOf(true);
     boot(h.deps);
@@ -85,13 +85,13 @@ describe("boot · widget intent → store", () => {
     boot(h.deps);
     h.fake.fire(`${ROOT} #hr-theme-select`, "change", { value: "manuscript" });
     expect(h.store.get().themeRequested).toBe("manuscript");
-    // 已知缺陷：widget 的 intent 只进 store，没接到 `themeSwitcher`，
-    // 所以 `style.select` 一次也不会被叫（此前主题切换是死的；现在走 `dispatchIntent`，见 main-inject 的主题接线用例）。
+    // Known defect: the widget's intent only enters the store and is not wired to `themeSwitcher`,
+    // so `style.select` is never called (theme switching used to be dead; it now goes through `dispatchIntent` — see main-inject's theme-wiring case).
     expect(h.selectCalls).toEqual([]);
   });
 });
 
-describe("boot · 键盘 intent 的出口（经 keyHandlerOf，不绕过它）", () => {
+describe("boot · key-intent exits (via keyHandlerOf, never around it)", () => {
   it("should press / and open the search panel (D61) — unhide + focus + idle hint", () => {
     const h = harnessOf(true);
     boot(h.deps);
@@ -161,20 +161,20 @@ describe("boot · 键盘 intent 的出口（经 keyHandlerOf，不绕过它）",
 
     h.keyHandlers[0]?.({ key: "j" });
 
-    // `move` 走 store，不碰 host 唯一剩下的副作用出口 `scrollTo`（`focus` 已移除）。
+    // `move` goes through the store, never touching the host's only remaining side-effect exit `scrollTo` (`focus` has been removed).
     expect(h.fake.ops()).not.toContain("scrollTo");
-    // 只有一个块：`j` 到顶后仍停在同一块（不越界、不抛）。
+    // Only one block: after `j` reaches the top it stays on the same block (no overflow, no throw).
     expect(h.store.get().activeId).toBe("hr-a");
   });
 });
 
-describe("boot · 键路由的意图集合（boot.ts:133 为何是死分支）", () => {
+describe("boot · key-router intent set (why boot.ts:133 is a dead branch)", () => {
   it("should never route a key to the scrollTo effect", () => {
     const state = harnessOf(true).store.get();
     const keys = ["j", "k", "h", "/", "c", "Escape", "x", "Enter"];
 
-    // `intentOf` 是 `keyHandlerOf` 唯一的意图来源；它产的 kind 里没有 `scrollTo`，
-    // 所以 `boot.ts:133` 的 scrollTo 副作用对键盘路径结构性不可达。
+    // `intentOf` is `keyHandlerOf`'s only intent source; none of the kinds it produces is `scrollTo`,
+    // so the scrollTo side effect at `boot.ts:133` is structurally unreachable from the key path.
     expect(keys.map((key) => intentOf({ key }, state)?.kind ?? "none")).toEqual([
       "move",
       "move",
@@ -188,7 +188,7 @@ describe("boot · 键路由的意图集合（boot.ts:133 为何是死分支）",
   });
 });
 
-describe("boot · 主题落定与回滚", () => {
+describe("boot · theme settle and rollback", () => {
   it("should keep the applied theme and roll themeRequested back when the load fails", async () => {
     const h = harnessOf(false);
     boot(h.deps);
@@ -201,7 +201,7 @@ describe("boot · 主题落定与回滚", () => {
   });
 });
 
-describe("boot · destroy 与串行泵", () => {
+describe("boot · destroy and the serial pump", () => {
   it("should unbind keys, unsubscribe and close the sse", () => {
     const h = harnessOf(true);
     const counted = countingStore(h.store);
@@ -212,8 +212,8 @@ describe("boot · destroy 与串行泵", () => {
     expect(h.closed()).toBe(true);
   });
 
-  // 已知缺陷（src 侧）：`createPump` 的 `tail.then(task, task)` 没有 `catch`，
-  // 刷新失败会成为 unhandledRejection（浏览器控制台报错）；泵本身仍能继续跑下一轮。
+  // Known defect (src side): `createPump`'s `tail.then(task, task)` has no `catch`,
+  // so a failed refresh becomes an unhandledRejection (browser console error); the pump itself still runs the next round.
   it("should keep serving the next refresh after a rejection (and surface it)", async () => {
     const caught = captureUnhandled();
     const h = harnessOf(true);
@@ -241,7 +241,7 @@ describe("boot · destroy 与串行泵", () => {
   });
 });
 
-describe("boot · 首屏主题失败不回退", () => {
+describe("boot · first-paint theme failure does not roll back", () => {
   it("should keep the old theme when the first theme fails to load", async () => {
     const h = harnessOf(false);
     const booted = boot(h.deps);
@@ -252,7 +252,7 @@ describe("boot · 首屏主题失败不回退", () => {
   });
 });
 
-describe("boot · settleTheme 的两个结局", () => {
+describe("boot · settleTheme's two outcomes", () => {
   it("should apply the theme and mark it settled when the switch succeeds", async () => {
     const h = harnessOf(true);
     const ok = await settleTheme(h.deps, { theme: "manuscript", previous: "atelier-editorial" });
@@ -270,7 +270,7 @@ describe("boot · settleTheme 的两个结局", () => {
   });
 });
 
-describe("boot · 服务器没给任何主题", () => {
+describe("boot · server provides no themes", () => {
   it("should skip the first theme entirely when the list is empty", () => {
     const h = harnessOf(true);
     const booted = boot({ ...h.deps, themes: [] });
@@ -288,7 +288,7 @@ describe("boot · 服务器没给任何主题", () => {
   });
 });
 
-describe("boot · 沉浸模式", () => {
+describe("boot · immersive mode", () => {
   const immersiveAttrs = (h: Harness): readonly string[] =>
     h.fake.calls
       .filter(
@@ -306,7 +306,7 @@ describe("boot · 沉浸模式", () => {
     expect(h.store.get().immersive).toBe(true);
     expect(immersiveAttrs(h).at(-1)).toBe("");
 
-    // 底栏按钮与快捷键同一个出口：再点一次退出沉浸。
+    // The statusbar button and the shortcut share one exit: a second click exits immersive.
     h.fake.fire(`${ROOT} #hr-immersive-btn`, "click", {});
     expect(h.store.get().immersive).toBe(false);
     expect(immersiveAttrs(h).at(-1)).toBe("<removed>");
@@ -337,8 +337,8 @@ describe("boot · 沉浸模式", () => {
     expect(titles).toEqual([COPY.immersiveHint]);
   });
 
-  // 兜底出口：iframe 吃掉 Esc/i 时（焦点在 iframe 里，壳收不到 keydown），
-  // 顶边热区浮出的按钮是唯一的退出通道——它必须发出同一个 immersiveToggled。
+  // Fallback exit: when the iframe swallows Esc/i (focus inside the iframe, the shell sees no keydown),
+  // the button floated by the top hot zone is the only way out — it must emit the same immersiveToggled.
   it("should exit immersive through the edge button when the frame ate the keys", () => {
     const h = harnessOf(true);
     boot(h.deps);

@@ -1,5 +1,5 @@
-// 这层管：四个 widget 的**调用序列**契约——outline 没换引用就不重建 TOC；
-// `doc.changed` 只写变化的块，绝不整篇 `html` 重注入。
+// This layer tests: the **call-sequence** contract of four widgets — no TOC rebuild while outline keeps its reference;
+// `doc.changed` only writes the changed blocks, never a whole-document `html` re-injection.
 
 import { describe, expect, it } from "vitest";
 
@@ -30,7 +30,7 @@ const metaDisabledCalls = (fake: FakeHost): readonly string[] =>
     )
     .map((call) => call.args[2] ?? "");
 
-describe("library · TOC 只在 outline 换引用时重建", () => {
+describe("library · TOC rebuilt only when outline changes reference", () => {
   it("should build the tree from nested nodes and open a sidenote on click", () => {
     const fake = createFakeHost();
     const intents: unknown[] = [];
@@ -65,7 +65,7 @@ describe("library · TOC 只在 outline 换引用时重建", () => {
   });
 });
 
-describe("canvas · 正文只注入一次，之后按块 diff", () => {
+describe("canvas · body injected once, then per-block diff", () => {
   it("should inject the document once and paint theme options", () => {
     const fake = createFakeHost();
     mountCanvas({
@@ -82,7 +82,7 @@ describe("canvas · 正文只注入一次，之后按块 diff", () => {
   });
 });
 
-describe("canvas · 块级 diff 只写变化的块", () => {
+describe("canvas · block diff writes only changed blocks", () => {
   it("should write only the changed blocks instead of re-injecting the whole document", () => {
     const fake = createFakeHost(
       () =>
@@ -98,7 +98,7 @@ describe("canvas · 块级 diff 只写变化的块", () => {
       input: { html: "old", themes: [] },
       onIntent: () => undefined,
     });
-    // 第二次渲染：revision 变了、块表少了一个（块被删则 DOM 真删）。
+    // Second render: revision changed, block list lost one (a deleted block really deletes DOM).
     widget.update(
       stateOf({ documentHtml: "new", revision: "r2", blocks: ["hr-a"], activeId: "hr-a" }),
     );
@@ -112,7 +112,7 @@ describe("canvas · 块级 diff 只写变化的块", () => {
   });
 });
 
-describe("canvas · 正文只注入一次（续）", () => {
+describe("canvas · body injected once (cont.)", () => {
   it("should skip the diff when the revision is unchanged", () => {
     const fake = createFakeHost(() => new Map([["hr-a", "<p>新</p>"]]));
     const widget = mountCanvas({
@@ -127,7 +127,7 @@ describe("canvas · 正文只注入一次（续）", () => {
   });
 });
 
-describe("canvas · 焦点与空 HTML（仍不整篇重注入）", () => {
+describe("canvas · focus and empty HTML (still no whole-document re-injection)", () => {
   it("should toggle the focus class without touching the document HTML", () => {
     const fake = createFakeHost();
     const widget = mountCanvas({
@@ -190,7 +190,7 @@ describe("canvas · syncBlocks", () => {
   });
 });
 
-describe("sidenotes/statusbar · 面板与连接状态", () => {
+describe("sidenotes/statusbar · panel and connection state", () => {
   it("should report the panel state and the active sidenote id", () => {
     const fake = createFakeHost();
     const widget = mountSidenotes(fake.host, ROOT);
@@ -200,9 +200,9 @@ describe("sidenotes/statusbar · 面板与连接状态", () => {
       { op: "attr", args: [`${ROOT} #hr-notes`, "data-active-id", "hr-a"] },
       { op: "attr", args: [`${ROOT} #hr-notes`, "data-active-id", "<removed>"] },
     ]);
-    // `sidenotes--open` 不归 widget 管：它的唯一写者是 `syncView`（`wiring.ts:84`），
-    // 因为“打开”由 `panel === "sidenote" || diff.open` 两个字段共同决定。
-    // 那条表达式的断言在 `wiring.test.ts`（`syncView · 面板开合类`）。
+    // `sidenotes--open` is not the widget's: its only writer is `syncView` (`wiring.ts:84`),
+    // because "open" is decided by two fields — `panel === "sidenote" || diff.open`.
+    // That expression is asserted in `wiring.test.ts` (`syncView · panel open/close classes`).
   });
 
   it("should rewrite the connection text only when it changes", () => {

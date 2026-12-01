@@ -1,7 +1,7 @@
-// 两条"丢掉了但不告诉用户"的路径——
-// ① 跨块选区被静默丢弃（选区必须有可见反馈）；
-// ② `GET /annotations` 已经返回 `diagnostics`（core 的 `annotation-replies.ts` 会带），
-//    但 app 侧 0 命中，用户永远看不到"你的 meta 有行被跳过了"。
+// Two paths that "drop something without telling the user" —
+// ① a cross-block selection silently dropped (a selection must give visible feedback);
+// ② `GET /annotations` already returns `diagnostics` (core's `annotation-replies.ts` carries it),
+//    but the app side shows 0 hits — the user never sees "lines of your meta were skipped".
 
 import { describe, expect, it } from "vitest";
 
@@ -14,10 +14,10 @@ import {
   writesContaining,
 } from "./support/notes-harness.ts";
 
-describe("跨块选区 · 必须给可见提示", () => {
+describe("cross-block selection · must give a visible notice", () => {
   it("should tell the user why the cross-block selection was dropped", () => {
     const h = bootedWith();
-    // 先有一个合法块内选区："不变"才有对象可断（否则判据是“本来就是 undefined”）。
+    // First a legal in-block selection: "unchanged" needs an object to compare (otherwise the criterion is "it was undefined all along").
     selectOf(h, SELECTION);
     const kept = h.store.get().noteTarget;
     expect(kept).toBeDefined();
@@ -30,7 +30,7 @@ describe("跨块选区 · 必须给可见提示", () => {
   });
 });
 
-describe("服务端诊断 · 必须送到用户眼前", () => {
+describe("server diagnostics · must reach the user's eyes", () => {
   it("should surface the diagnostics returned with the annotation list", async () => {
     const h = bootedWith({ diagnostics: ["hr-meta.annotations[1] 缺少 id/targetId"] });
     await flush();

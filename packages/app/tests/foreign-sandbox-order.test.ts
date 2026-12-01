@@ -1,8 +1,8 @@
-// 对抗面：foreign iframe 的 sandbox 必须先于 src 落位。
-// 静态 index.html 的 <iframe id="hr-foreign-frame"> 不自带 sandbox——第一次 src 导航若
-// 抢在 sandbox 设值前提交，外来文档就以**无沙箱**的同源页面加载一轮（读 cookie、同源 fetch）。
-// 同一任务里先 src 后 sandbox 在主流浏览器上通常仍被沙箱化（沙箱标志在导航提交时采样），
-// 但这是规范灰区；bfcache 恢复/元素复用路径上顺序就是生死。钉死顺序，不赌时序。
+// Adversarial surface: the foreign iframe's sandbox must be in place before src.
+// The static index.html's <iframe id="hr-foreign-frame"> carries no sandbox — if the first src navigation
+// commits before sandbox is set, the foreign document loads one round as an **unsandboxed** same-origin page
+// (reads cookies, same-origin fetches). src-then-sandbox in the same task is usually still sandboxed on
+// mainstream browsers (the flags are sampled at navigation commit), but that is a spec gray area; on bfcache-restore/element-reuse paths the order is life or death. Pin the order — do not bet on timing.
 
 import { describe, expect, it } from "vitest";
 
@@ -29,7 +29,7 @@ const depsOf = (host: ReturnType<typeof createFakeHost>["host"]): ForeignDeps =>
   theme: undefined,
 });
 
-describe("foreign · sandbox/src 落位顺序", () => {
+describe("foreign · sandbox/src ordering", () => {
   it("should set the sandbox attribute before the first src navigation", () => {
     const fake = createFakeHost();
     mountForeign(depsOf(fake.host));

@@ -1,5 +1,5 @@
-// 这层管：`boot` 测试的共享夹具（假 Host / 假 Sse / 假时钟泵 + 计数 store）。
-// 测试文件只保留用例本身，规模门（≤300 行）与函数门（≤40 行）才过得去。
+// This layer owns: shared fixture for `boot` tests (fake Host / fake Sse / fake clock pump + counting store).
+// Test files keep only the cases themselves, so the size gate (≤300 lines) and the function gate (≤40 lines) pass.
 
 import type { BootDeps, OutlineResponse } from "../../src/boot.ts";
 import type { KeyLike } from "../../src/keys.ts";
@@ -47,7 +47,7 @@ interface Sink {
   readonly navigated: { path: string; annotationId?: string }[];
 }
 
-/** 三个读接口各记一次调用，写在一起比在 `transportOf` 里堆三段长。 */
+/** The three read interfaces each record a call; kept in one place rather than piling three blocks inside `transportOf`. */
 const fetchTripleOf = (
   counters: Counters,
 ): Pick<BootDeps, "fetchDocument" | "fetchModel" | "fetchOutline"> => ({
@@ -65,7 +65,7 @@ const fetchTripleOf = (
   },
 });
 
-/** SSE/主题/IO 三组依赖各自独立，`harnessOf` 只做拼装。 */
+/** The three dependency groups — SSE/theme/IO — are independent; `harnessOf` only assembles them. */
 const transportOf = (
   sink: Sink,
   styleOk: boolean,
@@ -172,7 +172,7 @@ export const harnessOf = (styleOk: boolean): Harness => {
   };
 };
 
-/** 在 `createStore` 外面套一层：记录 `subscribe` 的调用与返回的退订函数是否被调用。 */
+/** Wraps `createStore` in one layer: records `subscribe` calls and whether the returned unbinder was invoked. */
 export const countingStore = (
   inner: Store,
 ): { store: Store; counts: { subscribe: number; off: number } } => {

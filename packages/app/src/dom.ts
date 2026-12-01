@@ -1,6 +1,7 @@
-// 这层管：`Host` 接口 + 唯一真实 DOM 适配器 `createDomHost(document)`。
-// **不引用 DOM lib**（本仓库 tsconfig 的 `lib` 只有 ES2023）：这里只声明"用到的那几个成员"的结构类型，
-// `main.ts` 传入真实 `document`；widgets 因此只依赖 `Host`/`NodeSpec`，不碰实现。
+// This layer owns: the `Host` interface + the only real DOM adapter `createDomHost(document)`.
+// **No DOM lib reference** (this repo's tsconfig `lib` is ES2023 only): only structural types for
+// "the members actually used" are declared here; `main.ts` passes the real `document`, so widgets
+// depend only on `Host`/`NodeSpec`, never on the implementation.
 
 import { escapeAttr } from "./escape-attr.ts";
 
@@ -11,7 +12,7 @@ export interface NodeSpec {
   readonly children?: readonly NodeSpec[];
 }
 
-/** 镜像 `@hreader/core` 的 `TextAnchor`：app 不能依赖 core（会拉进 node 内建），故只镜像结构。 */
+/** Mirrors `@hreader/core`'s `TextAnchor`: app cannot depend on core (it would pull in node builtins), so only the structure is mirrored. */
 export interface AnchorSpec {
   readonly exact: string;
   readonly prefix: string;
@@ -19,7 +20,7 @@ export interface AnchorSpec {
   readonly start: number;
 }
 
-/** 镜像 `@hreader/core` 的 `ChunkKind | TextChunk`（同上，纯结构镜像）。 */
+/** Mirrors `@hreader/core`'s `ChunkKind | TextChunk` (same as above — pure structural mirror). */
 export type DiffKind = "same" | "ins" | "del";
 
 export interface DiffChunk {
@@ -27,7 +28,7 @@ export interface DiffChunk {
   readonly text: string;
 }
 
-/** 事件里我们用到的两个成员：`closest` 与 `value`。真实 target 用 `Reflect` 适配，不做类型断言。 */
+/** The two members we use from an event: `closest` and `value`. The real target is adapted via `Reflect`, without type assertions. */
 export interface TargetLike {
   readonly closest?: (selector: string) => { getAttribute: (name: string) => string | null } | null;
   readonly value?: string;
@@ -35,9 +36,9 @@ export interface TargetLike {
   readonly key?: string;
   /** `event.preventDefault` (a prototype method forwarded through the adapter): lets a widget swallow a default action, e.g. reroute a link click through the desktop bridge. */
   readonly preventDefault?: () => void;
-  /** 由 `Host.on` 预解析的 `[data-toc-id]`：widget 只读这一个字段，不碰选择器/属性名。 */
+  /** `[data-toc-id]` pre-resolved by `Host.on`: a widget reads only this field, never selector/attribute names. */
   readonly tocId?: string | undefined;
-  /** 由 `Host.on` 预解析的 `[data-hr-id]:not(article)`：正文块点击只读这一个字段。 */
+  /** `[data-hr-id]:not(article)` pre-resolved by `Host.on`: a body-block click reads only this field. */
   readonly blockId?: string | undefined;
 }
 
@@ -47,13 +48,13 @@ export interface Host {
   readonly html: (selector: string, markup: string) => void;
   readonly cls: (selector: string, name: string, on: boolean) => void;
   readonly children: (selector: string, specs: readonly NodeSpec[]) => void;
-  /** 把整篇 HTML 按 `data-hr-id` 拆成"块 id → 块 innerHTML"（正文增量更新的输入）。 */
+  /** Split the whole HTML by `data-hr-id` into "block id → block innerHTML" (input for incremental body updates). */
   readonly blocks: (markup: string) => ReadonlyMap<string, string>;
-  /** 只替换某一块的 innerHTML（不整篇重载，滚动位置因此不丢）。 */
+  /** Replace only one block's innerHTML (no full reload, so scroll position is kept). */
   readonly blockHtml: (id: string, markup: string) => void;
-  /** 块在新文档里不存在了：从 DOM 真正删掉（**必选**，缺实现就是漏删块）。 */
+  /** A block no longer exists in the new document: truly remove it from the DOM (**required** — a missing implementation leaks stale blocks). */
   readonly removeBlock: (id: string) => void;
-  /** 同步整篇 HTML 中新增、改标签或重排的块，保留未改动块与选区。 */
+  /** Sync blocks that were added, retagged, or reordered in the whole HTML, keeping untouched blocks and the selection. */
   readonly syncBlocks?: (markup: string) => void;
   readonly on: (
     selector: string,
@@ -69,29 +70,29 @@ export interface Host {
   readonly focused?: (selector: string) => boolean;
   /** Release the DOM focus the element at `selector` holds (a no-op when it isn't focused). Optional — fake hosts may omit it. */
   readonly blur?: (selector: string) => void;
-  /** 文档序取全部命中元素（演示模式的步进元素枚举）；**必选**，缺实现就是步进永远不出现。 */
+  /** All matching elements in document order (enumeration of step elements for present mode); **required** — a missing implementation means steps never appear. */
   readonly all: (selector: string) => readonly ElementLike[];
-  /** 锚点是否存在：模板缺锚点必须**可见地失败**，不能静默跳过。可选：假 host 可省。 */
+  /** Whether an anchor exists: a missing template anchor must **fail visibly**, never be silently skipped. Optional — fake hosts may omit it. */
   readonly has?: (selector: string) => boolean;
   readonly destroy: () => void;
 }
 
-/** `document` 的最小结构：查询、建元素、拿到 `<style>`/`<select>` 的那几个成员。 */
+/** Minimal structure of `document`: query, create elements, and the members that reach `<style>`/`<select>`. */
 export interface DocumentLike {
   readonly body: { readonly getAttribute: (name: string) => string | null };
   /** `document.activeElement`: read fresh on every call; absent means the environment does not expose focus (restore/blur degrade to no-ops). */
   readonly activeElement?: ElementLike | null;
   readonly querySelector: (selector: string) => ElementLike | null;
-  /** `Host.all` 的唯一来源；缺省表示环境不支持枚举（`all` 返回空）。 */
+  /** The sole source of `Host.all`; absent means the environment cannot enumerate (`all` returns empty). */
   readonly querySelectorAll?: (selector: string) => readonly ElementLike[];
   readonly createElement: (tag: string) => ElementLike;
-  /** Fullscreen API 三段（进入 / 退出 / 当前态）：任一缺席即整体退化，演示模式落回"铺满视口"。 */
+  /** The three Fullscreen API pieces (enter / exit / current state): any one absent degrades the whole thing, and present mode falls back to "fill the viewport". */
   readonly documentElement?: { readonly requestFullscreen?: () => Promise<void> };
   readonly exitFullscreen?: () => Promise<void>;
   readonly fullscreenElement?: unknown;
   readonly addEventListener?: (type: string, handler: () => void) => void;
   readonly removeEventListener?: (type: string, handler: () => void) => void;
-  /** `Range` 的最小声明（块内字符偏移的度量）；缺省表示不量偏移。 */
+  /** Minimal `Range` declaration (for measuring in-block character offsets); absent means offsets are not measured. */
   readonly createRange?: () => {
     readonly selectNodeContents: (node: unknown) => void;
     readonly setEnd: (node: unknown, offset: number) => void;
@@ -143,9 +144,11 @@ const paint = (root: DocumentLike, spec: NodeSpec): ElementLike => {
   return element;
 };
 
-/** 主题 CSS 的注释里会出现字面 `<article …>`（如 slides 分页注释）：先把这些非正文区段
- *  抹成等长空白（保住索引）再定位文章起点，否则截出来的"正文"会从 CSS 注释中间开始，
- *  注释尾巴和后面的规则文本会被解析成游离元素、直接渲染在正文顶部。 */
+/** Theme CSS comments can contain a literal `<article …>` (e.g. the slides pagination comment):
+ *  first mask these non-body regions with equal-length whitespace (preserving indexes), then
+ *  locate the article start — otherwise the extracted "body" begins in the middle of a CSS
+ *  comment, and the comment tail plus the rule text after it get parsed as stray elements that
+ *  render at the top of the body. */
 const stripHeadOf = (markup: string): string => {
   const masked = markup.replace(
     /<style\b[\s\S]*?<\/style>|<script\b[\s\S]*?<\/script>|<!--[\s\S]*?-->/giu,
@@ -180,10 +183,10 @@ const parsedBlocksOf = (
   topOnly = false,
 ): Map<string, ElementLike> => {
   const box = root.createElement("div");
-  // 游离 `<div>` 解析：不进活动文档（`innerHTML` 的受控使用点之一）。
+  // Detached `<div>` parsing: it never enters the live document (one of the controlled `innerHTML` use points).
   box.innerHTML = stripHeadOf(markup);
   const direct = topOnly ? box.querySelectorAll("article[data-hr-id] > [data-hr-id]") : [];
-  // 跳过根 `<article>` 自身，索引文档内所有可寻址块（整块同步时优先取 `<article>` 直接子块以保住包装容器）。
+  // Skip the root `<article>` itself and index every addressable block in the document (for whole-block sync, prefer `<article>`'s direct children to keep the wrapper container).
   const nodes = direct.length > 0 ? direct : box.querySelectorAll("[data-hr-id]:not(article)");
   return indexBlocks(nodes);
 };
@@ -223,7 +226,7 @@ const syncAllBlocks = (root: DocumentLike, markup: string): void => {
   }
 };
 
-/** 结构/事件无关的那一半（纯读改写）。 */
+/** The half that is independent of structure/events (pure read-write). */
 const paintOps = (
   root: DocumentLike,
 ): Pick<Host, "children" | "blocks" | "blockHtml" | "removeBlock" | "syncBlocks"> => ({
@@ -238,7 +241,7 @@ const paintOps = (
   },
   blockHtml: (id, markup) => {
     const element = found(root, `[data-hr-id="${escapeAttr(id)}"]`);
-    // 第二处：块级替换（内容来自服务器，已过白名单；不整篇重载所以滚动位置不丢）。
+    // Second use point: block-level replacement (content comes from the server and is already whitelisted; no full reload, so scroll position is kept).
     if (element !== undefined && element.innerHTML !== markup) element.innerHTML = markup;
   },
   removeBlock: (id) => {
@@ -313,7 +316,7 @@ export const createDomHost = (root: DocumentLike): Host => {
   const on: Host["on"] = (selector, type, handler) => {
     const element = found(root, selector);
     if (element === undefined) return () => undefined;
-    // 真实 DOM 的 `value` 与 `closest` 在原型链上，直接对象展开会丢掉：必须显式转接并保留 `this`。
+    // `value` and `closest` live on the real DOM's prototype chain — a plain object spread loses them: they must be forwarded explicitly with `this` preserved.
     const listener = (event: {
       target: TargetLike;
       key?: unknown;

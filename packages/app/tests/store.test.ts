@@ -1,4 +1,4 @@
-// 这层管：`store` 的三条契约——同引用不通知、退订后不再通知、多订阅按注册顺序。
+// This layer tests: `store`'s three contracts — same reference does not notify, no notify after unsubscribe, multiple subscribers in registration order.
 
 import { describe, expect, it, vi } from "vitest";
 
@@ -7,20 +7,20 @@ import { stateOf } from "./support/fake-host.ts";
 
 const storeAt = (activeId: string) => createStore(stateOf({ activeId, blocks: ["hr-a", "hr-b"] }));
 
-describe("store · 不通知", () => {
+describe("store · no notification", () => {
   it("should return the initial state and not notify for a no-op intent", () => {
     const store = storeAt("hr-b");
     const listener = vi.fn();
     store.subscribe(listener);
 
-    store.dispatch({ kind: "move", delta: 1 }); // 已在最后一块
+    store.dispatch({ kind: "move", delta: 1 }); // already on the last block
 
     expect(store.get().activeId).toBe("hr-b");
     expect(listener).not.toHaveBeenCalled();
   });
 });
 
-describe("store · 通知顺序", () => {
+describe("store · notification order", () => {
   it("should notify subscribers in registration order", () => {
     const store = storeAt("hr-a");
     const seen: string[] = [];
@@ -33,7 +33,7 @@ describe("store · 通知顺序", () => {
   });
 });
 
-describe("store · 退订", () => {
+describe("store · unsubscribe", () => {
   it("should stop notifying after unsubscribe", () => {
     const store = storeAt("hr-a");
     const listener = vi.fn();
@@ -59,7 +59,7 @@ describe("store · 退订", () => {
   });
 });
 
-describe("store · 传出去的状态", () => {
+describe("store · state handed out", () => {
   it("should hand the new state to listeners", () => {
     const store = storeAt("hr-a");
     const listener = vi.fn();

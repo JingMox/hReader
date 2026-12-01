@@ -1,4 +1,4 @@
-// 这层管：0-token 主题切换的四条契约——幂等、失败保留旧 CSS、成功才记录、幂等按已应用 id。
+// This layer tests: the four contracts of 0-token theme switching — idempotent, failure keeps old CSS, only success records, idempotency keys on the applied id.
 
 import { describe, expect, it, vi } from "vitest";
 
@@ -19,10 +19,10 @@ const setup = (): Setup => {
   return { loadCss, applied, switcher: createStyleSwitch({ loadCss, applyCss }) };
 };
 
-/** 长得像 Error、但不是 Error 实例的 rejection：用来打到 `String(error)` 那一支。 */
+/** A rejection that looks like an Error but is not an Error instance: used to hit the `String(error)` branch. */
 const notAnError = (): Error => ({ name: "fake", message: "boom" });
 
-describe("createStyleSwitch · 幂等", () => {
+describe("createStyleSwitch · idempotent", () => {
   it("should not reload the theme that is already current", async () => {
     const { loadCss, applied, switcher } = setup();
     await expect(switcher.select("manuscript", "manuscript")).resolves.toEqual({
@@ -53,7 +53,7 @@ describe("createStyleSwitch · 幂等", () => {
   });
 });
 
-describe("createStyleSwitch · 成功路径", () => {
+describe("createStyleSwitch · success path", () => {
   it("should load and apply a new theme", async () => {
     const { loadCss, applied, switcher } = setup();
     await expect(switcher.select("manuscript", "atelier-editorial")).resolves.toEqual({
@@ -65,7 +65,7 @@ describe("createStyleSwitch · 成功路径", () => {
   });
 });
 
-describe("createStyleSwitch · 失败路径", () => {
+describe("createStyleSwitch · failure path", () => {
   it("should keep the old CSS when loading fails and not remember the id", async () => {
     const loadCss = vi.fn(() => Promise.reject(new Error("404 no such theme")));
     const applied: string[] = [];

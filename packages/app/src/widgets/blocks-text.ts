@@ -1,5 +1,5 @@
-// 这层管：块 HTML → 纯文本（`c` 键的整块锚点、diff 的 after）。标签只在这里被剥一次，
-// 因此 `main.ts` 保持"只做组装"。
+// This layer owns: block HTML → plain text (the `c` key's whole-block anchor, diff's "after").
+// Tags are stripped exactly once, here — so `main.ts` can stay "assembly only".
 
 import type { Host } from "../dom.ts";
 

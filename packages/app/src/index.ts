@@ -1,4 +1,5 @@
-// 这层管：包的公共面。只导出"配对侧（测试 / 未来 CLI 内嵌）会用到"的构造器；内部细节不外泄。
+// This layer owns: the package's public surface. Only constructors that "the other side
+// (tests / a future CLI embedding) would use" are exported; internals do not leak.
 export type { Host, NodeSpec } from "./dom.ts";
 export { boot, type BootDeps, type Booted } from "./boot.ts";
 export { createStore, type Store } from "./store.ts";

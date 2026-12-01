@@ -1,13 +1,14 @@
-// 这层管：SSE 连接的生命周期——指数退避（1s 起 ×2、上限 30s、±20% 抖动）、重连重置、
-// "旧 revision 丢弃"，以及具名事件（`doc.changed`/`library.changed`）。
-// `EventSource` 可注入，纯逻辑全部在回调里。
+// This layer owns: the SSE connection lifecycle — exponential backoff (1s base ×2, 30s cap, ±20%
+// jitter), reset on reconnect, "stale revision dropped", and named events
+// (`doc.changed`/`library.changed`).
+// `EventSource` is injectable; all pure logic lives in the callbacks.
 
 import { isRecord, stringOf } from "./guard.ts";
 import type { ConnState } from "./state.ts";
 
 export interface MessageEventLike {
   readonly data: string;
-  /** 帧头 `id:`：浏览器总会给（没有 `id:` 时是空串）；测试构造的事件可能省略。 */
+  /** The frame's `id:` header: browsers always provide it (empty string when the frame has no `id:`); test-built events may omit it. */
   readonly lastEventId?: string;
 }
 
@@ -24,8 +25,9 @@ export interface SseEvent {
   readonly payload: Readonly<Record<string, unknown>>;
 }
 
-/** 服务端会用的具名事件；`message` 作为兜底（无 `event:` 行的实现）。
- *  `permissions.changed` 在此登记才算"听到"：EventSource 只派发已监听的具名事件。 */
+/** Named events the server may send; `message` is the fallback (for implementations without an
+ *  `event:` line). `permissions.changed` only counts as "heard" once registered here: EventSource
+ *  only dispatches named events that are being listened to. */
 const NAMED = [
   "doc.changed",
   "doc.reloaded",
@@ -60,10 +62,10 @@ const backoffOf = (attempt: number, random: () => number): number => {
   return Math.round(raw * (1 - JITTER + random() * JITTER * 2));
 };
 
-/** 帧头 id 是十进制字符串；`>=` 让重放/乱序的旧帧被丢弃（`""` 视为 0，即"还没见过任何帧"）。 */
+/** The frame id is a decimal string; `>=` drops replayed/out-of-order old frames (`""` counts as 0 — "no frame seen yet"). */
 const isStale = (lastEventId: string, id: number): boolean => Number(lastEventId) >= id;
 
-/** 载荷只取 `payload` 一层的浅拷贝；`id`/`type` 以帧为准。 */
+/** The payload keeps only a shallow copy of the `payload` level; `id`/`type` come from the frame. */
 const payloadOf = (raw: string): Readonly<Record<string, unknown>> | undefined => {
   try {
     const value: unknown = JSON.parse(raw);
@@ -78,7 +80,7 @@ interface Ctl {
   cancel: (() => void) | undefined;
   attempt: number;
   closed: boolean;
-  /** 上一帧的帧头 `id:`（字符串原值）：`0` 与 `""` 是不同状态，不能压成数字。 */
+  /** The previous frame's `id:` header (raw string): `0` and `""` are different states — must not be collapsed into a number. */
   lastEventId: string;
 }
 
@@ -105,7 +107,7 @@ const connectOf = (ctl: Ctl, url: string, deps: SseDeps, handlers: SseHandlers):
     ctl.source = opened;
     opened.setOpen(() => {
       ctl.attempt = 0;
-      ctl.cancel?.(); // 重连成功：清掉待触发的退避定时器
+      ctl.cancel?.(); // Reconnect succeeded: clear the pending backoff timer
       ctl.cancel = undefined;
       handlers.onState("live");
     });
@@ -114,7 +116,7 @@ const connectOf = (ctl: Ctl, url: string, deps: SseDeps, handlers: SseHandlers):
       if (ctl.closed) return;
       ctl.attempt += 1;
       handlers.onState("reconnecting");
-      ctl.cancel?.(); // 不叠加定时器：先撤旧的再设新的
+      ctl.cancel?.(); // No stacked timers: cancel the old one before scheduling the new
       ctl.cancel = deps.schedule(backoffOf(ctl.attempt, deps.random), () => {
         if (!ctl.closed) connectOf(ctl, url, deps, handlers)();
       });

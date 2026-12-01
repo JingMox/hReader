@@ -1,5 +1,5 @@
 // This layer covers `widgets/ann-panel` (D55) through the REAL dom host on
-// happy-dom: grouping (待处理 / 已解决 / 找不到位置), card text rendered
+// happy-dom: grouping (pending / resolved / cannot locate), card text rendered
 // textContent-only (the XSS assertions live here), actions
 // (reply / resolve / reopen / delete+confirm) → io writes + onChanged refresh,
 // click → focus post + selection, `open` → select + scrollIntoView, selection

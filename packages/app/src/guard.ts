@@ -1,5 +1,6 @@
-// 这层管：运行时形状守卫。`JSON.parse` 的结果是 `unknown`，先过这里再进逻辑；
-// 不用 `Reflect`、不用 `as`——`in` 收窄与数组排除已经够用。
+// This layer owns: runtime shape guards. The result of `JSON.parse` is `unknown` — it passes
+// through here before entering logic; no `Reflect`, no `as` — `in` narrowing and array exclusion
+// are enough.
 
 export const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -32,7 +33,7 @@ const isLostOf = (value: unknown): value is NonNullable<WireCard["lost"]> =>
 const isOptionalString = (value: unknown): boolean =>
   value === undefined || typeof value === "string";
 
-/** 一条卡片：`id`/`nodeId`/`note`/`status` 是后续选择器与渲染的前提，必填；其余字段给了就要对。 */
+/** One card: `id`/`nodeId`/`note`/`status` are prerequisites for later selectors and rendering — required; the other fields must be right if given. */
 const isAnnotationCard = (value: unknown): value is WireCard =>
   isRecord(value) &&
   typeof value["id"] === "string" &&
@@ -43,7 +44,7 @@ const isAnnotationCard = (value: unknown): value is WireCard =>
   isOptionalString(value["resolutionNote"]) &&
   (value["lost"] === undefined || isLostOf(value["lost"]));
 
-/** `GET /api/doc/<id>/annotations` → 卡片列表 + 失效锚点 + 诊断。 */
+/** `GET /api/doc/<id>/annotations` → card list + lost anchors + diagnostics. */
 export const isAnnotationList = (
   value: unknown,
 ): value is {
@@ -129,7 +130,7 @@ export const isDocMetaReply = (value: unknown): value is DocMetaReply =>
   isNullableString(value["savedAt"]) &&
   (value["diagnostics"] === undefined || isStringArray(value["diagnostics"]));
 
-/** `GET /api/doc/<id>/notes/<anId>/diff` → 服务端算好的 chunk。 */
+/** `GET /api/doc/<id>/notes/<anId>/diff` → chunks computed by the server. */
 export const isDiffResponse = (
   value: unknown,
 ): value is {

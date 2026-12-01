@@ -1,5 +1,7 @@
-// 这层管：Visual Diff 的右栏渲染；只产出 NodeSpec，**不碰正文 DOM**。
-// `ins`/`del` 用真实元素表达语义；Accept 只关视图、Revert 走 undo 请求（与正文无关）。
+// This layer owns: right-column rendering of the visual diff; it only produces NodeSpec and
+// **never touches the body DOM**.
+// `ins`/`del` use real elements to carry semantics; Accept only closes the view, Revert goes
+// through an undo request (unrelated to the body).
 
 import type { DiffChunk, DiffKind, NodeSpec } from "../dom.ts";
 
@@ -16,13 +18,13 @@ const kindTag: Readonly<Record<DiffKind, string>> = {
   del: "del",
 };
 
-/** 空 chunk 已在 `diffText` 丢弃；这里再做一次防御——右栏不该出现零宽元素。 */
+/** Empty chunks are already dropped in `diffText`; this is defense in depth — the right column must never show zero-width elements. */
 export const diffSpecsOf = (view: DiffView): readonly NodeSpec[] =>
   view.chunks
     .filter((chunk) => chunk.text !== "")
     .map((chunk) => ({
       tag: kindTag[chunk.kind],
-      // `data-hr-node` 让面板能标出"这是哪一块"的 diff（服务端按块算）。
+      // `data-hr-node` lets the panel mark "which block" a diff belongs to (the server computes per-block).
       attrs: { "data-hr-diff": chunk.kind, "data-hr-node": view.nodeId },
       text: chunk.text,
     }));

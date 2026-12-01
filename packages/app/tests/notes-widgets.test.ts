@@ -1,6 +1,6 @@
-// 这层管：批注/diff 的纯 widget/辅助——选区、块文本、右栏卡、diff 规格、闪烁。
-// 全是纯函数或注入式接线；真 DOM 交给 fake host 记录调用。
-// 写请求与 `coarseDiff` 在 `notes-io.test.ts`。
+// This layer tests: pure widgets/helpers of annotations/diff — selection, block text, side-rail cards, diff specs, flashing.
+// All pure functions or injected wiring; real DOM is left to the fake host to record calls.
+// Write requests and `coarseDiff` live in `notes-io.test.ts`.
 
 import { describe, expect, it } from "vitest";
 
@@ -101,7 +101,7 @@ const selectionLike = (over: SelectionOver = {}): SelectionLike => {
   };
 };
 
-describe("rawSelectionOf · 正常路径", () => {
+describe("rawSelectionOf · normal path", () => {
   it("should describe a single-node selection", () => {
     expect(rawSelectionOf(selectionLike())).toEqual({
       nodeId: "hr-a",
@@ -121,7 +121,7 @@ describe("rawSelectionOf · 正常路径", () => {
   });
 });
 
-describe("rawSelectionOf · 退化输入", () => {
+describe("rawSelectionOf · degraded inputs", () => {
   it("should return undefined for a null selection", () => {
     expect(rawSelectionOf(null)).toBeUndefined();
   });
@@ -166,7 +166,7 @@ describe("textOfBlocks", () => {
   });
 });
 
-describe("annotationSpecsOf · 分组", () => {
+describe("annotationSpecsOf · grouping", () => {
   it("should split pending/resolved and keep input order", () => {
     const specs = annotationSpecsOf([
       { id: "an-1", nodeId: "hr-a", note: "一", status: "pending" },
@@ -207,7 +207,7 @@ describe("annotationSpecsOf · 分组", () => {
   });
 });
 
-describe("annotationSpecsOf · 失效标记", () => {
+describe("annotationSpecsOf · lost markers", () => {
   it("should label both lost reasons and omit the label when not lost", () => {
     const [orphaned] = annotationSpecsOf([
       { id: "an-1", nodeId: "hr-a", note: "x", status: "pending", lost: "orphaned" },

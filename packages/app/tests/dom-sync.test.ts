@@ -1,5 +1,5 @@
-// 这层管：`dom.ts` 新增修复的 100% 覆盖——`stripHeadOf`（剥除 head 并同步 `#hr-theme`）、
-// `<textarea>.value` 清空、原型链 `value`/`closest` 转发，`blockId` 预解析与 `syncBlocks`。
+// This layer tests: 100% coverage of `dom.ts`'s new fixes — `stripHeadOf` (strips head and syncs `#hr-theme`),
+// `<textarea>.value` clearing, prototype-chain `value`/`closest` forwarding, `blockId` pre-resolution and `syncBlocks`.
 
 import { describe, expect, it } from "vitest";
 
@@ -18,7 +18,7 @@ const blockOf = (tag: string, id: string, component?: string): FakeElement => {
   return el;
 };
 
-describe("dom · stripHeadOf 与同步 #hr-theme", () => {
+describe("dom · stripHeadOf and #hr-theme sync", () => {
   it("should strip <head> and sync <style id=hr-theme> into #hr-theme once", () => {
     const doc = createFakeDocument();
     const docEl = fakeElement("article");
@@ -67,7 +67,7 @@ describe("dom · stripHeadOf 与同步 #hr-theme", () => {
     const docEl = fakeElement("article");
     docEl.innerHTML = '<article data-hr-id="doc-root"></article>';
     doc.bySelector.set("#hr-doc", docEl);
-    // 唯一一处 `<article` 在 style 注释里 → 起点找不到 → 原样返回（既有兜底）。
+    // The only `<article` lives inside the style comment → no start found → returned verbatim (the existing fallback).
     createDomHost(doc).html("#hr-doc", "<style>/* <article */</style>");
     expect(docEl.innerHTML).toBe("<style>/* <article */</style>");
     createDomHost(doc).html("#hr-doc", "<p>没有收尾标签</p><article");
@@ -85,7 +85,7 @@ describe("dom · stripHeadOf 与同步 #hr-theme", () => {
   });
 });
 
-describe("dom · textarea.value 与原型链 TargetLike", () => {
+describe("dom · textarea.value and prototype-chain TargetLike", () => {
   it("should sync input/textarea .value only when it actually changed", () => {
     const doc = createFakeDocument();
     const ta = fakeElement("textarea");
@@ -126,7 +126,7 @@ describe("dom · textarea.value 与原型链 TargetLike", () => {
   });
 });
 
-describe("dom · syncBlocks · 新增/改标签/重排", () => {
+describe("dom · syncBlocks · add/retag/reorder", () => {
   it("should insert new blocks, replace changed tags/components, and reorder existing blocks", () => {
     const doc = createFakeDocument();
     const article = fakeElement("article");
@@ -160,7 +160,7 @@ describe("dom · syncBlocks · 新增/改标签/重排", () => {
   });
 });
 
-describe("dom · syncBlocks · 兜底与优先直接子节点", () => {
+describe("dom · syncBlocks · fallback and direct-children priority", () => {
   it("should skip silently when #hr-doc container does not exist", () => {
     expect(() => {
       createDomHost(createFakeDocument()).syncBlocks?.("<p>x</p>");

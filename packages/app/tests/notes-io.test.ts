@@ -1,5 +1,5 @@
-// 批注的写请求与乐观卡：纯接线（注入 IO），不碰 DOM。
-// 降级 diff 由服务端算，浏览器只渲染 chunk —— 见 `notes-widgets.test.ts`。
+// Annotation write requests and the optimistic card: pure wiring (injected IO), no DOM.
+// The degraded diff is computed server-side, the browser only renders chunks — see `notes-widgets.test.ts`.
 
 import { describe, expect, it } from "vitest";
 
@@ -16,8 +16,8 @@ interface Call {
 
 const ioOf = (post?: AppIo["post"]): AppIo => ({
   text: () => Promise.resolve(""),
-  // 这两条用例只走写请求：读接口被调到就是接线错了。
-  json: (path) => Promise.reject(new Error(`${path} 不该被读`)),
+  // These two cases only take write requests: a read call here means the wiring is wrong.
+  json: (path) => Promise.reject(new Error(`${path} must not be read`)),
   ...(post === undefined ? {} : { post }),
 });
 
@@ -34,7 +34,7 @@ const capturingPost = (): { post: AppIo["post"]; calls: Call[] } => {
   return { post, calls };
 };
 
-describe("写请求接线 · undo", () => {
+describe("write-request wiring · undo", () => {
   it("should POST one undo with an encoded docId and the revision guard", async () => {
     const { post, calls } = capturingPost();
     const io = ioOf(post);
@@ -51,7 +51,7 @@ describe("写请求接线 · undo", () => {
   });
 });
 
-describe("写请求接线 · 批注", () => {
+describe("write-request wiring · annotations", () => {
   it("should POST the note body to the annotations route", async () => {
     const { post, calls } = capturingPost();
     const io = ioOf(post);

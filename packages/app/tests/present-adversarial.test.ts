@@ -1,5 +1,5 @@
-// 这层管：演示模式的对抗面——hash 续页的真实启动顺序、`#p=` 的各种取值、
-// 手动改 hash、退出时非当前页残留的步进属性、演示中途文档收缩/清空。
+// This layer tests: the adversarial surface of present mode — the real startup order of hash page-restore,
+// every `#p=` value shape, hand-edited hash, leftover step attributes on non-current pages at exit, document shrink/clear mid-present.
 
 import { describe, expect, it } from "vitest";
 
@@ -80,7 +80,7 @@ const mountOf = (fake: FakeHost, shell: PresentShell, intents: ReaderIntent[] = 
 
 const stepSelector = (id: string): string => `${ROOT} [data-hr-id="${id}"] [data-hr-step]`;
 
-describe("present · hash 续页的真实启动顺序", () => {
+describe("present · real startup order of hash page-restore", () => {
   it("should still resume once pages arrive after the first accounting frame", () => {
     const fake = createFakeHost();
     const { shell } = shellOf({ hash: "p=2" });
@@ -95,7 +95,7 @@ describe("present · hash 续页的真实启动顺序", () => {
     });
     store.subscribe(widget.update);
 
-    // 真实 boot 顺序：startFlows 的记账帧先到（pages 还没回来），hydrate 才带页表。
+    // The real boot order: startFlows' bookkeeping frame arrives first (pages not back yet), hydrate brings the page table.
     store.dispatch({ kind: "blocksLoaded", blocks: ["hr-a"], outline: [], html: "x" });
     store.dispatch({
       kind: "blocksLoaded",
@@ -113,14 +113,14 @@ describe("present · hash 续页的真实启动顺序", () => {
     const intents: ReaderIntent[] = [];
     const widget = mountOf(fake, shell, intents);
 
-    // 页表一直为空：续页意图此刻发了也会被 reduce 拒绝，widget 要等页表到了才发。
+    // Page table stays empty: a restore intent emitted now would be rejected by reduce; the widget waits for the table before emitting.
     widget.update(stateOf({ documentHtml: "x" }));
     widget.update(stateOf({ documentHtml: "x" }));
     expect(intents).toEqual([]);
   });
 });
 
-describe("present · #p= 的取值边界", () => {
+describe("present · #p= value boundaries", () => {
   const intentsOf = (hash: string): readonly ReaderIntent[] => {
     const fake = createFakeHost();
     const { shell } = shellOf({ hash });
@@ -150,14 +150,14 @@ describe("present · #p= 的取值边界", () => {
   });
 });
 
-describe("present · 手动改 hash", () => {
+describe("present · hand-edited hash", () => {
   it("should overwrite a manually edited hash on the next turn instead of honoring it", () => {
     const fake = createFakeHost();
     const { shell, log } = shellOf();
     const widget = mountOf(fake, shell);
     widget.update(presenting({ present: { active: true, page: 0 } }));
 
-    // 用户手动把地址栏改成 #p=3：没有 hashchange 监听，下一次翻页写回真实页码。
+    // User hand-edits the address bar to #p=3: there is no hashchange listener, so the next page turn writes back the real page number.
     log.hash = "p=3";
     widget.update(presenting({ present: { active: true, page: 1 } }));
 
@@ -166,7 +166,7 @@ describe("present · 手动改 hash", () => {
   });
 });
 
-describe("present · 退出时的步进清理", () => {
+describe("present · step cleanup on exit", () => {
   it("should strip step states on every visited page, not only the last one", () => {
     const fake = createFakeHost();
     const stepsA: FakeElement[] = [fakeElement("li")];
@@ -185,7 +185,7 @@ describe("present · 退出时的步进清理", () => {
   });
 });
 
-describe("present · 演示中途文档收缩", () => {
+describe("present · document shrinks mid-present", () => {
   it("should clamp the page instead of leaving every slide marked past", () => {
     const fake = createFakeHost();
     const widget = mountOf(fake, shellOf().shell);
@@ -193,7 +193,7 @@ describe("present · 演示中途文档收缩", () => {
     store.subscribe(widget.update);
     widget.update(store.get());
 
-    // 外部把三节文档改成一节：页码必须收进新页表，不能停在空无一页的位置。
+    // An external change cuts a three-section document to one: the page number must clamp into the new table, not sit on a page that no longer exists.
     store.dispatch({ kind: "blocksLoaded", blocks: ["hr-a"], outline: [], pages: ["hr-a"] });
 
     expect(store.get().present).toEqual({ active: true, page: 0 });
@@ -216,7 +216,7 @@ describe("present · 演示中途文档收缩", () => {
   });
 });
 
-describe("present · 非 slides 文档与外来文档", () => {
+describe("present · non-slides and foreign documents", () => {
   it("should mark data-hr-present=document for a non-slides managed document", () => {
     const fake = createFakeHost();
     const widget = mountOf(fake, shellOf().shell);
@@ -242,7 +242,7 @@ describe("present · 非 slides 文档与外来文档", () => {
   });
 });
 
-describe("present · 超快连按与边界页", () => {
+describe("present · ultra-fast key spam and boundary pages", () => {
   it("should stay clamped at the last page under a rapid key burst", async () => {
     const h = harnessOf(true);
     boot({

@@ -1,6 +1,6 @@
-// 这层管：入口 `main` 的"info 先分档"端到端——
-// foreign 只发 /info + /api/theme 就进 iframe 壳（正文与 model/outline 一概不拉），
-// normalizable 一键规范化后重进 managed（那时才拉主题与正文）。
+// This layer tests: the `main` entry's "classify by info first" end-to-end —
+// foreign only fetches /info + /api/theme before entering the iframe shell (body and model/outline are never fetched),
+// normalizable re-enters managed after one-click normalization (theme and body fetched only then).
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -20,7 +20,7 @@ const PERMS = `${ROOT} #hr-perms`;
 const PERM_SCRIPTS = `${ROOT} #hr-perm-scripts`;
 const PERM_NETWORK = `${ROOT} #hr-perm-network`;
 
-/** 外来壳碰到的每个选择器都登记一个假元素；带 `#hr-root` 前缀的选择器与裸 id 共用同一元素。 */
+/** Every selector the foreign shell touches gets a fake element; a `#hr-root`-prefixed selector and the bare id share the same element. */
 const installForeignDom = (): FakeElement => {
   const root = fakeElement("div");
   for (const id of REQUIRED_ANCHORS) {
@@ -33,7 +33,7 @@ const installForeignDom = (): FakeElement => {
 
 const el = (selector: string): FakeElement | undefined => stubs.doc.bySelector.get(selector);
 
-/** 外来文档的生效视图夹具：两维全关、逐文档模式（与 core 默认一致）。 */
+/** Fixture for a foreign document's effective view: both dimensions off, per-doc mode (same as the core default). */
 const permsOff = {
   scripts: false,
   network: false,
@@ -60,7 +60,7 @@ const requestBodies = (url: string): readonly Record<string, unknown>[] =>
     .filter((request) => request.method === "POST" && request.url === url)
     .map((request) => JSON.parse(String(request.body)) as Record<string, unknown>);
 
-/** 最小记录 host：`text`/`on` 是断言面，其余 op 一律 no-op（`io` 无 `post` 的用例专用）。 */
+/** Minimal recording host: `text`/`on` are the assertion surface, all other ops no-op (for cases where `io` has no `post`). */
 const recordHostOf = (): {
   readonly texts: [string, string][];
   readonly host: Host;
@@ -100,14 +100,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("main · 外来文档首屏", () => {
+describe("main · foreign document first paint", () => {
   it("should mount the sandboxed iframe with only the info request", async () => {
     install("doc.html", "http://x/", foreignDoc());
     const root = installForeignDom();
     await load();
 
-    // 分流的硬边界：iframe 自己加载 /s/，阅读器只多拿主题清单（下拉要画选项），
-    // 正文与 model/outline 一概不拉。
+    // The hard boundary of routing: the iframe loads /s/ itself; the reader only fetches the theme list (the dropdown needs options),
+    // body and model/outline are never fetched.
     expect(stubs.fetched).toEqual(["/api/doc/doc.html/info", "/api/theme"]);
 
     const frame = el(FRAME);
@@ -120,7 +120,7 @@ describe("main · 外来文档首屏", () => {
     expect(el(TEXT)?.textContent).toContain("这是普通 HTML 页面，脚本和联网默认关闭");
     expect(el(TEXT)?.textContent).toContain(COPY.foreignScriptsOff);
     expect(el(ACTION)?.textContent).toBe(COPY.foreignAllow);
-    // 底栏两个权限开关：外来文档才挂出来。
+    // The two statusbar permission toggles: only mounted for foreign documents.
     expect(el(PERMS)?.attrs.has("hidden")).toBe(false);
     expect(el(PERM_SCRIPTS)?.textContent).toBe("脚本：关");
     expect(el(PERM_NETWORK)?.textContent).toBe("联网：关");
@@ -136,7 +136,7 @@ describe("main · 外来文档首屏", () => {
   });
 });
 
-describe("main · 权限开关（POST /permissions）", () => {
+describe("main · permission toggles (POST /permissions)", () => {
   it("should POST the scripts patch, re-sandbox and reload the iframe", async () => {
     install("doc.html", "http://x/", (url) =>
       url.endsWith("/permissions")
@@ -170,7 +170,7 @@ describe("main · 权限开关（POST /permissions）", () => {
     await flush();
 
     expect(requestBodies("/api/doc/doc.html/permissions")).toEqual([{ network: true }]);
-    // 联网不收 sandbox，但生效组合变了必须重载（服务端 CSP 换了）。
+    // Network is not governed by sandbox, but an effective-combo change must reload (the server CSP changed).
     expect(el(FRAME)?.attrs.get("sandbox")).toBe("");
     expect(el(FRAME)?.attrs.get("src")).toBe("/s/doc.html?r=n1");
     expect(el(PERM_NETWORK)?.textContent).toBe("联网：开");
@@ -221,7 +221,7 @@ describe("main · 权限开关（POST /permissions）", () => {
   });
 });
 
-describe("main · iframe 刷新与卸载", () => {
+describe("main · iframe refresh and teardown", () => {
   it("should reload the iframe on a pushed doc.changed", async () => {
     install("doc.html", "http://x/", foreignDoc());
     installForeignDom();
@@ -280,7 +280,7 @@ describe("main · convert to hReader document (POST /normalize)", () => {
     await flush();
 
     expect(requestBodies("/api/doc/doc.html/normalize")).toEqual([{}]);
-    // 重进 managed：info 再取一次，主题/正文/model 这批依赖这时才出现。
+    // Re-enter managed: info is fetched again; the theme/body/model deps appear only now.
     expect(stubs.fetched.filter((url) => url.endsWith("/info"))).toHaveLength(2);
     expect(stubs.fetched).toContain("/api/doc/doc.html/model");
     expect(stubs.fetched).toContain("/api/doc/doc.html/outline");
@@ -292,7 +292,7 @@ describe("main · convert to hReader document (POST /normalize)", () => {
   it("should keep the shell and show the error when normalize is refused", async () => {
     install("doc.html", "http://x/", (url) =>
       url.endsWith("/normalize")
-        ? jsonOf({ revision: "r2" }) // 缺 cls：形状不符
+        ? jsonOf({ revision: "r2" }) // missing cls: shape mismatch
         : url.endsWith("/info")
           ? jsonOf(normalizableInfo)
           : happy(url),
@@ -308,7 +308,7 @@ describe("main · convert to hReader document (POST /normalize)", () => {
   });
 });
 
-describe("main · 外来主题（POST /api/style）", () => {
+describe("main · foreign theme (POST /api/style)", () => {
   const SELECT = `${ROOT} #hr-theme-select`;
 
   it("should POST /api/style through the real deps wiring and reload the iframe", async () => {
@@ -318,7 +318,7 @@ describe("main · 外来主题（POST /api/style）", () => {
     installForeignDom();
     await load();
 
-    // 主题清单来自 /api/theme 桩（atelier-editorial 为默认）：选项与选中态要画出来。
+    // The theme list comes from the /api/theme stub (atelier-editorial is default): options and the selected state must be painted.
     const select = el(SELECT);
     expect(select?.attrs.get("value")).toBe("atelier-editorial");
 
@@ -345,7 +345,7 @@ describe("main · 外来主题（POST /api/style）", () => {
   });
 });
 
-describe("main · info 形状守卫", () => {
+describe("main · info shape guard", () => {
   it("should reject info payloads without a known cls", async () => {
     const { isDocInfo } = await import("../src/main.ts");
 

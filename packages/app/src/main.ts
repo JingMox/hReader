@@ -1,5 +1,7 @@
-// 这层管：唯一的浏览器入口——把真 `document`/`fetch`/`EventSource`/`window` 塞进纯层。
-// （`wiring.ts` 的 `keySourceOf` 为了同处拥有键盘事件源，也持有一份最小 `window` 声明。）
+// This layer owns: the single browser entry — it pushes the real `document`/`fetch`/
+// `EventSource`/`window` into the pure layers.
+// (`wiring.ts`'s `keySourceOf` also holds a minimal `window` declaration so the keyboard event
+// source lives in one place.)
 
 import {
   boot,
@@ -34,7 +36,7 @@ import type { AnnotateEnv } from "./widgets/annotate.ts";
 import { sidecarListOf, type WireAnchor } from "./annotate-proto.ts";
 import type { DocPermissions, PermissionMode, PermissionSource } from "./widgets/foreign.ts";
 
-/** 浏览器全局的最小声明（本仓库 tsconfig 不带 DOM lib）：只写我们真正用到的成员。 */
+/** Minimal declaration of browser globals (this repo's tsconfig has no DOM lib): only the members we actually use. */
 declare const document: DocumentLike;
 declare const window: {
   readonly location: {
@@ -53,11 +55,11 @@ declare const window: {
     readonly setItem: (key: string, value: string) => void;
     readonly removeItem: (key: string) => void;
   };
-  /** `replaceState` 写 hash 不堆历史记录；缺省表示环境不支持（hash 退化为只读）。 */
+  /** `replaceState` writes the hash without piling up history entries; absent means the environment does not support it (hash degrades to read-only). */
   readonly history?: {
     readonly replaceState: (data: unknown, unused: string, url: string) => void;
   };
-  /** 划词：只读 `anchorNode/anchorOffset/focusNode/focusOffset` 四项。 */
+  /** Text selection: only reads `anchorNode/anchorOffset/focusNode/focusOffset`. */
   readonly getSelection?: () => {
     readonly anchorNode: {
       readonly parentElement: { readonly closest: BlockElementLike["closest"] } | null;
@@ -67,7 +69,7 @@ declare const window: {
       readonly parentElement?: { readonly closest: BlockElementLike["closest"] } | null;
     } | null;
     readonly focusOffset: number;
-    /** 有 Range 就用它量块内字符偏移；没有则退回 anchor/focus 偏移。 */
+    /** When a Range exists it is used to measure in-block character offsets; otherwise fall back to anchor/focus offsets. */
     readonly rangeCount?: number;
     readonly getRangeAt?: (index: number) => {
       readonly startContainer: unknown;
@@ -97,7 +99,7 @@ interface BrowserEventSource {
   readonly close: () => void;
 }
 
-/** 主题清单（`GET /api/theme`）：服务器是唯一来源，客户端不硬编码名字。 */
+/** Theme list (`GET /api/theme`): the server is the sole source — the client does not hardcode names. */
 export interface ThemeList {
   readonly themes: readonly string[];
   readonly default: string;
@@ -105,7 +107,7 @@ export interface ThemeList {
 
 export interface MainOptions {
   readonly host?: Host;
-  /** 文档 id 的读取面：`document.body[data-doc-id]` 与 `location.href` 都可注入。 */
+  /** Read surface for the doc id: `document.body[data-doc-id]` and `location.href` are both injectable. */
   readonly docIdSource?: { readonly attr: string | null; readonly href: string };
   readonly io?: AppIo;
 }
@@ -113,7 +115,7 @@ export interface MainOptions {
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null;
 
-/** `EventSource` → `SourceLike`：适配点集中在这里，其它模块只认 `SourceLike`。 */
+/** `EventSource` → `SourceLike`: the adaptation point is concentrated here; every other module only knows `SourceLike`. */
 const sourceOf = (url: string): SourceLike => {
   const source = new EventSource(url, { withCredentials: true });
   return {
@@ -154,7 +156,7 @@ const openSse = (handlers: SseHandlers) =>
     handlers,
   );
 
-/** 主题清单的形状守卫（`@internal`：可单测）。 */
+/** Shape guard for the theme list (`@internal`: unit-testable). */
 export const isThemeList = (value: unknown): value is ThemeList => {
   if (!isRecord(value)) return false;
   const themes = value["themes"];
@@ -166,7 +168,7 @@ export const isThemeList = (value: unknown): value is ThemeList => {
   );
 };
 
-/** 灌给 `io.json` 的失败点：形状不符直接抛（`@internal`，测试可直接调）。 */
+/** The failure point fed into `io.json`: throws when the shape does not match (`@internal`; tests may call it directly). */
 export const assertThemeList = (value: unknown, path = "/api/theme"): value is ThemeList => {
   if (!isThemeList(value)) throw new Error(`${path} → 响应形状不符`);
   return true;
@@ -187,7 +189,7 @@ const isPermissionMode = (value: unknown): value is PermissionMode =>
 const isPermissionSource = (value: unknown): value is PermissionSource =>
   value === "doc" || value === "global";
 
-/** `info.permissions` / `POST /permissions` 应答里嵌套的生效视图：形状不对时宁可启动失败也不猜。 */
+/** The effective view nested inside `info.permissions` / `POST /permissions` replies: when the shape is wrong, better to fail boot than guess. */
 export const isDocPermissions = (value: unknown): value is DocPermissions =>
   isRecord(value) &&
   typeof value["scripts"] === "boolean" &&
@@ -201,7 +203,7 @@ export const isDocPermissions = (value: unknown): value is DocPermissions =>
 const isPermissionsReply = (value: unknown): value is { readonly permissions: DocPermissions } =>
   isRecord(value) && isDocPermissions(value["permissions"]);
 
-/** `GET /api/doc/<id>/info`：启动分流的唯一依据；`permissions` 存在时必须形状完整。 */
+/** `GET /api/doc/<id>/info`: the sole basis for startup classification; when `permissions` is present its shape must be complete. */
 export const isDocInfo = (value: unknown): value is DocInfo =>
   isRecord(value) &&
   typeof value["revision"] === "string" &&
@@ -229,7 +231,7 @@ const isStyleResponse = (
 ): value is { readonly changed: boolean; readonly revision: string } =>
   isRecord(value) && typeof value["revision"] === "string" && typeof value["changed"] === "boolean";
 
-/** 缺省的 `AppIo`：真 `fetch`（`@internal`：测试可换掉它，不必起服务器）。 */
+/** The default `AppIo`: real `fetch` (`@internal`: tests may replace it without starting a server). */
 export const createHttpIo = (): AppIo => ({
   text: async (path) => {
     const response = await fetch(path, { credentials: "same-origin" });
@@ -264,18 +266,18 @@ export const createHttpIo = (): AppIo => ({
   },
 });
 
-/** 组装 `boot` 的依赖；IO 全部走注入（`@internal`：测试用假 io 驱动每一条分支）。 */
+/** Assembles `boot`'s deps; all IO goes through injection (`@internal`: tests drive every branch with a fake io). */
 export interface BootInput {
   readonly docId: string;
   readonly themes: ThemeList;
   readonly documentHtml: string;
   readonly io: AppIo;
   readonly host: Host;
-  /** 演示模式的浏览器环境；缺省用真 `document`/`window`（`@internal`：测试注入替身）。 */
+  /** Browser environment for present mode; defaults to the real `document`/`window` (`@internal`: tests inject a stand-in). */
   readonly present?: PresentShell;
 }
 
-/** Fullscreen API 任一缺席就整体退化（演示模式铺满视口的 CSS 兜底一直在）。 */
+/** If any piece of the Fullscreen API is absent the whole thing degrades (the CSS fallback that fills the viewport in present mode is always there). */
 const fullscreenOf = (): PresentShell["fullscreen"] => {
   if (
     document.documentElement?.requestFullscreen === undefined ||
@@ -284,7 +286,8 @@ const fullscreenOf = (): PresentShell["fullscreen"] => {
     return undefined;
   }
   return {
-    // 进全屏会被浏览器拒（无用户手势/权限），拒绝是正常路径，吞掉即可——版式兜底在 CSS。
+    // Entering fullscreen can be rejected by the browser (no user gesture/permission); rejection
+    // is a normal path, so it is swallowed — the layout fallback lives in CSS.
     enter: () => {
       void document.documentElement?.requestFullscreen?.().catch(() => undefined);
     },
@@ -302,7 +305,7 @@ const hashOfWindow = (): PresentShell["hash"] => ({
   },
 });
 
-/** 演示模式的环境面：全屏三段 + hash 读写（`@internal`：测试可直接换掉全局再调）。 */
+/** Environment surface for present mode: the three fullscreen pieces + hash read/write (`@internal`: tests may replace the globals and then call). */
 export const presentShellOf = (): PresentShell => ({
   fullscreen: fullscreenOf(),
   isFullscreen: () =>
@@ -316,7 +319,7 @@ export const presentShellOf = (): PresentShell => ({
   hash: hashOfWindow(),
 });
 
-/** 块的纯文本（`c` 键的整块锚点、diff 的 after）；标签只在这里被剥一次。 */
+/** A block's plain text (the `c` key's whole-block anchor, diff's "after"); tags are stripped exactly once, here. */
 const bindOf =
   (io: AppIo) =>
   <T>(path: string, guard: (value: unknown) => value is T): (() => Promise<T>) =>
@@ -392,7 +395,7 @@ const openExternalOf = (): ((url: string) => void) | undefined => {
   };
 };
 
-/** 两条 boot 路径共用的依赖装配（store 由调用方给：managed 与 iframe 的初始主题不同）。 */
+/** Dependency assembly shared by both boot paths (the store is supplied by the caller: managed and iframe have different initial themes). */
 const depsCoreOf = (core: {
   readonly docId: string;
   readonly io: AppIo;
@@ -439,7 +442,7 @@ const depsCoreOf = (core: {
       io,
       fetchAnnotations: async () =>
         await io.json(`/api/doc/${encoded}/annotations`, isAnnotationList),
-      // diff 由服务端算（复用 core 的 `diffText`），浏览器只渲染 chunk。
+      // The diff is computed by the server (reusing core's `diffText`); the browser only renders chunks.
       fetchDiff: async (annotationId: string) =>
         await io.json(
           `/api/doc/${encoded}/notes/${encodeURIComponent(annotationId)}/diff`,
@@ -468,7 +471,7 @@ export interface BootDocumentInput {
   readonly present?: PresentShell;
 }
 
-/** 写命令的唯一封装点：trust/normalize 与批注走同一条 cookie+csrf 通道（`io.post` 缺席即明确报错）。 */
+/** The single wrapping point for write commands: trust/normalize and annotations share the same cookie+csrf channel (absent `io.post` fails loudly). */
 const postJson = async <T>(
   io: AppIo,
   path: string,
@@ -480,14 +483,16 @@ const postJson = async <T>(
 };
 
 /**
- * 真正的入口：`/info` 先分档——managed 走 `boot`；normalizable/foreign 走 iframe 壳。
- * normalize 成功后由 `bootDocument` 递归重进 managed，那时才拉主题与正文。
+ * The real entry: `/info` classifies first — managed goes through `boot`; normalizable/foreign
+ * take the iframe shell. After a successful normalize, `bootDocument` recursively re-enters the
+ * managed path; only then are themes and the body fetched.
  */
 export const bootDocumentWith = async (input: BootDocumentInput): Promise<Booted> => {
   const { docId, io, host, present = presentShellOf() } = input;
   const encoded = encodeURIComponent(docId);
   const bind = bindOf(io);
-  // iframe 路径没有主题选择器：主题名先空着，managed（含 normalize 后重进）由 fetchPage 落到 store。
+  // The iframe path has no theme selector: the theme name starts empty; on managed (including the
+  // post-normalize re-entry) fetchPage lands it in the store.
   const store = createStore(initialState(docId, ""));
   return await bootDocument({
     ...depsCoreOf({ docId, io, host, present, store }),
@@ -620,13 +625,13 @@ const annotateEnvOf = (): AnnotateEnv => {
   };
 };
 
-/** 顶层兜底：任何失败都在中栏写一条可读文案，不白屏（`@internal` 便于单测）。 */
+/** Top-level fallback: any failure writes a readable line into the middle column instead of a blank screen (`@internal` for unit tests). */
 export const reportFailure = (host: Host, error: unknown): void => {
   const message = error instanceof Error ? error.message : String(error);
   host.text("#hr-doc", `打开失败：${message}`);
 };
 
-/** 缺省的可视面：真 `document`。测试注入假 host 时完全不读全局。 */
+/** The default visual surface: the real `document`. When tests inject a fake host, globals are never read. */
 const defaultHost = (): Host => createDomHost(document);
 
 export interface DocIdSource {
@@ -634,7 +639,7 @@ export interface DocIdSource {
   readonly href: string;
 }
 
-/** 从页面注入点取 docId：`data-doc-id` 优先，其次 `?doc=`。 */
+/** Take the docId from the page's injection points: `data-doc-id` first, then `?doc=`. */
 export const docIdOf = (source: DocIdSource): string => {
   if (source.attr !== null && source.attr !== "") return source.attr;
   const fromUrl = new URL(source.href).searchParams.get("doc");
@@ -654,21 +659,24 @@ export const main = async (options: MainOptions = {}): Promise<void> => {
     return;
   }
   const booted = await bootDocumentWith({ docId, io, host });
-  // 划词 → 选区描述：字符偏移用 Range 量，跨块用"最近块祖先"判定。
+  // Text selection → selection descriptor: character offsets are measured with Range, cross-block
+  // is decided by the "nearest block ancestor".
   window.addEventListener("mouseup", () => {
     const raw = rawSelectionOf(window.getSelection?.() ?? null, measureSelection());
     if (raw !== undefined) booted.selection?.(raw);
   });
-  // 真页面卸载时拆掉监听与连接（`main.ts` 的 destroy 因此可达）。
+  // Tear down listeners and the connection when the real page unloads (this is what makes `main.ts`'s destroy reachable).
   window.addEventListener("pagehide", () => {
     booted.destroy();
   });
 };
 
-// 入口：模块被加载就地开跑（测试的 stub 在 import 前装好，行为与上一版一致）。
+// Entry: run as soon as the module is loaded (test stubs are installed before the import —
+// same behavior as the previous version).
 void main().catch((error: unknown) => {
-  // main 的失败本身就可能起于"没有 document"（node/测试环境动态 import）——那时连
-  // 上报的可视面都不存在，再造 host 只会从 catch 里再抛一个未处理拒绝。
+  // main's failure may itself stem from "no document" (node/test environments importing
+  // dynamically) — then even the surface for reporting does not exist, and building a host
+  // would just throw another unhandled rejection from inside the catch.
   if (typeof document === "undefined") return;
   reportFailure(defaultHost(), error);
 });

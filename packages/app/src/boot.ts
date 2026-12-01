@@ -1,6 +1,6 @@
-// 这层管：组装（store ← sse ← widgets ← keys ← style）。没有业务规则：
-// 状态迁移在 `state.ts`，渲染在 `widgets/**`，state → DOM 的全量同步在 `wiring.ts` 的 `syncView`，
-// 退避在 `sse.ts`；这里只做"接线 + 串行泵"。
+// This layer owns: assembly (store ← sse ← widgets ← keys ← style). No business rules:
+// state transitions live in `state.ts`, rendering in `widgets/**`, full state → DOM sync in
+// `wiring.ts`'s `syncView`, backoff in `sse.ts`; here there is only "wiring + serial pump".
 
 import type { Host } from "./dom.ts";
 import { intentOf, type KeyLike } from "./keys.ts";
@@ -34,7 +34,8 @@ import {
 } from "./widgets/foreign.ts";
 import { syncView } from "./wiring.ts";
 
-// doc-gate 桥推送要走 window（桌面壳注入的 __HR_DESKTOP_CTX__ + location.assign 投递）。
+// The doc-gate bridge push goes through window (delivered by the desktop shell's injected
+// __HR_DESKTOP_CTX__ + location.assign).
 declare const window: {
   readonly __HR_DESKTOP_CTX__?: { readonly bridgeToken?: string };
   readonly location: { assign(url: string): void };
@@ -54,23 +55,23 @@ export interface OutlineResponse {
 export interface BootDeps {
   readonly host: Host;
   readonly store: Store;
-  /** 由 boot 传入 handler 后返回连接对象（`main.ts` 负责把真 `EventSource` 塞进去）。 */
+  /** Called by boot with the handlers; returns the connection object (`main.ts` supplies the real `EventSource`). */
   readonly openSse: (handlers: SseHandlers) => Sse;
-  /** 闪烁的计时器；缺省用真 `setTimeout`（`main.ts` 不传即真实现）。 */
+  /** Timer for the flash; defaults to the real `setTimeout` (when `main.ts` does not pass one, the real implementation is used). */
   readonly schedule?: Schedule;
   readonly style: StyleSwitch;
-  /** 文档正文 HTML（`GET /s/<docId>`）。 */
+  /** Document body HTML (`GET /s/<docId>`). */
   readonly documentHtml: string;
-  /** 服务器给的清单与默认名：客户端不硬编码主题名。 */
+  /** Theme list and default name from the server: the client does not hardcode theme names. */
   readonly themes: readonly string[];
-  /** 服务器给的默认名；缺省取清单第一项（测试可省略，源码里没有魔法字符串）。 */
+  /** Default name from the server; falls back to the first list item (tests may omit it — no magic strings in source). */
   readonly defaultTheme?: string;
   readonly fetchDocument: () => Promise<string>;
   readonly fetchModel: () => Promise<ModelResponse>;
   readonly fetchOutline: () => Promise<OutlineResponse>;
-  /** 键盘事件源（真实实现是 `window`，由 `main.ts` 注入）。 */
+  /** Keyboard event source (the real implementation is `window`, injected by `main.ts`). */
   readonly keySource: (handler: (event: KeyLike) => void) => () => void;
-  /** 批注与 diff 的接线；缺省时批注相关意图全部无副作用。 */
+  /** Wiring for annotations and diff; when absent, all annotation-related intents have no side effects. */
   readonly notes?: NotesDeps;
   /** Library search (the D61 panel opened by `/`); when absent, `/` only writes a statusbar hint. */
   readonly search?:
@@ -93,19 +94,19 @@ export interface BootDeps {
     | undefined;
   /** Annotation id to focus right after boot (read from sessionStorage by `main.ts` after a cross-doc annotation-hit navigation). */
   readonly focusAnnotation?: string | undefined;
-  /** 演示模式的浏览器环境（全屏 / hash）；缺省 = 这两项副作用退化为 no-op。 */
+  /** Browser environment for present mode (fullscreen / hash); absent = both side effects degrade to no-ops. */
   readonly present?: PresentShell;
-  /** 诊断出口（缺锚点等"必须可见地失败"的消息）；`main.ts` 接 `console.error`。 */
+  /** Diagnostic outlet (missing-anchor and other "must fail visibly" messages); `main.ts` wires it to `console.error`. */
   readonly logger?: (message: string) => void;
 }
 
 export interface Booted {
   readonly destroy: () => void;
-  /** 选区事件入口（`main.ts` 在 `mouseup` 时调；跨块/空白选区不产生意图）。 */
+  /** Selection event entry (`main.ts` calls it on `mouseup`; cross-block/blank selections produce no intent). */
   readonly selection?: (selection: RawSelection) => void;
 }
 
-/** `GET /api/doc/<id>/info`：启动分流唯一依据；`trust`/`scripts`/`permissions` 只对外来文档有意义。 */
+/** `GET /api/doc/<id>/info`: the sole basis for startup classification; `trust`/`scripts`/`permissions` only matter for foreign documents. */
 export interface DocInfo {
   readonly revision: string;
   readonly cls: "managed" | "normalizable" | "foreign";
@@ -113,13 +114,13 @@ export interface DocInfo {
   readonly kind?: string;
   readonly trust?: TrustLevel;
   readonly scripts?: boolean;
-  /** 外来文档的生效权限视图（脚本/联网 + 来源 + 全局模式）；managed/normalizable 无此字段。 */
+  /** Effective permission view for a foreign document (scripts/network + source + global mode); absent on managed/normalizable. */
   readonly permissions?: DocPermissions;
   /** `/f/<cap>/<file>` iframe entry minted by the server; absent on older servers. */
   readonly frameUrl?: string;
 }
 
-/** managed 路径才需要的页面数据（主题清单 + 正文 HTML）；iframe 路径不拉正文。 */
+/** Page data needed only on the managed path (theme list + body HTML); the iframe path does not fetch the body. */
 export interface ManagedPage {
   readonly themes: readonly string[];
   readonly defaultTheme?: string;
@@ -130,20 +131,20 @@ export interface ClassifiedBootDeps extends Omit<
   BootDeps,
   "documentHtml" | "themes" | "defaultTheme"
 > {
-  /** `GET /api/doc/<id>/info`：先分档再决定走 `boot` 还是 iframe 路径。 */
+  /** `GET /api/doc/<id>/info`: classify first, then decide between `boot` and the iframe path. */
   readonly fetchInfo: () => Promise<DocInfo>;
-  /** managed 分支的数据源：foreign/normalizable 首屏不调它（iframe 自己加载 `/s/`）。 */
+  /** Data source for the managed branch: foreign/normalizable first screens never call it (the iframe loads `/s/` itself). */
   readonly fetchPage: () => Promise<ManagedPage>;
-  /** `POST /api/doc/:docId/permissions`；resolve 的值为服务端确认的生效视图。 */
+  /** `POST /api/doc/:docId/permissions`; resolves to the effective view confirmed by the server. */
   readonly postPermissions: (patch: PermissionPatch) => Promise<DocPermissions>;
-  /** `POST /normalize`；响应体不读——成功后靠 `bootDocument` 重取 info 分流。 */
+  /** `POST /normalize`; the response body is not read — after success `bootDocument` re-fetches info to re-classify. */
   readonly postNormalize: () => Promise<unknown>;
-  /** `GET /api/theme`：外来壳的主题下拉也要清单（managed 从 `fetchPage` 一起拿）。 */
+  /** `GET /api/theme`: the foreign shell's theme dropdown also needs the list (managed gets it via `fetchPage`). */
   readonly fetchThemes: () => Promise<{
     readonly themes: readonly string[];
     readonly default: string;
   }>;
-  /** `POST /api/style {docId, visualId}`：外来文档的主题写进文件里的 `<style id="hr-theme">`。 */
+  /** `POST /api/style {docId, visualId}`: a foreign document's theme is written into the file's `<style id="hr-theme">`. */
   readonly postStyle: (visualId: string) => Promise<unknown>;
   /** Annotate-mode IO + message env; absent = the annotate button never appears (tests/legacy shells). */
   readonly annotate?:
@@ -162,8 +163,9 @@ const blocksOfModel = (model: ModelResponse): readonly string[] =>
   (model.model.children ?? []).flatMap((node) => (node.id === undefined ? [] : [node.id]));
 
 /**
- * 演示页 = 顶层 `h1`（封面）+ 顶层 `section`（一页一节），保持文档序。
- * 一节都没有时退化为全部顶层块——外来文档没有 section，逐块分页仍讲得完。
+ * Present pages = top-level `h1` (cover) + top-level `section` (one page per section), in document
+ * order. When there are no sections at all, degrade to all top-level blocks — a foreign document
+ * has no sections, and paging block by block still works.
  */
 const pagesOfModel = (model: ModelResponse): readonly string[] => {
   const children = model.model.children ?? [];
@@ -174,7 +176,7 @@ const pagesOfModel = (model: ModelResponse): readonly string[] => {
   );
 };
 
-/** 一次只跑一个刷新，后到的排队（同一个文档的 patch 会连发多条事件）。 */
+/** Only one refresh runs at a time; later ones queue up (patches to the same document emit several events in a row). */
 const createPump = (): ((task: () => Promise<void>) => void) => {
   let tail: Promise<void> = Promise.resolve();
   return (task) => {
@@ -184,7 +186,7 @@ const createPump = (): ((task: () => Promise<void>) => void) => {
 
 interface Mounted {
   readonly widgets: readonly Widget[];
-  /** 演示 widget 单独拎出来：`before` 要在 dispatch 前拦 `presentAdvanced`（放步进不翻页）。 */
+  /** The present widget is kept separately: its `before` must intercept `presentAdvanced` before dispatch (revealing a step must not turn the page). */
   readonly present: PresentWidget;
 }
 
@@ -219,7 +221,7 @@ const mountAll = (
   };
 };
 
-/** 主题选择落地的唯一出口（`@internal` 导出：测试可 `await settleTheme(...)`，不必黑盒等泵）。 */
+/** The single exit through which a theme choice lands (`@internal` export: tests can `await settleTheme(...)` instead of black-box waiting on the pump). */
 export const settleTheme = async (
   deps: Pick<BootDeps, "store" | "style">,
   intent: { readonly theme: string; readonly previous: string },
@@ -230,7 +232,7 @@ export const settleTheme = async (
   return ok;
 };
 
-/** 主题选择走 IO（`GET /api/theme/<id>`），所以单独接一条泵上任务。 */
+/** Theme selection goes through IO (`GET /api/theme/<id>`), so it gets its own pump task. */
 const themeSwitcher =
   (deps: BootDeps, pump: (task: () => Promise<void>) => void) =>
   (intent: Extract<ReaderIntent, { kind: "themeSelected" }>): void => {
@@ -285,7 +287,7 @@ const keyHandlerOf =
   (raw: KeyLike): void => {
     const intent = intentOf(raw, store.get());
     if (intent === undefined) return;
-    // 事件已消费就要拦默认行为：空格/方向键会滚动、F5 会刷新、`/` 会触发快速查找。
+    // A consumed event must block the default behavior: space/arrows would scroll, F5 would refresh, `/` would trigger quick find.
     raw.preventDefault?.();
     dispatchIntent(intent);
   };
@@ -316,9 +318,12 @@ const sseHandlersOf = (
     readonly meta?: MetaPanel;
   },
 ): SseHandlers => {
-  // 连发 doc.changed 合并：reload 是"全量重取"，排队未跑的那一个一定会取到
-  // 最新状态——事件落在已排队段就不再叠泵；落在执行段则新排一个（其变更晚于在途取数）。
-  // 不合并的话，一串补丁在泵上积成多次全量重取，高负载下末次刷新会拖过等待时限。
+  // Coalesce consecutive doc.changed events: reload is a "full refetch", so a queued one that
+  // has not run yet is guaranteed to fetch the newest state — an event landing on the queued
+  // segment does not stack another pump task; one landing on the running segment queues a new
+  // task (its change is newer than the in-flight fetch).
+  // Without coalescing, a burst of patches would pile up as multiple full refetches on the pump,
+  // and under high load the last refresh would drag past the wait budget.
   let reloadQueued = false;
   return {
     onEvent: (event: SseEvent): void => {
@@ -329,7 +334,7 @@ const sseHandlersOf = (
         return;
       }
       if (event.type !== "doc.changed" && event.type !== "doc.reloaded") return;
-      // 上一次闪烁的计时器先收掉：连发 `doc.changed` 时不留下孤儿定时器（也因此 `clearTimeout` 可达）。
+      // Reclaim the previous flash timer first: a burst of `doc.changed` must not leave orphan timers behind (this is also what makes `clearTimeout` reachable).
       hooks.flash.stop?.();
       hooks.flash.stop = flashChanged(
         deps.host,
@@ -378,7 +383,7 @@ const wiredOf = (scope: FlowScope): ReturnType<typeof wireNotes> | undefined => 
   return wired;
 };
 
-/** 首屏记账 + 主题 + 目录与模型水合 + SSE + 键盘：返回拆卸函数（`boot` 只保留调度与装配）。 */
+/** First-screen bookkeeping + theme + outline/model hydration + SSE + keyboard: returns the teardown function (`boot` only keeps scheduling and assembly). */
 const startFlows = (scope: FlowScope): (() => void) => {
   const { deps, store, pump, dispatch, reload } = scope;
   store.dispatch({
@@ -429,8 +434,9 @@ export const boot = (deps: BootDeps): Booted => {
   const wiredRef: { current: ReturnType<typeof wireNotes> | undefined } = { current: undefined };
   const presentRef: { current: PresentWidget | undefined } = { current: undefined };
   function dispatchIntent(intent: ReaderIntent): void {
-    // 守卫必须在 dispatch **之前**求值：`w` 的可用性取决于"此刻"面板是否开着，
-    // `presentAdvanced` 要不要翻页取决于"此刻"页内还有没有没放出的步进。
+    // Guards must be evaluated **before** dispatch: whether `w` applies depends on whether the
+    // panel is open "right now", and whether `presentAdvanced` should turn the page depends on
+    // whether the current page still has unrevealed steps "right now".
     if (wiredRef.current !== undefined && !wiredRef.current.before(intent)) return;
     if (presentRef.current !== undefined && !presentRef.current.before(intent)) return;
     store.dispatch(intent);
@@ -525,7 +531,7 @@ const foreignSseOf = (
   onMeta?: () => void,
 ): SseHandlers => ({
   onEvent: (event: SseEvent): void => {
-    // 全局权限模式变更影响所有打开的外来文档：回拉 info 让 syncInfo 决定要不要重载 iframe。
+    // A global permission-mode change affects every open foreign document: pull info again and let syncInfo decide whether the iframe must reload.
     if (event.type === "permissions.changed") {
       resync();
       return;
@@ -543,7 +549,8 @@ const foreignSseOf = (
     if (event.type !== "doc.changed" && event.type !== "doc.reloaded") return;
     const revision = event.payload["revision"];
     foreign.refresh(typeof revision === "string" ? revision : undefined);
-    // 写盘/换 sha 之后服务端的权限/cls 都可能变：异步回拉 info 对账，不只换 src。
+    // After a write/sha change the server's permissions/cls may have changed too: pull info back
+    // asynchronously to reconcile, not just swap src.
     resync();
   },
   onState: (conn: ConnState): void => {
@@ -552,12 +559,13 @@ const foreignSseOf = (
 });
 
 /**
- * 把外来壳的导航门栏状态推给桌面壳：经 `hr-desktop.local/doc-state` 桥导航投递
- * （壳在 on_navigation 里拦截、永不真正导航）。桥令牌只存在于桌面壳注入的
- * `__HR_DESKTOP_CTX__`；浏览器里没有它，整段调用直接早退。
+ * Push the foreign shell's navigation-gate state to the desktop shell: delivered via an
+ * `hr-desktop.local/doc-state` bridge navigation (the shell intercepts it in on_navigation and
+ * never actually navigates). The bridge token exists only in the `__HR_DESKTOP_CTX__` the desktop
+ * shell injects; in a browser it is absent and the whole call exits early.
  */
 const reportDocGate = (gate: DocGate): void => {
-  // 浏览器外（单测）没有 window：桌面上下文必缺席，与无令牌同一条早退路。
+  // Outside a browser (unit tests) there is no window: the desktop context must be absent — same early exit as a missing token.
   if (typeof window === "undefined") return;
   const token = (window as { __HR_DESKTOP_CTX__?: { bridgeToken?: string } }).__HR_DESKTOP_CTX__
     ?.bridgeToken;
@@ -569,8 +577,9 @@ const reportDocGate = (gate: DocGate): void => {
 };
 
 /**
- * 外来/未规范化路径：iframe + 横幅 + 主题下拉 + 状态栏是全部 UI——model 系功能（编辑、批注、
- * 大纲、演示、快捷键）不接线，而不是"接了再禁用"。`doc.changed` 重载 iframe 并回拉 info。
+ * Foreign/not-normalized path: iframe + banner + theme dropdown + statusbar are the entire UI —
+ * model-based features (editing, annotations, outline, present, shortcuts) are simply not wired,
+ * rather than "wired and then disabled". `doc.changed` reloads the iframe and re-fetches info.
  */
 const bootForeign = (
   deps: ClassifiedBootDeps,
@@ -611,7 +620,8 @@ const bootForeign = (
     reportGate: reportDocGate,
     annotate: deps.annotate,
   });
-  // 外来壳也接键盘与沉浸开关：j/k 等块导航意图对空 blocks 自然空转，只有沉浸与连接态有出口。
+  // The foreign shell also wires the keyboard and the immersive toggle: block-navigation intents
+  // like j/k harmlessly no-op on empty blocks; only immersive and conn state have an outlet.
   const dispatchIntent = (intent: ReaderIntent): void => {
     store.dispatch(intent);
     // Same fallback as managed: without a search dep, `/` writes a visible hint rather than being a dead key.
@@ -693,8 +703,10 @@ const bootForeign = (
   );
   sse.start();
 
-  // 重走完整分流而不是就地拼 managed：normalize 或 cls 重分档后 info/主题/正文全部要重取。
-  // 至多跑一次：destroy 置 stopped 后续跑走早退，成功后 destroy 转给 inner。
+  // Re-run the full classification instead of assembling managed in place: after normalize or a
+  // cls change, info/themes/body must all be re-fetched.
+  // Runs at most once: after destroy sets `stopped`, a later run exits early; after success,
+  // destroy is delegated to `inner`.
   async function reboot(): Promise<void> {
     const next = await bootDocument(deps);
     if (stopped) {
@@ -705,7 +717,7 @@ const bootForeign = (
     inner = next;
   }
 
-  // 点击回调只可能晚于装配完成，hoist 的函数声明让 normalize/reboot 能向前引用它。
+  // The click callback can only fire after assembly completes; the hoisted function declaration lets normalize/reboot forward-reference it.
   function teardown(): void {
     sse.close();
     unbindKeys();
@@ -726,7 +738,7 @@ const bootForeign = (
   };
 };
 
-/** 启动分流：先 `info` 分档——managed 原样走 `boot`；normalizable/foreign 走 iframe 壳。 */
+/** Startup classification: `info` first — managed goes through `boot` as-is; normalizable/foreign take the iframe shell. */
 export const bootDocument = async (deps: ClassifiedBootDeps): Promise<Booted> => {
   const info = await deps.fetchInfo();
   if (info.cls === "managed") {

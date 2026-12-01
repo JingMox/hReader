@@ -1,5 +1,5 @@
-// 这层管：`createDomHost`——把 `Host` 的每个方法映射到 `document` 的具体成员，
-// 以及"只在真的变了才写"（text/html/blockHtml 的相等短路）。
+// This layer tests: `createDomHost` — mapping every `Host` method onto concrete `document` members,
+// and "write only when it really changed" (equality short-circuit for text/html/blockHtml).
 
 import { describe, expect, it, vi } from "vitest";
 
@@ -18,7 +18,7 @@ const docWith = (pairs: readonly (readonly [string, FakeElement])[]): FakeDocume
   return doc;
 };
 
-describe("text/attr/html · 只在变化时写", () => {
+describe("text/attr/html · write only on change", () => {
   it("should write text once and skip the identical value", () => {
     const element = fakeElement("span");
     const host = createDomHost(docWith([["#t", element]]));
@@ -50,7 +50,7 @@ describe("text/attr/html · 只在变化时写", () => {
   });
 });
 
-describe("cls/scrollTo · 可选元素不炸", () => {
+describe("cls/scrollTo · optional elements do not blow up", () => {
   it("should toggle classes and tolerate a missing selector", () => {
     const element = fakeElement("div");
     const host = createDomHost(docWith([["#c", element]]));
@@ -71,7 +71,7 @@ describe("cls/scrollTo · 可选元素不炸", () => {
     host.scrollTo("#f");
     host.scrollTo("#b");
     host.scrollTo("#missing");
-    // 两条臂都要真的跑到：有 `scrollIntoView` → 记一次；没有 → 静默不炸。
+    // Both arms must really run: with `scrollIntoView` → record once; without → silently no crash.
     expect(seen.calls).toEqual(["scroll:start"]);
     expect(bare.calls).toEqual([]);
   });
@@ -132,7 +132,7 @@ const SPECS: readonly NodeSpec[] = [
   { tag: "li" },
 ];
 
-describe("children/blocks/blockHtml · 正文增量", () => {
+describe("children/blocks/blockHtml · body increment", () => {
   it("should paint NodeSpec children into the container", () => {
     const container = fakeElement("ul");
     const doc = docWith([["#c", container]]);
@@ -173,7 +173,7 @@ describe("children/blocks/blockHtml · 正文增量", () => {
 
 const noop = (): void => undefined;
 
-describe("on/destroy · 监听与解绑", () => {
+describe("on/destroy · listen and unbind", () => {
   it("should register, fire and unbind a handler", () => {
     const element = fakeElement("div");
     const host = createDomHost(docWith([["#o", element]]));
@@ -202,7 +202,7 @@ describe("on/destroy · 监听与解绑", () => {
   });
 });
 
-describe("on/destroy · tocId 预解析", () => {
+describe("on/destroy · tocId pre-resolution", () => {
   it("should pre-resolve tocId and fall back to undefined without a data-toc-id ancestor", () => {
     const element = fakeElement("div");
     const host = createDomHost(docWith([["#o", element]]));
@@ -219,7 +219,7 @@ describe("on/destroy · tocId 预解析", () => {
     const host = createDomHost(createFakeDocument());
     const off = host.on("#missing", "click", noop);
     expect(off).toBeTypeOf("function");
-    // 缺元素时返回的是真正的 no-op：调用两次不抛、也不登记解绑器。
+    // Missing element returns a real no-op: callable twice without throwing, and no unbinder is registered.
     expect(() => {
       off();
       off();
@@ -230,7 +230,7 @@ describe("on/destroy · tocId 预解析", () => {
   });
 });
 
-describe("destroy · 一次解绑全部监听", () => {
+describe("destroy · unbind all listeners at once", () => {
   it("should unbind everything on destroy", () => {
     const a = fakeElement("div");
     const b = fakeElement("div");

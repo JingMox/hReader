@@ -1,4 +1,5 @@
-// 这层管：右栏（首版只有占位文案，**不伪造批注数据**）。面板开关只切 class。
+// This layer owns: the right column (first version has placeholder copy only — **no fabricated
+// annotation data**). Panel open/close only toggles a class.
 
 import type { Host, NodeSpec } from "../dom.ts";
 import type { ReaderState } from "../state.ts";
@@ -10,14 +11,14 @@ export const mountSidenotes = (host: Host, parent: string): Widget => {
   host.text(`${parent} #hr-notes-body`, COPY.sidenotesEmpty);
 
   const update = (next: ReaderState): void => {
-    // `sidenotes--open` 的写点只留在 `wiring.ts` 的 `syncView`（这里写会被它的全量同步恒覆盖）。
+    // The only write point for `sidenotes--open` stays in `wiring.ts`'s `syncView` (writing here would always be overwritten by its full sync).
     host.attr(`${parent} #hr-notes`, "data-active-id", next.sidenoteId);
   };
 
   return { update };
 };
 
-// ---- 批注卡 ----
+// ---- Annotation cards ----
 
 export interface AnnotationView {
   readonly id: string;
@@ -26,7 +27,7 @@ export interface AnnotationView {
   readonly status: "pending" | "resolved";
   readonly resolvedAt?: string;
   readonly resolutionNote?: string;
-  /** 锚点失效（`anchor_lost` / 块已删）时卡片标灰并写明原因。 */
+  /** When the anchor is stale (`anchor_lost` / block deleted), the card is greyed out with the reason written on it. */
   readonly lost?: "anchor_lost" | "orphaned";
 }
 
@@ -36,7 +37,7 @@ const lostLabel = (lost: AnnotationView["lost"]): string | undefined => {
   return undefined;
 };
 
-/** 卡片里的三段（note / 失效原因 / 归档信息）：各段自己决定是否出现，不再"先判后取"导致二次默认值。 */
+/** The three sections in a card (note / stale-anchor reason / archive info): each section decides for itself whether to appear — no "check first then read" that leads to a second default. */
 const noteChildrenOf = (annotation: AnnotationView): readonly NodeSpec[] => {
   const lost = lostLabel(annotation.lost);
   const resolved = annotation.resolvedAt;
@@ -57,7 +58,7 @@ const noteChildrenOf = (annotation: AnnotationView): readonly NodeSpec[] => {
   ];
 };
 
-/** 一张卡 → NodeSpec。`note` 走 `text`（`textContent` 语义），**永不** `html`。 */
+/** One card → NodeSpec. `note` goes through `text` (`textContent` semantics), **never** `html`. */
 const cardOf = (annotation: AnnotationView): NodeSpec => ({
   tag: "li",
   attrs: {
@@ -74,7 +75,7 @@ interface SidenotesSpecs {
   readonly resolved: readonly NodeSpec[];
 }
 
-/** 两条分组：顺序稳定 = 输入顺序，UI 不做重排（重排会跳卡）。 */
+/** Two groups: stable order = input order; the UI does not re-sort (re-sorting would make cards jump). */
 export const annotationSpecsOf = (view: readonly AnnotationView[]): SidenotesSpecs => {
   const pending = view.filter((item) => item.status === "pending").map(cardOf);
   const resolved = view.filter((item) => item.status === "resolved").map(cardOf);

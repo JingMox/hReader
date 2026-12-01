@@ -1,14 +1,14 @@
-// 静态接线双向校验：模板、源码、样式是三个独立事实源，任何一侧改了而另一侧没跟上都必须在这里红。
-// 规则按**元素性质**分层：零引用的静态标题/标签本来就不该有写点（不算缺陷），
-// 但零引用的按钮/输入框/选择框一定是漏接线——这正是 `#hr-diff-accept` 那类死按钮能躲过“零引用即放行”的原因。
+// Static wiring cross-check: template, source and styles are three independent sources of truth; any side changed
+// without the others catching up must go red here. Rules are layered by **element nature**: zero-reference static
+// titles/labels rightly have no write point (not a defect), but a zero-reference button/input/select is always missing wiring — exactly how the `#hr-diff-accept` kind of dead button could sneak past "zero-reference = pass".
 //
-// ① `src` 引用的每个 id，必须在模板里且出现在 `REQUIRED_ANCHORS`（防止模板改名后源码指向空气）。
-// ② `REQUIRED_ANCHORS` 里除 `CONTAINER_ANCHORS` 外的每条 id，必须有写点或事件绑定（防止清单自我认证）。
-// ③ 模板里每个**交互元素**（button/input/select/textarea/a[href]，`<input type="hidden">` 不算——
-//    用户根本看不见它）必须有绑定写点，或有 `disabled`/`aria-disabled` 声明（抓死控件）。
-//    判据一句话：能看见 + 能点 + 没有 `disabled`/`aria-disabled` 声明 = 死控件。
-//    声明是显式延期，不是放行：既没接线、又没让用户看见"它还不能用"的控件，就是缺陷。
-// ④ `host.cls` 挂的每个类名必须在 `styles.css` 里有规则（抓“挂 class 但没人画”）。
+// ① Every id referenced by `src` must exist in the template and appear in `REQUIRED_ANCHORS` (prevents source pointing at air after a template rename).
+// ② Every id in `REQUIRED_ANCHORS` except `CONTAINER_ANCHORS` must have a write point or event binding (prevents the list self-certifying).
+// ③ Every **interactive element** in the template (button/input/select/textarea/a[href]; `<input type="hidden">` does not count —
+//    users cannot see it) must have a bound write point, or carry a `disabled`/`aria-disabled` declaration (catches dead controls).
+//    One-line criterion: visible + clickable + no `disabled`/`aria-disabled` declaration = dead control.
+//    A declaration is an explicit deferral, not a pass: a control neither wired nor visibly "not usable yet" is a defect.
+// ④ Every class name hung by `host.cls` must have a rule in `styles.css` (catches "class attached but nothing paints it").
 
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -22,7 +22,7 @@ const SRC_DIR = join(APP_DIR, "src");
 const TEMPLATE = readFileSync(join(APP_DIR, "static/index.html"), "utf8");
 const STYLES = readFileSync(join(APP_DIR, "static/styles.css"), "utf8");
 
-/** 递归收集 src 下的 .ts：源码侧的事实只认这些文件，测试自己不算。 */
+/** Recursively collects .ts under src: the source-side facts only count these files; the tests themselves do not count. */
 const sourceFilesOf = (dir: string): readonly string[] =>
   readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = join(dir, entry.name);
@@ -43,14 +43,14 @@ const templateIds = new Set(
   ),
 );
 
-/** 选择器常量：源码里 `const ROOT = "#hr-root"` 这种间接写法也得算“有写点”。 */
+/** Selector constants: an indirection like `const ROOT = "#hr-root"` in source also counts as "has a write point". */
 const namedSelectors = new Map(
   [...SOURCE.matchAll(/const\s+([A-Z][A-Z0-9_]*)\s*=\s*("[^"]*"|`[^`]*`);/g)].flatMap((match) =>
     match[1] === undefined || match[2] === undefined ? [] : [[match[1], idsIn(match[2])] as const],
   ),
 );
 
-/** `host.<写操作>(` 的首参：字面量（模板字符串／双引号）或指向字面量的常量名。 */
+/** First arg of `host.<write op>(`: a literal (template string/double-quoted) or a constant name pointing at a literal. */
 const boundIds = new Set(
   [
     ...SOURCE.matchAll(
@@ -59,7 +59,7 @@ const boundIds = new Set(
   ].flatMap((match) => {
     const literal = match[1] ?? match[2];
     const own = literal === undefined ? [] : idsIn(literal);
-    // `${ROOT} #hr-notes` 这种“容器作前缀”也是真写点：容器本身不需要被单独写。
+    // A "container as prefix" like `${ROOT} #hr-notes` is also a real write point: the container itself needs no separate write.
     const interpolated = (literal ?? "").matchAll(/\$\{([A-Z][A-Z0-9_]*)\}/g);
     return [
       ...own,
@@ -88,7 +88,7 @@ const tagsOf = (html: string): readonly TemplateTag[] =>
 
 const INTERACTIVE_TAGS: readonly string[] = ["button", "input", "select", "textarea"];
 
-/** `<input type="hidden">` 在标签层面是输入框，但对用户不存在：它压根不是交互控件，不进 ③。 */
+/** `<input type="hidden">` is an input at the tag level but does not exist for the user: it is not an interactive control at all, so ③ skips it. */
 const isHiddenInput = (tag: TemplateTag): boolean =>
   tag.tag === "input" && /\btype\s*=\s*["']?hidden/i.test(tag.attrs);
 
@@ -96,20 +96,20 @@ const isInteractive = (tag: TemplateTag): boolean =>
   (INTERACTIVE_TAGS.includes(tag.tag) && !isHiddenInput(tag)) ||
   (tag.tag === "a" && /\shref=/.test(tag.attrs));
 
-/** `disabled` / `aria-disabled="true"` 是作者对"这个控件还没接线"的声明，算合格；
- *  没声明又没绑定的才算死控件。无障碍属性与视觉状态同等待遇：读屏用户读到的也是"不可用"。 */
+/** `disabled` / `aria-disabled="true"` is the author's declaration of "this control is not wired yet" — it passes;
+ *  only undeclared-and-unbound controls count as dead. A11y attributes get the same standing as visual state: screen-reader users also read "unavailable". */
 const isDeferred = (tag: TemplateTag): boolean =>
   /\sdisabled(?:[\s=/>]|$)/.test(tag.attrs) || /\baria-disabled\s*=\s*["']?true/i.test(tag.attrs);
 
-describe("静态接线 · 源码引用 → 模板 + 锚点清单", () => {
+describe("static wiring · source references → template + anchor list", () => {
   it("should point every id the source references at a template element listed in REQUIRED_ANCHORS", () => {
     const violations = [...referencedIds].flatMap((id) => {
       const shared = REQUIRED_ANCHORS.includes(id);
       const inTemplate = templateIds.has(id);
       if (shared && inTemplate) return [];
       const reasons = [
-        ...(inTemplate ? [] : ["模板里没有"]),
-        ...(shared ? [] : ["缺 REQUIRED_ANCHORS 条目"]),
+        ...(inTemplate ? [] : ["not in template"]),
+        ...(shared ? [] : ["missing REQUIRED_ANCHORS entry"]),
       ];
       return [`${id}: ${reasons.join(" + ")}`];
     });
@@ -118,31 +118,32 @@ describe("静态接线 · 源码引用 → 模板 + 锚点清单", () => {
   });
 });
 
-describe("静态接线 · 锚点清单 → 写点", () => {
+describe("static wiring · anchor list → write points", () => {
   it("should give every non-container REQUIRED_ANCHORS entry a host write point or event binding", () => {
     const unbound = REQUIRED_ANCHORS.filter((id) => !CONTAINER_ANCHORS.includes(id))
       .filter((id) => !boundIds.has(id) || !templateIds.has(id))
-      .map((id) => (templateIds.has(id) ? `${id}: 无 host 写点` : `${id}: 模板里没有`));
+      .map((id) => (templateIds.has(id) ? `${id}: no host write point` : `${id}: not in template`));
 
     expect(unbound).toEqual([]);
   });
 });
 
-describe("静态接线 · 交互元素 → 绑定写点", () => {
+describe("static wiring · interactive elements → bound write points", () => {
   it("should bind every interactive template element to a host write point", () => {
     const dead = tagsOf(TEMPLATE)
       .filter(isInteractive)
       .filter((tag) => !isDeferred(tag))
       .flatMap((tag) => (tag.id !== undefined && boundIds.has(`#${tag.id}`) ? [] : [tag]))
       .map(
-        (tag) => `<${tag.tag} id="${tag.id ?? "<无 id>"}">: 无 host 绑定且未 disabled（死控件）`,
+        (tag) =>
+          `<${tag.tag} id="${tag.id ?? "<no id>"}">: no host binding and not disabled (dead control)`,
       );
 
     expect(dead).toEqual([]);
   });
 });
 
-describe("静态接线 · host.cls 类名 ↔ styles.css", () => {
+describe("static wiring · host.cls class names ↔ styles.css", () => {
   it("should style every class the source toggles", () => {
     const namedClasses = new Map(
       [...SOURCE.matchAll(/const\s+([A-Z][A-Z0-9_]*)\s*=\s*"([^"]+)"/g)].flatMap((match) =>

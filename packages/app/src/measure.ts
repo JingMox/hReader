@@ -1,5 +1,6 @@
-// 这层管：`Range` 的最小包装（块内字符偏移与跨块判定）。
-// 放独立文件：`Range` 的适配只有划词链路需要，`main.ts` 不必背这份声明。
+// This layer owns: a minimal `Range` wrapper (in-block character offsets and cross-block checks).
+// In its own file: only the text-selection path needs the `Range` adapter — `main.ts` should not
+// have to carry this declaration.
 
 import type { DocumentLike } from "./dom.ts";
 import type { BlockElementLike, MeasureLike } from "./widgets/selection.ts";

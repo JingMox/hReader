@@ -1,5 +1,6 @@
-// 这层管：阅读器的全部状态与状态迁移（纯函数）。没有 DOM、没有计时器、没有 fetch：
-// `reduce(state, intent)` 返回**同一引用**表示"什么都没变"，`store` 据此不通知订阅者。
+// This layer owns: all reader state and state transitions (pure functions). No DOM, no timers,
+// no fetch: `reduce(state, intent)` returning the **same reference** means "nothing changed", and
+// `store` uses that to skip notifying subscribers.
 
 import {
   initialNoteSlice,
@@ -25,24 +26,24 @@ export type ConnState = "connecting" | "live" | "reconnecting" | "offline";
 
 export type Panel = "closed" | "sidenote";
 
-/** 演示模式的全部状态：只记"开没开 + 第几页"；页内步进是 DOM 事实，由 widget 自己记账。 */
+/** All present-mode state: only "open or not + which page"; in-page steps are a DOM fact the widget accounts for itself. */
 export interface PresentMode {
   readonly active: boolean;
-  /** 0 基页码；退出后保留，再次进入时续上。 */
+  /** 0-based page number; kept after exit so a re-entry resumes where it left off. */
   readonly page: number;
 }
 
 export interface ReaderState extends NoteSlice, DiffSlice {
   readonly docId: string;
   readonly revision: string;
-  /** 真实生效的主题（`themeSettled ok:true` 才更新）。 */
+  /** The actually applied theme (only updated on `themeSettled ok:true`). */
   readonly theme: string;
-  /** `<select>` 显示的主题：用户刚点的那个，失败时回退到 `theme`。 */
+  /** The theme `<select>` displays: the one the user just picked; reverts to `theme` on failure. */
   readonly themeRequested: string;
   readonly outline: readonly OutlineNode[];
-  /** 文档顺序的块 id（`data-hr-id`），`j`/`k` 与 TOC 高亮都按它走。 */
+  /** Block ids (`data-hr-id`) in document order — `j`/`k` and TOC highlighting both follow it. */
   readonly blocks: readonly string[];
-  /** 演示页（文档序的 `data-hr-id`）：顶层 `h1`/`section`；两者都没有时退化为全部顶层块。 */
+  /** Present pages (`data-hr-id` in document order): top-level `h1`/`section`; when neither exists, degrades to all top-level blocks. */
   readonly pages: readonly string[];
   readonly present: PresentMode;
   readonly activeId: string | undefined;
@@ -54,11 +55,11 @@ export interface ReaderState extends NoteSlice, DiffSlice {
   /** The doc-metadata panel (statusbar info button): same transient kind as `searchOpen`, and the two are mutually exclusive. */
   readonly metaOpen: boolean;
   readonly themePending: boolean;
-  /** 沉浸模式：隐藏全部外壳（横幅/底栏/侧栏），只留阅读面；与演示态相互独立。 */
+  /** Immersive mode: hides all chrome (banner/statusbar/sidebar), leaving only the reading surface; independent of present mode. */
   readonly immersive: boolean;
-  /** 最近一次取到的正文 HTML（块级 diff 的输入；`canvas` 用自己的 `revision` 记账）。 */
+  /** Most recently fetched body HTML (input for block-level diff; `canvas` keeps its own `revision` bookkeeping). */
   readonly documentHtml: string;
-  /** 最近一条 `doc.changed` 里点名的块（为空表示"整篇都可能变"）。 */
+  /** Blocks named by the latest `doc.changed` (empty means "the whole document may have changed"). */
   readonly changedNodes: readonly string[];
 }
 
@@ -69,7 +70,7 @@ export type ReaderIntent =
       readonly outline: readonly OutlineNode[];
       readonly revision?: string;
       readonly html?: string;
-      /** 缺省表示"沿用现有页表"：首屏记账那次 dispatch 没有模型，不能清空页表。 */
+      /** Absent means "keep the current page table": the first-screen bookkeeping dispatch has no model and must not clear the table. */
       readonly pages?: readonly string[];
     }
   | { readonly kind: "outlineLoaded"; readonly outline: readonly OutlineNode[] }
@@ -126,7 +127,7 @@ export const initialState = (docId: string, theme: string): ReaderState => ({
 const sameList = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === b.length && a.every((item, index) => item === b[index]);
 
-/** 到头不循环：`j` 在最后一个块上原地不动（返回同一引用）。 */
+/** No wraparound at the ends: `j` on the last block stays put (returns the same reference). */
 const movedOf = (state: ReaderState, delta: 1 | -1): string | undefined => {
   const at = state.activeId === undefined ? -1 : state.blocks.indexOf(state.activeId);
   const next = at === -1 ? 0 : Math.min(state.blocks.length - 1, at + delta);
@@ -153,7 +154,7 @@ type PanelIntent =
   | IntentOf<"searchOpened">
   | IntentOf<"metaOpened">;
 
-/** 页表收缩时把演示态收回合法区间：没有页就退出演示（空屏演示比"按了没反应"更糟）。 */
+/** When the page table shrinks, pull present mode back into the legal range: no pages means exit present (a blank present screen is worse than "pressing does nothing"). */
 const presentOfPages = (present: PresentMode, pages: readonly string[]): PresentMode => {
   if (pages.length === 0) return present.active ? { ...present, active: false } : present;
   if (present.page < pages.length) return present;
@@ -245,7 +246,7 @@ const isPresentIntent = (intent: ReaderIntent): intent is PresentIntent =>
   intent.kind === "presentAdvanced" ||
   intent.kind === "presentBack";
 
-/** 页码恒收敛到 `[0, pages.length-1]`：Home/End 与越界 hash 共用这一个钳制点。 */
+/** Page numbers always converge to `[0, pages.length-1]`: Home/End and out-of-range hashes share this one clamp point. */
 const clampPage = (state: ReaderState, page: number): number =>
   Math.min(Math.max(page, 0), state.pages.length - 1);
 
@@ -255,7 +256,7 @@ const reducePresent = (state: ReaderState, intent: PresentIntent): ReaderState =
       ? { ...state, present: { ...state.present, active: false } }
       : state;
   if (intent.kind === "presentEntered") {
-    // 没有可分页的内容就不进演示态——进了一块空屏比"按了没反应"更糟。
+    // With nothing to paginate, do not enter present mode — a blank screen is worse than "pressing does nothing".
     if (state.pages.length === 0 || state.present.active) return state;
     return {
       ...state,
@@ -282,7 +283,7 @@ const reduceTheme = (
       ? state
       : { ...state, themePending: true, themeRequested: intent.theme };
   }
-  // 成功：已应用主题跟上；失败：下拉回退到真实生效的那个（不写死默认名）。
+  // Success: the applied theme follows; failure: the dropdown falls back to the truly applied one (no hardcoded default name).
   return intent.ok
     ? { ...state, themePending: false, theme: intent.theme, themeRequested: intent.theme }
     : { ...state, themePending: false, themeRequested: state.theme };
@@ -302,7 +303,7 @@ const isPanelIntent = (intent: ReaderIntent): intent is PanelIntent =>
   intent.kind === "searchOpened" ||
   intent.kind === "metaOpened";
 
-/** 顶层只做"分派到小组"，每个小组的 switch/分支复杂度因此各自可控。 */
+/** The top level only "dispatches to groups", so each group's switch/branch complexity stays manageable on its own. */
 export const reduce = (state: ReaderState, intent: ReaderIntent): ReaderState => {
   if (isDocIntent(intent)) return reduceDoc(state, intent);
   if (isNoteIntent(intent)) {

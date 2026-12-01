@@ -1,12 +1,13 @@
-// 这层管：批注与 diff 的**数据类型 + 纯辅助**（无 DOM、无 IO、无计时器）。
-// state.ts / notes-state.ts / boot.ts / widgets 都只依赖本文件的类型与纯函数，互相不引用。
+// This layer owns: **data types + pure helpers** for annotations and diff (no DOM, no IO, no
+// timers). state.ts / notes-state.ts / boot.ts / widgets all depend only on this file's types
+// and pure functions; they do not reference each other.
 
 export type AnnotationStatus = "pending" | "resolved";
 
-/** 锚点失效的两种原因：块被删 / 正文改写。 */
+/** The two ways an anchor goes stale: the block was deleted / the body text was rewritten. */
 export type AnnotationLost = "anchor_lost" | "orphaned";
 
-/** 右栏一张卡。`optimistic` = 已乐观渲染、服务端还没确认。 */
+/** One card in the right column. `optimistic` = rendered optimistically, not yet confirmed by the server. */
 export interface AnnotationCard {
   readonly id: string;
   readonly nodeId: string;
@@ -18,7 +19,7 @@ export interface AnnotationCard {
   readonly optimistic?: boolean;
 }
 
-/** 划词得到的锚点（与 `@hreader/core` 的 `TextAnchor` 同构；app 不依赖 core）。 */
+/** The anchor obtained from a text selection (isomorphic to `@hreader/core`'s `TextAnchor`; app does not depend on core). */
 export interface NoteAnchor {
   readonly exact: string;
   readonly prefix: string;
@@ -26,7 +27,7 @@ export interface NoteAnchor {
   readonly start: number;
 }
 
-/** 待提交的批注：锚点 + 输入框里的草稿。 */
+/** An annotation pending submission: anchor + the draft in the input box. */
 export interface NoteTarget {
   readonly nodeId: string;
   readonly anchor: NoteAnchor;
@@ -39,19 +40,19 @@ export interface DiffChunk {
   readonly text: string;
 }
 
-/** 关着时 `nodeId` 是空串（哨兵值），渲染侧因此不需要 `?? ""` 兜底。 */
+/** While closed, `nodeId` is the empty string (a sentinel), so the render side needs no `?? ""` fallback. */
 export interface DiffState {
   readonly open: boolean;
   readonly nodeId: string;
   readonly chunks: readonly DiffChunk[];
   readonly degraded: boolean;
-  /** 退化的原因（服务端给，如"历史里找不到该块"）；没有就用通用文案。 */
+  /** Why it degraded (from the server, e.g. "block not found in history"); absent means use generic copy. */
   readonly reason?: string;
 }
 
 export const closedDiff: DiffState = { open: false, nodeId: "", chunks: [], degraded: false };
 
-/** 乐观卡的 id：`tmp-` 前缀保证不会与服务端的 `an-…` 撞（回滚时按它删）。 */
+/** An optimistic card's id: the `tmp-` prefix guarantees it can never collide with the server's `an-…` (it is the key used when rolling back). */
 export const optimisticCardOf = (
   target: NoteTarget,
   note: string,
@@ -64,6 +65,6 @@ export const optimisticCardOf = (
   optimistic: true,
 });
 
-/** 失败回滚：只删乐观卡，别的卡原样。 */
+/** Rollback on failure: remove only the optimistic cards; every other card stays as-is. */
 export const withoutOptimistic = (cards: readonly AnnotationCard[]): readonly AnnotationCard[] =>
   cards.filter((card) => card.optimistic !== true);

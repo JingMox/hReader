@@ -1,5 +1,7 @@
-// 这层管：最小的可订阅状态容器。只有 `get`/`dispatch`/`subscribe` 三个方法；
-// `subscribe` 立刻返回退订函数，且**同引用不通知**（reducer 已保证"没变就返回原 state"）。
+// This layer owns: the minimal subscribable state container. Only three methods —
+// `get`/`dispatch`/`subscribe`; `subscribe` returns the unsubscribe function immediately, and
+// **identical references are never notified** (the reducer already guarantees "unchanged → same
+// state returned").
 
 import type { ReaderIntent, ReaderState } from "./state.ts";
 import { reduce } from "./state.ts";
