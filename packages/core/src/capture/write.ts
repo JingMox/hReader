@@ -21,7 +21,7 @@ import type { FileStat, PatchDeps } from "../io/ports";
 import { setDocMeta } from "../ops/doc-meta-ops";
 import { cutAtCodePoint } from "../text/truncate";
 import { CAPTURE_LIMITS, type WriteCaptureInput, type WriteCaptureResult } from "./contracts";
-import { isCaptureDirSegment } from "./dir-segment";
+import { isCaptureDirSegment, isReservedDirSegment } from "./dir-segment";
 import { sanitizeCaptureHtml } from "./sanitize";
 import { slugOf } from "./slug";
 
@@ -76,7 +76,11 @@ const invalidAssetPath = (path: string): HrError =>
  * only — no `.`/`..`, no empties, no leading `/`, no NUL, no backslash. With
  * those gates the lexical join below is provably inside `assets/` (there is no
  * `..` left to climb out, and every parent inside the fresh slug dir was
- * created by this call, so no pre-existing symlink can be hit either).
+ * created by this call, so no pre-existing symlink can be hit either). Two
+ * Windows collisions are refused on every platform, same as `dir` (a synced
+ * workspace must not hold them): a segment whose stem — the part before the
+ * FIRST `.` — is a reserved device name, and a segment ending in `.` or ` `
+ * (Windows strips the trailer, so `a.png.` and `a.png ` both name `a.png`).
  */
 const assetSegmentsOf = (path: string): readonly string[] | undefined => {
   if (path.includes("\0") || path.includes("\\") || path.startsWith("/")) return undefined;
@@ -84,6 +88,11 @@ const assetSegmentsOf = (path: string): readonly string[] | undefined => {
   const segments = path.split("/");
   for (const segment of segments) {
     if (segment === "" || segment === "." || segment === "..") return undefined;
+    const stemEnd = segment.indexOf(".");
+    if (isReservedDirSegment(stemEnd === -1 ? segment : segment.slice(0, stemEnd))) {
+      return undefined;
+    }
+    if (segment.endsWith(".") || segment.endsWith(" ")) return undefined;
   }
   return segments;
 };

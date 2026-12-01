@@ -60,7 +60,8 @@ const WINDOWS_RESERVED: ReadonlySet<string> = new Set([
 /**
  * Whole-segment, case-insensitive match against `WINDOWS_RESERVED` — exported
  * (module-internal) so `slugOf` can deflect a reserved slug to `<name>-page`
- * instead of producing a dir Windows cannot hold.
+ * instead of producing a dir Windows cannot hold, and so `write.ts` can refuse
+ * an asset path whose stem spells a device name.
  */
 export const isReservedDirSegment = (segment: string): boolean =>
   WINDOWS_RESERVED.has(segment.toLowerCase());
