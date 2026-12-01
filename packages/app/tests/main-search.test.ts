@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Host, TargetLike } from "../src/dom.ts";
 import type { AppIo } from "../src/main.ts";
+import { bootWith } from "../src/main.ts";
 import {
   ARTICLE,
   CSS,
@@ -156,7 +157,6 @@ describe("main-search · navigateToDoc (hit-navigation arms)", () => {
     winOf().location.assign = assign;
     const asked: string[] = [];
     const { host, fire } = recordingHostOf(() => true);
-    const { bootWith } = await import("../src/main.ts");
 
     bootWith({
       docId: "doc.html",
@@ -178,7 +178,6 @@ describe("main-search · navigateToDoc (hit-navigation arms)", () => {
     winOf().location.assign = assign;
     winOf().__HR_DESKTOP_CTX__ = { bridgeToken: "t k" };
     const { host, fire } = recordingHostOf(() => true);
-    const { bootWith } = await import("../src/main.ts");
 
     bootWith({
       docId: "doc.html",
@@ -199,7 +198,6 @@ describe("main-search · navigateToDoc (hit-navigation arms)", () => {
     const map = new Map<string, string>();
     winOf().sessionStorage = storageOf(map);
     const { host, fire } = recordingHostOf(() => true);
-    const { bootWith } = await import("../src/main.ts");
 
     bootWith({
       docId: "doc.html",
@@ -226,7 +224,6 @@ describe("main-search · navigateToDoc (hit-navigation arms)", () => {
       removeItem: () => undefined,
     };
     const { host, fire } = recordingHostOf(() => true);
-    const { bootWith } = await import("../src/main.ts");
 
     bootWith({
       docId: "doc.html",
@@ -246,10 +243,8 @@ describe("main-search · takeSearchFocus (consuming the stash)", () => {
     installGlobals("doc.html", "http://x/?doc=doc.html");
     const map = new Map([[FOCUS_KEY, JSON.stringify({ doc: "doc.html", ann: "an-9" })]]);
     const { host, scrolls, classes } = recordingHostOf(() => true);
-    // Import before installing the stash: the first import in this file runs `main()`
-    // against the current globals, and `takeSearchFocus` inside it would drain the
-    // stash before `bootWith` ever sees it (order-dependent under --sequence.shuffle).
-    const { bootWith } = await import("../src/main.ts");
+    // `main.ts` is a static import, so its auto-start ran once at module load — before any
+    // stub existed. The only `takeSearchFocus` left is the one `bootWith` triggers below.
     winOf().sessionStorage = storageOf(map);
 
     bootWith({
@@ -270,7 +265,6 @@ describe("main-search · takeSearchFocus (consuming the stash)", () => {
     installGlobals("doc.html", "http://x/?doc=doc.html");
     const map = new Map([[FOCUS_KEY, JSON.stringify({ doc: "other.html", ann: "an-9" })]]);
     const { host, classes } = recordingHostOf(() => true);
-    const { bootWith } = await import("../src/main.ts");
     winOf().sessionStorage = storageOf(map);
 
     bootWith({
@@ -290,7 +284,6 @@ describe("main-search · takeSearchFocus (consuming the stash)", () => {
     installGlobals("doc.html", "http://x/?doc=doc.html");
     const map = new Map([[FOCUS_KEY, "not-json"]]);
     const { host, classes } = recordingHostOf(() => true);
-    const { bootWith } = await import("../src/main.ts");
     winOf().sessionStorage = storageOf(map);
 
     bootWith({
@@ -324,7 +317,6 @@ describe("main-search · takeSearchFocus (consuming the stash)", () => {
     installGlobals("doc.html", "http://x/?doc=doc.html");
     let removed = 0;
     const { host } = recordingHostOf(() => true);
-    const { bootWith } = await import("../src/main.ts");
     winOf().sessionStorage = {
       getItem: () => null,
       setItem: () => undefined,

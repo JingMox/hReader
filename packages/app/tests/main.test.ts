@@ -3,6 +3,13 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import {
+  bootWith,
+  createHttpIo,
+  isModelResponse,
+  isOutlineResponse,
+  presentShellOf,
+} from "../src/main.ts";
 import { fakeElement } from "./support/fake-dom.ts";
 import { createFakeHost } from "./support/fake-host.ts";
 import { submitNoteWithSelection, toggleDiffWithShiftD } from "./support/selection-fixture.ts";
@@ -144,7 +151,6 @@ describe("main · present environment", () => {
   it("should degrade every shell member when the globals are missing", async () => {
     install("doc.html", "http://x/", happy);
     await load();
-    const { presentShellOf } = await import("../src/main.ts");
     const shell = presentShellOf();
     expect(shell.fullscreen).toBeUndefined();
     expect(shell.isFullscreen?.()).toBe(false);
@@ -192,7 +198,6 @@ describe("main · present environment", () => {
         },
       },
     });
-    const { presentShellOf } = await import("../src/main.ts");
     const shell = presentShellOf();
     expect(shell.isFullscreen?.()).toBe(true);
     fsElement.current = null;
@@ -215,7 +220,6 @@ describe("main · present environment", () => {
     install("doc.html", "http://x/", happy);
     await load();
     const fake = createFakeHost();
-    const { bootWith, createHttpIo } = await import("../src/main.ts");
     const booted = bootWith({
       docId: "doc.html",
       themes: { themes: ["atelier-editorial"], default: "atelier-editorial" },
@@ -238,11 +242,10 @@ describe("main · shape guards and reconnect callback", () => {
   it("should reject model/outline payloads that miss their fields", async () => {
     install("doc.html", "http://x/", happy);
     await load();
-    const mod = await import("../src/main.ts");
-    expect(mod.isModelResponse({ revision: "r1" })).toBe(false);
-    expect(mod.isModelResponse({ model: {} })).toBe(false);
-    expect(mod.isOutlineResponse({ outline: {} })).toBe(false);
-    expect(mod.isOutlineResponse({ outline: { nodes: [] } })).toBe(true);
+    expect(isModelResponse({ revision: "r1" })).toBe(false);
+    expect(isModelResponse({ model: {} })).toBe(false);
+    expect(isOutlineResponse({ outline: {} })).toBe(false);
+    expect(isOutlineResponse({ outline: { nodes: [] } })).toBe(true);
   });
 
   it("should surface a transport error through the SSE state callback", async () => {
@@ -271,7 +274,6 @@ describe("main · write requests and selection listener", () => {
     install("doc.html", "http://x/", (url) =>
       url.startsWith("/api/doc/") ? jsonOf({ revision: "r1" }) : happy(url),
     );
-    const { createHttpIo } = await import("../src/main.ts");
     const io = createHttpIo();
     const post = io.post;
     expect(post).toBeDefined();
@@ -299,8 +301,6 @@ describe("main · POST failure states", () => {
     install("doc.html", "http://x/", (url) =>
       url.startsWith("/api/doc/") ? failOf(409) : happy(url),
     );
-    const { createHttpIo } = await import("../src/main.ts");
-
     await expect(
       createHttpIo().post?.(
         "/api/doc/d/undo",

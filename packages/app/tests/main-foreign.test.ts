@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Host } from "../src/dom.ts";
 import type { AppIo } from "../src/main.ts";
+import { bootDocumentWith, isDocInfo } from "../src/main.ts";
 import { REQUIRED_ANCHORS } from "../src/anchors.ts";
 import { COPY } from "../src/widgets/copy.ts";
 import { fakeElement, type FakeElement } from "./support/fake-dom.ts";
@@ -195,7 +196,6 @@ describe("main · permission toggles (POST /permissions)", () => {
   it("should report a clear error when the injected io has no write channel", async () => {
     install("doc.html", "http://x/", foreignDoc());
     installForeignDom();
-    const { bootDocumentWith } = await import("../src/main.ts");
     const { texts, host, fire } = recordHostOf();
     const io: AppIo = {
       text: () => Promise.resolve(""),
@@ -346,9 +346,7 @@ describe("main · foreign theme (POST /api/style)", () => {
 });
 
 describe("main · info shape guard", () => {
-  it("should reject info payloads without a known cls", async () => {
-    const { isDocInfo } = await import("../src/main.ts");
-
+  it("should reject info payloads without a known cls", () => {
     expect(isDocInfo({ revision: "r1", cls: "managed" })).toBe(true);
     expect(isDocInfo({ revision: "r1", cls: "normalizable" })).toBe(true);
     expect(isDocInfo({ revision: "r1", cls: "foreign" })).toBe(true);
@@ -357,18 +355,14 @@ describe("main · info shape guard", () => {
     expect(isDocInfo(null)).toBe(false);
   });
 
-  it("should accept an optional string frameUrl and reject malformed ones", async () => {
-    const { isDocInfo } = await import("../src/main.ts");
-
+  it("should accept an optional string frameUrl and reject malformed ones", () => {
     expect(isDocInfo({ revision: "r1", cls: "foreign", frameUrl: "/f/capA/doc.html" })).toBe(true);
     expect(isDocInfo({ revision: "r1", cls: "foreign" })).toBe(true);
     expect(isDocInfo({ revision: "r1", cls: "foreign", frameUrl: 42 })).toBe(false);
     expect(isDocInfo({ revision: "r1", cls: "foreign", frameUrl: null })).toBe(false);
   });
 
-  it("should validate the nested permissions view field by field", async () => {
-    const { isDocInfo } = await import("../src/main.ts");
-
+  it("should validate the nested permissions view field by field", () => {
     const base = { revision: "r1", cls: "foreign", trust: "off", scripts: true };
     const perms = {
       scripts: true,
