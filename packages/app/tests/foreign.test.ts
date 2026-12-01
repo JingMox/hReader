@@ -883,6 +883,147 @@ describe("foreign · self-navigation interception", () => {
   });
 });
 
+describe("foreign · frame-src veto notice", () => {
+  const docSrc = "/s/%E5%A4%96%20%E6%96%87%E6%A1%A3.html";
+  const VIOLATION = "securitypolicyviolation";
+  const ANN_BTN = `${ROOT} #hr-annotate-btn`;
+
+  /** Minimal annotate deps (the same shape foreign-annotate.test.ts drives): enough for enter/exit, no panel. */
+  const annotateStub = (): NonNullable<ForeignDeps["annotate"]> => ({
+    io: {
+      mint: () => Promise.resolve("/f/cap/frame?at=t1"),
+      list: () => Promise.resolve([]),
+      add: () => Promise.resolve(),
+    },
+    env: {
+      onMessage: () => () => undefined,
+      frameWindow: () => ({}),
+      postToFrame: () => undefined,
+      frameRect: () => undefined,
+      viewport: () => ({ width: 1024, height: 768 }),
+    },
+  });
+
+  it("should flag the blocked notice and re-mount the doc when a frame-src veto arrives with network on", () => {
+    const fake = createFakeHost();
+    mountForeign(
+      depsOf(fake, {
+        info: { cls: "foreign", scripts: true, permissions: permsOf({ network: true }) },
+      }),
+    );
+
+    // The mount load cancels the mount credit; Chrome then reports the veto on the document.
+    fake.fire(FRAME, "load", {});
+    fake.fireDocument(VIOLATION, { effectiveDirective: "frame-src" });
+
+    expect(lastText(fake, ERROR)).toBe(COPY.foreignNavBlocked);
+    expect(attrsOf(fake, BANNER, "hidden").at(-1)).toBe("<removed>");
+    // With network granted the load gate ignores the vetoed landing, so the veto path re-mounts the doc itself.
+    expect(attrsOf(fake, FRAME, "src")).toEqual([docSrc, docSrc]);
+  });
+
+  it("should flag the notice but leave the re-mount to the error-page load when network is off", () => {
+    const fake = createFakeHost();
+    mountForeign(depsOf(fake));
+
+    fake.fire(FRAME, "load", {});
+    fake.fireDocument(VIOLATION, { effectiveDirective: "frame-src" });
+
+    expect(lastText(fake, ERROR)).toBe(COPY.foreignNavBlocked);
+    // The veto itself must not re-mount: under network-off the error page's own load event is the reset trigger (one src write per cycle, not two).
+    expect(attrsOf(fake, FRAME, "src")).toEqual([docSrc]);
+
+    fake.fire(FRAME, "load", {});
+    expect(attrsOf(fake, FRAME, "src")).toEqual([docSrc, docSrc]);
+  });
+
+  it("should ignore security-policy violations of other directives", () => {
+    const fake = createFakeHost();
+    mountForeign(depsOf(fake));
+
+    fake.fireDocument(VIOLATION, { effectiveDirective: "img-src" });
+
+    expect(lastText(fake, ERROR)).toBeUndefined();
+    expect(attrsOf(fake, FRAME, "src")).toEqual([docSrc]);
+  });
+
+  it("should flag the notice without a reset when the doc has no permissions view", () => {
+    const fake = createFakeHost();
+    mountForeign(depsOf(fake, { info: { cls: "foreign", scripts: true } }));
+
+    fake.fireDocument(VIOLATION, { effectiveDirective: "frame-src" });
+
+    expect(lastText(fake, ERROR)).toBe(COPY.foreignNavBlocked);
+    expect(attrsOf(fake, FRAME, "src")).toEqual([docSrc]);
+  });
+
+  it("should still reset on a veto while annotate is mounted but inactive", () => {
+    const fake = createFakeHost();
+    mountForeign(
+      depsOf(fake, {
+        annotate: annotateStub(),
+        info: {
+          cls: "foreign",
+          scripts: true,
+          permissions: permsOf({ network: true }),
+          frameUrl: "/f/cap/doc.html",
+        },
+      }),
+    );
+
+    fake.fire(FRAME, "load", {});
+    fake.fireDocument(VIOLATION, { effectiveDirective: "frame-src" });
+
+    expect(lastText(fake, ERROR)).toBe(COPY.foreignNavBlocked);
+    expect(attrsOf(fake, FRAME, "src")).toEqual(["/f/cap/doc.html", "/f/cap/doc.html"]);
+  });
+
+  it("should leave the notice slot and the frame to annotate while annotate mode is active", async () => {
+    const fake = createFakeHost();
+    mountForeign(
+      depsOf(fake, {
+        annotate: annotateStub(),
+        info: {
+          cls: "foreign",
+          scripts: true,
+          permissions: permsOf({ network: true }),
+          frameUrl: "/f/cap/doc.html",
+        },
+      }),
+    );
+    fake.fire(ANN_BTN, "click", {});
+    await flush();
+
+    fake.fireDocument(VIOLATION, { effectiveDirective: "frame-src" });
+
+    // Annotate mode owns the error slot and the minted frame URL: the veto path must not clobber either.
+    expect(lastText(fake, ERROR)).toBeUndefined();
+    expect(attrsOf(fake, FRAME, "src").at(-1)).toBe("/f/cap/frame?at=t1");
+  });
+
+  it("should mount and tear down cleanly when the host cannot report document events", () => {
+    const fake = createFakeHost();
+    const handle = mountForeign(
+      depsOf(fake, { host: { ...fake.host, onDocument: undefined } }),
+    );
+
+    handle.destroy();
+
+    expect(attrsOf(fake, FRAME, "src").at(-1)).toBe("about:blank");
+  });
+
+  it("should unbind the document listener on destroy", () => {
+    const fake = createFakeHost();
+    const handle = mountForeign(depsOf(fake));
+
+    handle.destroy();
+
+    expect(fake.listeners()).toEqual([]);
+    fake.fireDocument(VIOLATION, { effectiveDirective: "frame-src" });
+    expect(lastText(fake, ERROR)).toBeUndefined();
+  });
+});
+
 describe("foreign · shell gate reporting", () => {
   it("should report the foreign gate with the effective network state on mount", () => {
     const fake = createFakeHost();

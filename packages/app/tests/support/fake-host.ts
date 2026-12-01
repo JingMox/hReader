@@ -1,7 +1,7 @@
 // This layer owns: a fake `Host` implementation — records the **call sequence** (not the final DOM);
 // "write only changes" can only be proven on the sequence: a full reload and a per-block update may look the same in the final DOM but differ in the call sequence.
 
-import type { ElementLike, Host, NodeSpec, TargetLike } from "../../src/dom.ts";
+import type { DocEventLike, ElementLike, Host, NodeSpec, TargetLike } from "../../src/dom.ts";
 import {
   initialState,
   type OutlineNode,
@@ -24,6 +24,8 @@ export interface FakeHost {
   readonly ops: () => readonly string[];
   /** Fire a handler registered by `on` (simulate click/change). */
   readonly fire: (selector: string, type: string, target: TargetLike) => void;
+  /** Fire a handler registered by `onDocument` (a `#document`-targeted event — e.g. `securitypolicyviolation`). */
+  readonly fireDocument: (type: string, event: DocEventLike) => void;
   /** Event types registered on a selector. */
   readonly listeners: () => readonly string[];
 }
@@ -64,10 +66,14 @@ const textOpsOf = (
 const treeOpsOf = (
   calls: HostCall[],
   handlers: Map<string, (target: TargetLike) => void>,
+  docHandlers: Map<string, (event: DocEventLike) => void>,
   blocksOf: (markup: string) => ReadonlyMap<string, string>,
-): Pick<Host, "children" | "blocks" | "blockHtml" | "removeBlock" | "on" | "destroy"> => ({
+): Pick<
+  Host,
+  "children" | "blocks" | "blockHtml" | "removeBlock" | "on" | "onDocument" | "destroy"
+> => ({
   ...shapeOpsOf(calls, blocksOf),
-  ...eventsOpsOf(calls, handlers),
+  ...eventsOpsOf(calls, handlers, docHandlers),
 });
 
 const shapeOpsOf = (
@@ -98,7 +104,8 @@ const shapeOpsOf = (
 const eventsOpsOf = (
   calls: HostCall[],
   handlers: Map<string, (target: TargetLike) => void>,
-): Pick<Host, "on" | "destroy"> => {
+  docHandlers: Map<string, (event: DocEventLike) => void>,
+): Pick<Host, "on" | "onDocument" | "destroy"> => {
   const record = (op: string, args: readonly string[]): void => {
     calls.push({ op, args });
   };
@@ -124,6 +131,15 @@ const eventsOpsOf = (
         record("off", [selector, type]);
       };
     },
+    // `document` is not an element selector: document-targeted events (e.g. `securitypolicyviolation`) get their own registry under a reserved key prefix.
+    onDocument: (type, handler) => {
+      record("on", ["document", type]);
+      docHandlers.set(`document|${type}`, handler);
+      return () => {
+        docHandlers.delete(`document|${type}`);
+        record("off", ["document", type]);
+      };
+    },
     destroy: () => {
       record("destroy", []);
     },
@@ -135,15 +151,22 @@ export const createFakeHost = (
 ): FakeHost => {
   const calls: HostCall[] = [];
   const handlers = new Map<string, (target: TargetLike) => void>();
+  const docHandlers = new Map<string, (event: DocEventLike) => void>();
   const all = new Map<string, readonly ElementLike[]>();
   return {
-    host: { ...textOpsOf(calls, all), ...treeOpsOf(calls, handlers, blocksOf) },
+    host: {
+      ...textOpsOf(calls, all),
+      ...treeOpsOf(calls, handlers, docHandlers, blocksOf),
+    },
     calls,
     all,
     ops: () => calls.map((call) => call.op),
-    listeners: () => [...handlers.keys()],
+    listeners: () => [...handlers.keys(), ...docHandlers.keys()],
     fire: (selector, type, target) => {
       handlers.get(`${selector}|${type}`)?.(target);
+    },
+    fireDocument: (type, event) => {
+      docHandlers.get(`document|${type}`)?.(event);
     },
   };
 };

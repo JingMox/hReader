@@ -42,6 +42,11 @@ export interface TargetLike {
   readonly blockId?: string | undefined;
 }
 
+/** The one member widgets read from a document-level event (a `securitypolicyviolation`'s `effectiveDirective`); a real event satisfies this structurally. */
+export interface DocEventLike {
+  readonly effectiveDirective?: string;
+}
+
 export interface Host {
   readonly text: (selector: string, value: string) => void;
   readonly attr: (selector: string, name: string, value: string | undefined) => void;
@@ -61,6 +66,14 @@ export interface Host {
     type: string,
     handler: (target: TargetLike) => void,
   ) => () => void;
+  /**
+   * Bind a listener on the document itself — events dispatched at `#document`, never at an
+   * element (e.g. `securitypolicyviolation`, which a `frame-src` veto reports there, not on the iframe).
+   * Optional — hosts without a document surface may omit it.
+   */
+  readonly onDocument?:
+    | ((type: string, handler: (event: DocEventLike) => void) => () => void)
+    | undefined;
   readonly scrollTo: (selector: string) => void;
   /** Focus a control (the search input when the panel opens); optional — fake hosts may omit it. */
   readonly focus?: (selector: string) => void;
@@ -90,8 +103,8 @@ export interface DocumentLike {
   readonly documentElement?: { readonly requestFullscreen?: () => Promise<void> };
   readonly exitFullscreen?: () => Promise<void>;
   readonly fullscreenElement?: unknown;
-  readonly addEventListener?: (type: string, handler: () => void) => void;
-  readonly removeEventListener?: (type: string, handler: () => void) => void;
+  readonly addEventListener?: (type: string, handler: (event: DocEventLike) => void) => void;
+  readonly removeEventListener?: (type: string, handler: (event: DocEventLike) => void) => void;
   /** Minimal `Range` declaration (for measuring in-block character offsets); absent means offsets are not measured. */
   readonly createRange?: () => {
     readonly selectNodeContents: (node: unknown) => void;
@@ -345,10 +358,20 @@ export const createDomHost = (root: DocumentLike): Host => {
     return off;
   };
 
+  const onDocument: NonNullable<Host["onDocument"]> = (type, handler) => {
+    root.addEventListener?.(type, handler);
+    const off = (): void => {
+      root.removeEventListener?.(type, handler);
+    };
+    unbinders.push(off);
+    return off;
+  };
+
   return {
     ...textOps(root),
     ...paintOps(root),
     on,
+    onDocument,
     destroy: () => {
       for (const off of unbinders.splice(0)) off();
     },

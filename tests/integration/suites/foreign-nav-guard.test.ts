@@ -203,6 +203,12 @@ describe.skipIf(skip !== undefined)("foreign-nav-guard", () => {
       "nav-loc-early.html",
       `<!DOCTYPE html><html><body><script>parent.postMessage('probe:ran','*'); location.href = '/s/nav-target.html'; parent.postMessage('probe:assigned','*');</script></body></html>`,
     );
+    // Cross-origin self-nav via location= with network granted: frame-src vetoes
+    // it pre-commit, and the shell must surface the blocked notice itself.
+    await writeDoc(
+      "nav-loc-xo.html",
+      `<!DOCTYPE html><html><body><script>addEventListener('load', () => setTimeout(() => { location.href = '{{EXT}}/loc-xo'; }, 50));</script></body></html>`,
+    );
     daemon = await startServe({ file: "nav-meta.html", workspace: home.ws, home: home.home });
     api = await connect(daemon.port, daemon.token);
     browser = await launchBrowser();
@@ -216,6 +222,7 @@ describe.skipIf(skip !== undefined)("foreign-nav-guard", () => {
     await grant("nav-self.html", { scripts: true });
     await grant("nav-loc.html", { scripts: true });
     await grant("nav-loc-early.html", { scripts: true });
+    await grant("nav-loc-xo.html", { scripts: true });
   });
 
   afterAll(async () => {
@@ -291,6 +298,26 @@ describe.skipIf(skip !== undefined)("foreign-nav-guard", () => {
       0,
       "a cross-origin self-nav reached the outside (shell frame-src should have vetoed)",
     );
+  });
+
+  test("should flag the frame-src veto and stay responsive when the doc self-navigates cross-origin with network on", async () => {
+    await grant("nav-loc-xo.html", { network: true });
+    const before = ext.hits.length;
+    await page.navigate(urlOf("nav-loc-xo.html"));
+    await waitFrame();
+    await waitBlocked();
+    const src = await frameSrc();
+    assert(frameUrlRe("nav-loc-xo.html").test(src), `src=${src}`);
+    assertEq(
+      ext.hits.length - before,
+      0,
+      "a cross-origin self-nav reached the outside (shell frame-src should have vetoed)",
+    );
+    const live = await page.wait(
+      `document.querySelector('#hr-conn')?.getAttribute('data-conn') === 'live'`,
+      15_000,
+    );
+    assert(live === true, "the reader shell is unresponsive after the veto notice");
   });
 
   test("should never fire a same-origin meta refresh when scripts are off", async () => {
