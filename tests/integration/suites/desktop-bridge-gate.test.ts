@@ -27,10 +27,15 @@ const BODY = `<!doctype html><html><head><title>doc</title></head><body><article
 const SOURCE_URL = "https://example.com/manual";
 const LATE_TOKEN = "late-bridge-token-9f";
 
-// Boot-done signal: `mountAll` binds the meta button's click before
-// `wired.load()` paints `#hr-doc`, so children existing implies wired handlers
-// — a click fired on static-DOM presence alone lands before binding and is lost.
-const DOC_RENDERED = `!!(document.querySelector('#hr-doc') && document.querySelector('#hr-doc').children.length > 0)`;
+// Boot-done signal: the template ships `#hr-meta-btn` `disabled` and
+// mountStatusbar lifts it only when the click is bound — `disabled === false`
+// is the observable "wired" edge (doc children alone can paint earlier:
+// mountCanvas injects `#hr-doc` before mountStatusbar runs inside mountAll).
+const DOC_RENDERED = `(() => {
+  const b = document.querySelector('#hr-meta-btn');
+  const d = document.querySelector('#hr-doc');
+  return b && b.disabled === false && d && d.children.length > 0;
+})()`;
 const PANEL_OPEN = `!!(() => {
   const p = document.querySelector('#hr-meta-panel');
   return p && !p.hidden;

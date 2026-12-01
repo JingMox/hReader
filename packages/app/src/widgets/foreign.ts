@@ -403,6 +403,9 @@ export const mountForeign = (deps: ForeignDeps): ForeignHandle => {
   const offScripts = host.on(PERM_SCRIPTS, "click", onToggle("scripts"));
   const offNetwork = host.on(PERM_NETWORK, "click", onToggle("network"));
   const offTheme = theme === undefined ? () => undefined : host.on(THEME_SELECT, "change", onTheme);
+  // The select ships `disabled` in the template (same pre-boot deferral as the managed canvas): it may go
+  // live only once the change handler exists — a foreign doc without theme wiring keeps it inert.
+  if (theme !== undefined) host.attr(THEME_SELECT, "disabled", undefined);
   reportGate();
 
   return {

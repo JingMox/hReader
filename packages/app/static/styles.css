@@ -703,6 +703,18 @@ body {
   cursor: default;
 }
 
+/* The pre-boot `disabled` deferral (`index.html`): these controls ship inert and only go live
+   once their handler is bound — same dimmed presentation as the controlled toggles.
+   `#hr-immersive-exit` is `display:none` outside immersive anyway; in immersive the hot-zone
+   `opacity:0` rule outranks this one, so the entry only documents the deferral. */
+#hr-meta-btn[disabled],
+#hr-immersive-btn[disabled],
+#hr-immersive-exit[disabled],
+#hr-theme-select[disabled] {
+  opacity: 0.55;
+  cursor: default;
+}
+
 #hr-immersive-btn {
   font-size: 12px;
   padding: 0 6px;

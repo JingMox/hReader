@@ -98,19 +98,24 @@ describe.skipIf(skip !== undefined)("meta-panel-journey", () => {
     assert(opened === true, "the meta button did not open the meta panel with a focused input");
   };
 
-  test("should ship the meta button disabled in the served shell", async () => {
+  test("should ship the deferred controls disabled in the served shell", async () => {
     // The served template is the deterministic half of the deferral contract:
     // `disabled` must be on the element at parse time — on base it wasn't, so
     // the button was live through the whole boot window and a click landing
     // there was silently dropped (the issue-#101 flake). The other half —
-    // mountStatusbar lifts `disabled` when it binds the click — is pinned by
+    // the mounts lift `disabled` when they bind the handler — is pinned by
     // the unit tests in packages/app/tests/widgets.test.ts and by every
     // journey below, whose READY gate only passes once the button is enabled.
     const html = await (await api.get(`/?doc=${encodeURIComponent(DOC)}`)).text();
-    assert(
-      /<button id="hr-meta-btn"[^>]*disabled/.test(html),
-      "the served shell did not ship the meta button disabled",
-    );
+    const deferred: readonly (readonly [string, RegExp])[] = [
+      ["hr-meta-btn", /<button id="hr-meta-btn"[^>]*disabled/],
+      ["hr-immersive-btn", /<button id="hr-immersive-btn"[^>]*disabled/],
+      ["hr-immersive-exit", /<button id="hr-immersive-exit"[^>]*disabled/],
+      ["hr-theme-select", /<select id="hr-theme-select"[^>]*disabled/],
+    ];
+    for (const [id, pattern] of deferred) {
+      assert(pattern.test(html), `the served shell did not ship #${id} disabled`);
+    }
   });
 
   test("should open on the meta button, show the empty state, and close on Esc", async () => {

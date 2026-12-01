@@ -53,6 +53,9 @@ export const mountCanvas = (deps: CanvasDeps): Widget => {
       onIntent({ kind: "themeSelected", theme: target.value });
     }
   });
+  // The template ships the select `disabled` (the same pre-boot deferral as the
+  // statusbar buttons): it may go live only now that the change handler exists.
+  host.attr(`${parent} #hr-theme-select`, "disabled", undefined);
   host.on(`${parent} #hr-doc`, "click", (target) => {
     if (target.blockId !== undefined && target.blockId !== "") {
       onIntent({ kind: "scrollTo", id: target.blockId });
