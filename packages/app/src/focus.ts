@@ -18,7 +18,7 @@ export const releaseFocusInside = (host: Host, container: string): void => {
   const active = host.activeElement?.() ?? null;
   if (active === null) return;
   const inside = host.all(
-    `${container} input, ${container} textarea, ${container} button, ${container} a, ${container} select, ${container} [tabindex]`,
+    `${container} input, ${container} textarea, ${container} button, ${container} a, ${container} select, ${container} iframe, ${container} summary, ${container} [contenteditable], ${container} [tabindex]`,
   );
   if (!inside.includes(active) && host.focused?.(container) !== true) return;
   for (const el of inside) el.blur?.();

@@ -109,6 +109,12 @@ export const syncView = (view: {
     // in the hiding containers releases to the body.
     if (next.immersive) {
       for (const hidden of IMMERSIVE_HIDDEN) releaseFocusInside(host, hidden);
+    } else {
+      // `#hr-immersive-exit` is a direct child of the root, display:none only
+      // outside immersive — the entry sweep cannot reach it, so exiting
+      // releases its focus here (else Space/Enter re-clicks the hidden button
+      // and silently re-enters).
+      releaseFocusInside(host, `${ROOT} #hr-immersive-exit`);
     }
     host.cls(`${ROOT} #hr-notes`, "sidenotes--open", next.panel === "sidenote" || next.diff.open);
     host.cls(`${ROOT} #hr-note-editor`, "sidenote-editor--open", next.noteEditorOpen);
