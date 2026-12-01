@@ -202,6 +202,67 @@ export const HOSTILE_PATHS: readonly PathCase[] = [
     why: "a reserved name one level down still refuses the capture",
   },
   {
+    id: "win-reserved-con-lower",
+    path: "con",
+    why: "lowercase spelling of the console device, refused on every platform",
+  },
+  { id: "win-reserved-prn", path: "prn", why: "Windows printer device" },
+  {
+    id: "win-reserved-nul-lower",
+    path: "nul",
+    why: "lowercase spelling of the null device",
+  },
+  {
+    id: "win-reserved-lpt9-lower",
+    path: "lpt9",
+    why: "lowercase spelling of the last LPT alias",
+  },
+  {
+    id: "win-reserved-stem-con-png",
+    path: "con.png",
+    why: "the stem before the first dot is the device name — the extension is ignored",
+  },
+  {
+    id: "win-reserved-stem-con-multi",
+    path: "Con.Tar.gz",
+    why: "mixed-case device stem carrying two extensions",
+  },
+  {
+    id: "win-reserved-stem-aux",
+    path: "aux.css",
+    why: "AUX device stem with an extension",
+  },
+  {
+    id: "win-reserved-stem-com1",
+    path: "com1.js",
+    why: "serial-port alias stem with an extension",
+  },
+  {
+    id: "win-reserved-stem-com-super",
+    path: "com¹.png",
+    why: "superscript-digit COM alias with an extension",
+  },
+  {
+    id: "win-reserved-leaf",
+    path: "sub/con.png",
+    why: "a reserved stem as the leaf under a normal parent",
+  },
+  {
+    id: "win-reserved-parent",
+    path: "con/x.png",
+    why: "a reserved name as a directory component mid-path",
+  },
+  {
+    id: "trailing-dot-asset",
+    path: "a.png.",
+    why: "an extension then a stripped trailing dot — collides with a.png on Windows",
+  },
+  {
+    id: "trailing-space-asset",
+    path: "a.png ",
+    why: "a trailing space after the extension is stripped by Windows",
+  },
+  {
     id: "astral-64-256b",
     path: "𠀋".repeat(64),
     why: "64 code points but 256 UTF-8 bytes — ext4 NAME_MAX is 255",

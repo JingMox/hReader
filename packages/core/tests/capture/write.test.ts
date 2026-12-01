@@ -352,6 +352,74 @@ describe("writeCapture · hostile asset paths", () => {
     expect(leftoversOf(rig.fake, before)).toEqual([]);
   });
 
+  // Asset names are far more permissive than dir segments — spaces, dots,
+  // unicode controls all land verbatim under `assets/`. What they may not do
+  // is collide on a Windows checkout: no device-name stems (the part before
+  // the first `.`, case-insensitive, on every platform) and no trailing `.`/`
+  // `, which Windows strips so two spellings would name one file.
+  const accepted = [
+    "icon.png",
+    "console.js",
+    "com10.png",
+    "nullish.css",
+    "conx",
+    "x.con",
+    "a name.png",
+    "sub/icon.png",
+  ] as const;
+
+  it.each(accepted)("should land asset path %j inside assets/", async (path) => {
+    const rig = rigOf();
+    const result = await run(rig, { assets: [assetOf(path)] });
+    expect(result.path).toBe("docs/my-page/index.html");
+    expect(rig.fake.state.files.has(join(WS, "docs/my-page/assets", path))).toBe(true);
+  });
+
+  // The shared corpus runs through the same check: entries a POSIX asset name
+  // may legitimately keep stay whitelisted (they land strictly inside
+  // `assets/`); everything else must come back `invalid_input` with zero
+  // writes — new corpus entries refuse by default until whitelisted here.
+  const containedCorpusPaths = new Set([
+    "pct-dotdot",
+    "pct-dotdot-slash",
+    "pct-slash",
+    "mixed-encoding",
+    "long-name-300",
+    "long-path-joined",
+    "leading-space",
+    "dotfile",
+    "hreader-meta",
+    "nbsp-in-name",
+    "ideographic-space",
+    "tab-in-name",
+    "zwj-in-name",
+    "zwsp-in-name",
+    "rlo-in-name",
+    "lri-in-name",
+    "bom-prefix",
+    "double-space",
+    "cjk-leading-space",
+    "astral-64-256b",
+  ]);
+
+  it.each(HOSTILE_PATHS)(
+    "should refuse corpus asset path $id or land it inside assets/",
+    async ({ id, path }) => {
+      const rig = rigOf();
+      const before = pathsOf(rig.fake);
+      if (containedCorpusPaths.has(id)) {
+        const result = await run(rig, { assets: [assetOf(path)] });
+        expect(result.path).toBe("docs/my-page/index.html");
+        expect(rig.fake.state.files.has(join(WS, "docs/my-page/assets", path))).toBe(true);
+      } else {
+        expect(await codeOfAsync(() => run(rig, { assets: [assetOf(path)] }))).toBe(
+          "invalid_input",
+        );
+        expect(leftoversOf(rig.fake, before)).toEqual([]);
+      }
+    },
+  );
+
   it("should refuse a duplicated asset path before any write", async () => {
     const rig = rigOf();
     const before = pathsOf(rig.fake);
