@@ -78,6 +78,7 @@ const memberTextOf =
     } catch (error: unknown) {
       throw new HrError("invalid_template", `无法读取模板成员：${member.rel}（${dir}）`, {
         cause: error,
+        paths: [dir],
       });
     }
   };
@@ -121,7 +122,10 @@ const fsCandidate = async (
       error:
         error instanceof HrError
           ? error
-          : new HrError("invalid_template", `无法检查模板目录：${dir}`, { cause: error }),
+          : new HrError("invalid_template", `无法检查模板目录：${dir}`, {
+              cause: error,
+              paths: [dir],
+            }),
     };
   }
 };

@@ -47,7 +47,7 @@ const invalid = (message: string, cause?: unknown): HrError =>
 
 /** `lstat`/`readdir`/`realpath` failures are uniformly translated into "template broken": an unreadable member means the same thing as a malformed shape. */
 const memberFailure = (action: string, path: string, error: unknown): HrError =>
-  invalid(`${action}失败：${path}`, error);
+  new HrError("invalid_template", `${action}失败：${path}`, { cause: error, paths: [path] });
 
 interface MemberEntry {
   readonly rel: string;

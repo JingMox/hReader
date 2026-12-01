@@ -25,7 +25,7 @@ const readErrorOf = (error: unknown, path: string): HrError => {
   return new HrError(
     missing ? "not_a_file" : "io_failure",
     missing ? `读取时路径不存在：${path}` : `读取失败：${path}`,
-    { cause: error },
+    { cause: error, paths: [path] },
   );
 };
 
@@ -45,7 +45,9 @@ export const readFileBytes = readFileOr;
 
 const notRegularFileOf = (path: string, stats: Stats): HrError => {
   const what = stats.isDirectory() ? "目录" : "非普通文件";
-  return new HrError("invalid_input", `语料只能是普通文件：${path} 是${what}`);
+  return new HrError("invalid_input", `语料只能是普通文件：${path} 是${what}`, {
+    paths: [path],
+  });
 };
 
 /**

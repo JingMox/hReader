@@ -286,6 +286,7 @@ export const addWorkspace = async (
   } catch (error: unknown) {
     throw new HrError("not_a_file", `--workspace 不存在或无法解析真实路径：${dir}`, {
       cause: error,
+      paths: [dir],
     });
   }
   const config = await loadOrFresh(home, fsApi);

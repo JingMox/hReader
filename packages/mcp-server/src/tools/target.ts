@@ -41,8 +41,20 @@ const tildeFreeOf = (filePath: string): string => {
   return filePath;
 };
 
+/**
+ * `C:\x` / `\\server\x` are relative names to POSIX `resolve` — they would land inside the workspace as files
+ * literally named `C:\x` and echo that spelling in payloads. To the caller they mean "outside": refuse up front,
+ * declared for display so the model sees the hidden-path token, never the spelling.
+ */
+const WINDOWS_ABSOLUTE = /^[A-Za-z]:[\\/]|^\\\\/u;
+
 export const documentTargetOf = (filePath: string, cwd: string): DocumentTarget => {
   const input = tildeFreeOf(filePath);
+  if (WINDOWS_ABSOLUTE.test(input)) {
+    throw new HrError("path_outside_workspace", `目标不在工作区内：${input}`, {
+      paths: [{ resolved: input, embedded: input }],
+    });
+  }
   const absolute = isAbsolute(input) ? input : resolve(cwd, input);
   return { workspace: cwd, file: relative(cwd, absolute), input, absolute };
 };
@@ -96,8 +108,11 @@ export const assertInsideWorkspace = async (target: DocumentTarget): Promise<voi
     ? isInside(workspace, resolved.path)
     : isInsideOrSelf(workspace, resolved.path);
   if (!accepted) {
-    // Wording uses the relative path the user passed in: absolute paths leak host layout to the model.
-    throw new HrError("path_outside_workspace", `目标不在工作区内：${target.input}`);
+    // The display layer judges the resolved real path (symlink escapes land outside) but replaces the
+    // argument as typed: wording never leaks a host path to the model.
+    throw new HrError("path_outside_workspace", `目标不在工作区内：${target.input}`, {
+      paths: [{ resolved: resolved.path, embedded: target.input }],
+    });
   }
 };
 
@@ -112,14 +127,18 @@ const tooLongMessageOf = (file: string): string =>
  */
 const failureOfFsCall = (error: unknown, target: DocumentTarget, verb: string): HrError => {
   const errno = codeOf(error);
+  const shown = [{ resolved: target.absolute, embedded: target.input }];
   if (errno === "ENOENT")
-    return new HrError("not_found", `文档不存在：${target.input}`, { cause: error });
+    return new HrError("not_found", `文档不存在：${target.input}`, { cause: error, paths: shown });
   if (errno === "EISDIR")
-    return new HrError("not_a_file", `不是普通文件：${target.input}`, { cause: error });
+    return new HrError("not_a_file", `不是普通文件：${target.input}`, { cause: error, paths: shown });
   if (errno === "ENAMETOOLONG") {
-    return new HrError("invalid_input", tooLongMessageOf(target.input), { cause: error });
+    return new HrError("invalid_input", tooLongMessageOf(target.input), {
+      cause: error,
+      paths: [{ resolved: target.absolute, embedded: cutAtCodePoint(target.input, PATH_MESSAGE_CHARS) }],
+    });
   }
-  return new HrError("io_failure", `${verb}：${target.input}`, { cause: error });
+  return new HrError("io_failure", `${verb}：${target.input}`, { cause: error, paths: shown });
 };
 
 /** Read tools (outline/read_node) do not write, and core exposes no public "read text" entry — so we check then read directly. */
@@ -140,7 +159,10 @@ export const readInsideWorkspace = async (target: DocumentTarget): Promise<strin
  */
 export const coreFailureOf = (error: unknown, target: DocumentTarget): unknown =>
   error instanceof HrError && codeOf(error.cause) === "ENOENT"
-    ? new HrError("not_found", `文档不存在：${target.input}`, { cause: error })
+    ? new HrError("not_found", `文档不存在：${target.input}`, {
+        cause: error,
+        paths: [{ resolved: target.absolute, embedded: target.input }],
+      })
     : foldedOf(error);
 
 /** The errno table for writes shares the same entries as reads; only the verb differs (`EEXIST` is also `io_failure`). */
@@ -178,7 +200,10 @@ export const createNewFileOf = async (target: DocumentTarget, html: string): Pro
     // tmp lives in the target's directory: short of EEXIST, anything that could fail link would have failed writeFileAtomic first — defensive fallback.
     /* v8 ignore next */
     if (!isEexist(error)) throw writeFailureOf(error, target);
-    throw new HrError("file_exists", `目标已存在：${target.input}`, { cause: error });
+    throw new HrError("file_exists", `目标已存在：${target.input}`, {
+      cause: error,
+      paths: [{ resolved: target.absolute, embedded: target.input }],
+    });
   } finally {
     await rm(tmp, { force: true });
   }

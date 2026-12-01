@@ -140,6 +140,7 @@ const assertRealWorkspaceDir = async (
     throw new HrError(
       "not_a_file",
       `workspace 根必须是真实目录（不接受符号链接或文件）：${workspaceAbs}`,
+      { paths: [workspaceAbs] },
     );
   }
   if (expectedReal !== undefined) {
@@ -153,6 +154,7 @@ const assertRealWorkspaceDir = async (
       throw new HrError(
         "not_a_file",
         `workspace 根的真实路径已变化（疑似被替换）：${workspaceAbs}`,
+        { paths: [workspaceAbs] },
       );
     }
   }
@@ -174,6 +176,7 @@ const resolveDir = async (
     throw new HrError(
       "invalid_input",
       `workspaceRoot 必须是绝对路径：${echoOf(input.workspaceRoot)}`,
+      { paths: [{ resolved: input.workspaceRoot, embedded: echoOf(input.workspaceRoot) }] },
     );
   }
   if (input.workspaceRoot.includes("\0")) {
@@ -193,12 +196,15 @@ const resolveDir = async (
     throw new HrError(
       "path_outside_workspace",
       `dir 真实路径落在 workspace 外：${echoOf(input.dir)}`,
+      { paths: [{ resolved: input.dir, embedded: echoOf(input.dir) }] },
     );
   }
   const dirAbs = join(ancestor.real, ...ancestor.tail);
   const dirRel = relative(workspaceReal, dirAbs).split(sep).join("/");
   if (dirRel === STORE_DIR || dirRel.startsWith(`${STORE_DIR}/`)) {
-    throw new HrError("path_outside_workspace", `dir 落在 .hreader 内部：${echoOf(input.dir)}`);
+    throw new HrError("path_outside_workspace", `dir 落在 .hreader 内部：${echoOf(input.dir)}`, {
+      paths: [{ resolved: input.dir, embedded: echoOf(input.dir) }],
+    });
   }
   return { dirAbs, dirRel, workspaceAbs, workspace: workspaceReal };
 };

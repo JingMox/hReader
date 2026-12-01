@@ -1,7 +1,7 @@
 // This layer owns: the single public entry point of `@hreader/core`; it carries no implementation.
 
 export { HrError } from "./hr-error";
-export type { HrErrorCode, HrErrorData } from "./hr-error";
+export type { ErrorPath, HrErrorCode, HrErrorData } from "./hr-error";
 export { injectNodeIds, parseHtml, serializeHtml, hasArticle } from "./html";
 export {
   attributeOf,
@@ -43,15 +43,19 @@ export type {
 export {
   DENIED,
   effectiveOf,
+  errorPathsOf,
   isInside,
   isInsideOrSelf,
   nodePatchDeps,
   patchFile,
+  PATH_HIDDEN,
   readDocGrant,
   readGlobalModes,
   realpathOfAncestor,
   resolveTarget,
+  substituteErrorPaths,
   undoPatch,
+  workspaceRelativeOf,
   writeAtomic,
 } from "./io";
 export type { DocGrant, EffectivePermissions, GlobalModes, ResolvedTarget, TrustLevel } from "./io";

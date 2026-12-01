@@ -3,7 +3,13 @@
 
 import { realpathSync } from "node:fs";
 
-import { HrError } from "@hreader/core";
+import {
+  HrError,
+  PATH_HIDDEN,
+  errorPathsOf,
+  substituteErrorPaths,
+  workspaceRelativeOf,
+} from "@hreader/core";
 import { McpError, type CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 
 import { logFailure } from "./log";
@@ -98,8 +104,17 @@ export const foldedOf = (error: unknown): unknown =>
       })
     : error;
 
+/** The session workspace is the server's cwd (`--workspace` chdir's there at startup): inside it, a path renders
+ * workspace-relative; outside it the model sees the shared hidden-path token, never the host spelling.
+ * Error text (`humanMessageOf`) and path fields of success payloads (`patch`/`undo` report absolute realpaths
+ * in core's contract) share this one rule. */
+export const pathDisplayOf = (resolved: string): string =>
+  workspaceRelativeOf(resolved, rootsOf(process.cwd())) ?? PATH_HIDDEN;
+
 const humanMessageOf = (error: unknown): string =>
-  error instanceof HrError ? error.message : (GENERIC_MESSAGES[codeOf(error)] ?? "服务器内部错误");
+  error instanceof HrError
+    ? substituteErrorPaths(error.message, errorPathsOf(error), pathDisplayOf)
+    : (GENERIC_MESSAGES[codeOf(error)] ?? "服务器内部错误");
 
 /**
  * JSON-RPC-level routing: the error code is the host's control-flow switch, and `data.code` must always ride along (the host subdivides on it).

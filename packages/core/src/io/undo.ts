@@ -24,7 +24,9 @@ const restore = async (target: ResolvedTarget, deps: PatchDeps): Promise<UndoRes
   const sha256 = sha256Hex(bytes);
   // Hash mismatch = the snapshot was truncated/rewritten: refuse to write back, and don't consume this snapshot (real history would be lost with it otherwise).
   if (!sha256.startsWith(latest.hash)) {
-    throw new HrError("io_failure", `快照内容与文件名哈希不符，拒绝写回：${snapshotPath}`);
+    throw new HrError("io_failure", `快照内容与文件名哈希不符，拒绝写回：${snapshotPath}`, {
+      paths: [snapshotPath],
+    });
   }
   await writeAtomic({ path: target.realPath, workspace: target.workspace, data: bytes }, deps);
   await unlinkOf(deps.fs, snapshotPath);

@@ -272,7 +272,8 @@ describe("run · serve --home", () => {
       const { code, err } = await runServeHome(dir, ghost, Promise.resolve());
 
       expect(code).toBe(EXIT_USAGE);
-      expect(err).toContain(`--home 目录不存在：${ghost}`);
+      // Inside the workspace the display rule renders the missing --home workspace-relative.
+      expect(err).toContain("--home 目录不存在：no-such-home");
     } finally {
       dir.drop();
     }

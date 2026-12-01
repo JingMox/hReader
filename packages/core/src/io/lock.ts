@@ -166,7 +166,9 @@ export const acquireLock = async (
       // Between creation and start of work it may also be taken over (another process judges us stale): if the nonce isn't ours, back off — retry rather than write concurrently.
       const held = await readPayloadOf(deps.fs, input.path).catch(() => undefined);
       if (held?.nonce !== nonce) {
-        throw new HrError("locked", `锁在取得后即被接管：${input.path}`);
+        throw new HrError("locked", `锁在取得后即被接管：${input.path}`, {
+          paths: [input.path],
+        });
       }
       return { release: () => releaseLock(deps.fs, input.path, nonce) };
     }
@@ -175,6 +177,7 @@ export const acquireLock = async (
       throw new HrError(
         "locked",
         `文件被其他进程占用（等锁 ${String(input.timeoutMs)}ms）：${input.path}`,
+        { paths: [input.path] },
       );
     }
     await deps.sleep(LOCK_RETRY_MS);

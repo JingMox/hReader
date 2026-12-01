@@ -22,6 +22,7 @@ import { styleIntent } from "./style";
 import { templateIntent } from "./template";
 
 export type { HtmlSource, Intent, ParsedArgs, StrictLevel, StyleMode } from "./intent";
+export type { Raw } from "./raw";
 
 const MAX_PORT = 65_535;
 
@@ -170,7 +171,8 @@ export const parseArgs = (argv: readonly string[], cwd: string): ParsedArgs => {
   const [first] = tokenized.raw.positionals;
   if (tokenized.raw.switches.has("--help")) {
     const topic: CommandName | undefined = isCommandName(first) ? first : undefined;
-    return { ok: true, intent: { kind: "help", topic } };
+    return { ok: true, intent: { kind: "help", topic }, raw: tokenized.raw };
   }
-  return build(tokenized.raw, cwd);
+  const parsed = build(tokenized.raw, cwd);
+  return parsed.ok ? { ...parsed, raw: tokenized.raw } : parsed;
 };

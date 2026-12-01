@@ -24,7 +24,10 @@ const permissionHint = (error: unknown): string =>
   isDenied(error) ? "（权限不足：给该目录/文件写权限后重试，或先 chmod）" : "";
 
 export const ioFailure = (action: string, path: string, error: unknown): HrError =>
-  new HrError("io_failure", `${action}失败：${path}${permissionHint(error)}`, { cause: error });
+  new HrError("io_failure", `${action}失败：${path}${permissionHint(error)}`, {
+    cause: error,
+    paths: [path],
+  });
 
 /** `ENAMETOOLONG`/`EINVAL` is "invalid name", not disk failure: same accounting as static.ts's BAD_NAME, handled as not_a_file. */
 const BAD_NAME = new Set(["ENAMETOOLONG", "EINVAL"]);
@@ -33,7 +36,10 @@ const BAD_NAME = new Set(["ENAMETOOLONG", "EINVAL"]);
 export const failureOf = (action: string, path: string, error: unknown): HrError => {
   const code = codeOf(error);
   if (isMissing(error) || (typeof code === "string" && BAD_NAME.has(code))) {
-    return new HrError("not_a_file", `${action}时路径不存在：${path}`, { cause: error });
+    return new HrError("not_a_file", `${action}时路径不存在：${path}`, {
+      cause: error,
+      paths: [path],
+    });
   }
   return ioFailure(action, path, error);
 };

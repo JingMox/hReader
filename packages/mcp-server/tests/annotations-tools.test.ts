@@ -5,7 +5,7 @@
 
 import { createHash } from "node:crypto";
 import { mkdir, rm, symlink, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 
 import {
   buildOutline,
@@ -368,34 +368,37 @@ describe("path errors · frozen verdicts and wording", () => {
 
   // Expected texts are thunks: they must be computed after `beforeEach` chdir'd into the
   // workspace — `process.cwd()` is the realpath'd workspace, which is what core echoes.
-  const escaped = (filePath: string): string =>
-    `\`file\` 逃出了 workspace：${resolve(process.cwd(), filePath)}` +
-    `（workspace 是 ${process.cwd()}；先 cd 到文档所在目录，或用 --workspace <dir>）`;
+  // Outside paths show the shared hidden-path token — the host spelling (absolute or `..`-laden)
+  // never reaches the model; a relative in-message spelling like `escape/hosts` stays verbatim.
+  const HIDDEN = "[路径已隐藏]";
+  const ESCAPED =
+    `\`file\` 逃出了 workspace：${HIDDEN}` +
+    `（workspace 是 ${HIDDEN}；先 cd 到文档所在目录，或用 --workspace <dir>）`;
 
   const cases = [
     {
       name: "a relative path that escapes",
       filePath: "../missing.html",
-      resolveText: () => escaped("../missing.html"),
-      readText: "目标不在工作区内：../missing.html",
+      resolveText: () => ESCAPED,
+      readText: `目标不在工作区内：${HIDDEN}`,
     },
     {
       name: "an absolute path that misses",
       filePath: "/definitely/not/here.html",
-      resolveText: () => escaped("/definitely/not/here.html"),
-      readText: "目标不在工作区内：/definitely/not/here.html",
+      resolveText: () => ESCAPED,
+      readText: `目标不在工作区内：${HIDDEN}`,
     },
     {
       name: "a symlinked dir pointing out of bounds",
       filePath: "escape/hosts",
       resolveText: () => "真实路径落在 workspace 外：escape/hosts",
-      readText: "目标不在工作区内：escape/hosts",
+      readText: `目标不在工作区内：${HIDDEN}`,
     },
     {
       name: "an absolute system path",
       filePath: "/etc/passwd",
-      resolveText: () => escaped("/etc/passwd"),
-      readText: "目标不在工作区内：/etc/passwd",
+      resolveText: () => ESCAPED,
+      readText: `目标不在工作区内：${HIDDEN}`,
     },
   ] as const;
 

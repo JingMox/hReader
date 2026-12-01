@@ -241,9 +241,7 @@ describe("run · core errors and internal errors", () => {
 
     expect(code).toBe(3);
     expect(out.join("")).toBe(
-      '{"ok":false,"code":"not_a_file","message":"读取时路径不存在：' +
-        join(dir, "missing.html") +
-        '"}\n',
+      '{"ok":false,"code":"not_a_file","message":"读取时路径不存在：missing.html"}\n',
     );
     // One channel only: `2>&1` consumers must not receive a second segment.
     expect(err).toEqual([]);

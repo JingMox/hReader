@@ -39,6 +39,7 @@ export const assertUniqueIds = (parsed: ParsedHtml, file: string): void => {
     throw new HrError(
       "duplicate_id",
       `${file} 里有两个元素共用 data-hr-id "${id}"（第 2 处，共 ${String(count)} 处）：重复的那处永远读不到、也改不到删不掉。先跑 hr normalize ${file} --write，重复的那个会被改名`,
+      { paths: [file] },
     );
   }
 };
@@ -48,7 +49,9 @@ const needsNormalize = (parsed: ParsedHtml): boolean => injectNodeIds(parsed).in
 
 export const assertIsDocument = (parsed: ParsedHtml, file: string): void => {
   if (!hasArticle(parsed)) {
-    throw new HrError("no_article", `${file} 里没有 <article>：这不是一篇 hReader 文档`);
+    throw new HrError("no_article", `${file} 里没有 <article>：这不是一篇 hReader 文档`, {
+      paths: [file],
+    });
   }
 };
 
@@ -60,6 +63,7 @@ export const assertNormalized = (parsed: ParsedHtml, file: string): void => {
     throw new HrError(
       "needs_normalize",
       `${file} 缺少 data-hr-id，先跑 hr normalize ${file} --write`,
+      { paths: [file] },
     );
   }
 };
@@ -70,5 +74,7 @@ export const assertNormalized = (parsed: ParsedHtml, file: string): void => {
  */
 export const withNormalizeAdvice = (error: unknown, file: string): unknown =>
   error instanceof HrError && error.code === "needs_normalize"
-    ? new HrError("needs_normalize", `${file} 缺少 data-hr-id，先跑 hr normalize ${file} --write`)
+    ? new HrError("needs_normalize", `${file} 缺少 data-hr-id，先跑 hr normalize ${file} --write`, {
+        paths: [file],
+      })
     : error;

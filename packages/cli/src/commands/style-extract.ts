@@ -35,7 +35,7 @@ const FORMATS: Readonly<Record<string, CorpusFormat>> = {
 const formatOf = (path: string): CorpusFormat => {
   const format = FORMATS[extname(path).toLowerCase()];
   if (format === undefined) {
-    throw new HrError("invalid_input", `语料只接受 .md / .html：${path}`);
+    throw new HrError("invalid_input", `语料只接受 .md / .html：${path}`, { paths: [path] });
   }
   return format;
 };
@@ -49,7 +49,9 @@ const corpusOf = async (files: readonly string[]): Promise<readonly CorpusText[]
     // Then check byte size (`stat`, no decode): an over-limit file must never be read into a string before being refused.
     const bytes = await fileSizeOf(path);
     if (bytes > MAX_CORPUS_FILE_BYTES) {
-      throw new HrError("invalid_input", `单篇语料超过 1 MiB：${path}（${String(bytes)} 字节）`);
+      throw new HrError("invalid_input", `单篇语料超过 1 MiB：${path}（${String(bytes)} 字节）`, {
+        paths: [path],
+      });
     }
     total += bytes;
     if (total > MAX_CORPUS_BYTES) {
@@ -86,6 +88,7 @@ const withNoLlmHint = (error: unknown): unknown =>
     ? new HrError(
         "llm_failure",
         `${error.message}，可加 --no-llm 只用统计结果；若是网络抖动，重跑一次即可`,
+        { cause: error },
       )
     : error;
 
@@ -134,15 +137,21 @@ const assertOutWritable = async (input: StyleExtractInput): Promise<void> => {
   const out = input.out;
   if (out === undefined) return;
   if (out.startsWith("..")) {
-    throw new HrError("path_outside_workspace", `风格只能写到 workspace 内：${out}`);
+    throw new HrError("path_outside_workspace", `风格只能写到 workspace 内：${out}`, {
+      paths: [out],
+    });
   }
   const target = resolve(input.workspace, out);
   // `--force` lifts exactly one thing — overwrite; the parent directory is still not auto-created.
   if (!input.force && (await existsOf(target))) {
-    throw new HrError("file_exists", `目标已存在：${target}（加 --force 覆盖）`);
+    throw new HrError("file_exists", `目标已存在：${target}（加 --force 覆盖）`, {
+      paths: [target],
+    });
   }
   if (!(await existsOf(dirname(target)))) {
-    throw new HrError("invalid_input", `父目录不存在：${dirname(target)}`);
+    throw new HrError("invalid_input", `父目录不存在：${dirname(target)}`, {
+      paths: [dirname(target)],
+    });
   }
 };
 

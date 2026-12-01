@@ -23,7 +23,7 @@ export interface ResolvedTarget {
 }
 
 const outside = (reason: string, file: string): HrError =>
-  new HrError("path_outside_workspace", `${reason}：${file}`);
+  new HrError("path_outside_workspace", `${reason}：${file}`, { paths: [file] });
 
 /** The boundary check is pure string arithmetic: only "strictly under base" counts; base itself doesn't. */
 export const isInside = (base: string, candidate: string): boolean => {
@@ -80,7 +80,9 @@ export const resolveTarget = async (
   const storeError = storeErrorOf(relativePath, input.file);
   if (storeError !== undefined) throw storeError;
   const stat = await statOf(fsApi, realPath);
-  if (!stat.isFile()) throw new HrError("not_a_file", `不是普通文件：${input.file}`);
+  if (!stat.isFile()) {
+    throw new HrError("not_a_file", `不是普通文件：${input.file}`, { paths: [input.file] });
+  }
   const storeDir = join(workspaceReal, STORE_DIR);
   const key = sha1Hex(relativePath);
   return {
@@ -137,7 +139,9 @@ const lexicalTargetOf = (input: {
   readonly file: string;
 }): { readonly workspaceAbs: string; readonly lexical: string } => {
   if (!isAbsolute(input.workspace)) {
-    throw new HrError("invalid_input", `workspace 必须是绝对路径：${input.workspace}`);
+    throw new HrError("invalid_input", `workspace 必须是绝对路径：${input.workspace}`, {
+      paths: [input.workspace],
+    });
   }
   if (input.file.length === 0) throw new HrError("not_a_file", "file 不能为空");
   if (input.file.includes("\0")) throw new HrError("invalid_request", "file 不能含 NUL 字节");
@@ -148,6 +152,7 @@ const lexicalTargetOf = (input: {
     throw new HrError(
       "path_outside_workspace",
       `\`file\` 逃出了 workspace：${lexical}（workspace 是 ${workspaceAbs}；先 cd 到文档所在目录，或用 --workspace <dir>）`,
+      { paths: [lexical, workspaceAbs] },
     );
   }
   return { workspaceAbs, lexical };

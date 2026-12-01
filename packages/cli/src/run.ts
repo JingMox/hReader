@@ -2,12 +2,20 @@
 // No parsing, no formatting; process-coupled io lives in the untestable `main.ts`, all logic stays in this file.
 
 import { homedir } from "node:os";
-import { join, relative } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { HrError, nodeStyleDeps } from "@hreader/core";
+import {
+  HrError,
+  nodeStyleDeps,
+  PATH_HIDDEN,
+  errorPathsOf,
+  substituteErrorPaths,
+  workspaceRelativeOf,
+  type ErrorPath,
+} from "@hreader/core";
 
-import { parseArgs, type Intent } from "./args";
+import { parseArgs, type Intent, type Raw } from "./args";
 import { attemptRealpath, realpathThroughAncestors } from "./canonical";
 import { chromeDepsOf, renderPdfOf, renderPngOf } from "./chrome/session";
 import { annotationsListCommand, annotationsMigrateCommand } from "./commands/annotations";
@@ -76,19 +84,81 @@ export interface CliIo {
 }
 
 /** stdin decoded fine but is empty: a usage error (not core's `invalid_fragment`). */
-class UsageError extends Error {}
+class UsageError extends Error {
+  /** Declared real paths embedded in the message — the same contract as `HrError.paths` (non-enumerable metadata, never serialised). */
+  readonly paths: readonly ErrorPath[];
+
+  constructor(message: string, paths: readonly (string | ErrorPath)[] = []) {
+    super(message);
+    Object.defineProperty(this, "paths", {
+      value: paths.map((one) => (typeof one === "string" ? { resolved: one } : one)),
+      enumerable: false,
+    });
+  }
+}
+
+/** Path-valued flags: the error printer resolves their values to map a real path back to its typed spelling. */
+const PATH_FLAGS = [
+  "--workspace",
+  "--home",
+  "--app-dir",
+  "--out",
+  "--html-file",
+  "--template",
+  "--remove-workspace",
+] as const;
+
+const typedSpellingsOf = (raw: Raw): readonly string[] => [
+  // positionals[0] is the command name — never a path.
+  ...raw.positionals.slice(1),
+  ...PATH_FLAGS.map((flag) => raw.values.get(flag)).filter(
+    (value): value is string => value !== undefined,
+  ),
+];
+
+/**
+ * The CLI's path display rule: inside the workspace the path prints workspace-relative; outside it
+ * echoes the argument exactly as typed; a path the user never typed (e.g. a realpath that escaped
+ * through a symlink) is hidden. Judging roots are the realpath'd workspace plus its lexical spelling
+ * so both forms count as inside.
+ */
+const errorPathDisplayOf = (input: {
+  readonly workspace: string;
+  readonly cwd: string;
+  readonly raw: Raw | undefined;
+}): ((resolved: string) => string) => {
+  const roots = [
+    ...new Set(
+      [attemptRealpath(input.workspace), input.workspace].filter(
+        (root): root is string => root !== undefined,
+      ),
+    ),
+  ];
+  const spellings = input.raw === undefined ? [] : typedSpellingsOf(input.raw);
+  return (resolved) => {
+    const relativePath = workspaceRelativeOf(resolved, roots);
+    if (relativePath !== undefined) return relativePath;
+    // The typed echo wins over the `.` rule: a ghost `--workspace /gone` must name what the user wrote, not `.`.
+    for (const spelling of spellings) {
+      if (resolve(input.cwd, spelling) === resolved) return spelling;
+    }
+    // A root itself is not strictly "inside": the workspace names itself `.` — `workspace 是 .` beats hiding it.
+    if (roots.includes(resolved)) return ".";
+    return PATH_HIDDEN;
+  };
+};
 
 type Runnable = Exclude<Intent, { readonly kind: "help" }>;
 /** Write-command input: both sides realpath before going relative; when workspace is missing the same baseline is used and `ENOENT` is core's to report. */
 const workspaceRealpathOf = (workspace: string): string => {
   const real = attemptRealpath(workspace);
-  if (real === undefined) throw new UsageError(`--workspace 不存在：${workspace}`);
+  if (real === undefined) throw new UsageError(`--workspace 不存在：${workspace}`, [workspace]);
   return real;
 };
 /** `--home` follows `--workspace`'s rule: only accepted when it exists (`.hreader/` is core's to create — home itself is never created). */
 const homeRealpathOf = (home: string): string => {
   const real = attemptRealpath(home);
-  if (real === undefined) throw new UsageError(`--home 目录不存在：${home}`);
+  if (real === undefined) throw new UsageError(`--home 目录不存在：${home}`, [home]);
   return real;
 };
 
@@ -577,8 +647,13 @@ const runIntent = async (intent: Runnable, io: ResolvedIo): Promise<string> => {
   return intent.kind === "export" ? runExport(intent, io) : await runRemaining(intent, io);
 };
 
-const usageFailure = (message: string, topic: CommandName | undefined, io: CliIo): number => {
-  io.stderr(`${term(message)}\n${usageText(topic)}`);
+const usageFailure = (
+  message: string,
+  topic: CommandName | undefined,
+  io: CliIo,
+  substitute?: (text: string) => string,
+): number => {
+  io.stderr(`${term(substitute?.(message) ?? message)}\n${usageText(topic)}`);
   return EXIT_USAGE;
 };
 
@@ -591,17 +666,24 @@ const topicOf = (kind: Runnable["kind"]): CommandName => {
   return kind.startsWith("annotations") ? "annotations" : (kind as CommandName);
 };
 
-const reportFailure = (error: unknown, json: boolean, io: CliIo): number => {
+const reportFailure = (
+  error: unknown,
+  json: boolean,
+  io: CliIo,
+  displayPath: (resolved: string) => string,
+): number => {
   if (!(error instanceof HrError)) {
     io.stderr(`${term(error instanceof Error ? error.message : String(error))}\n`);
     if (io.debug && error instanceof Error) io.stderr(`${error.stack ?? ""}\n`);
     return EXIT_INTERNAL;
   }
+  const substitute = (text: string): string =>
+    substituteErrorPaths(text, errorPathsOf(error), displayPath);
   // One channel only: `--json` consumers often treat `2>&1` as the source of truth — writing stderr a second time adds a stray section.
-  if (json) io.stdout(jsonError(error.code, error.message, error.data));
+  if (json) io.stdout(jsonError(error.code, substitute(error.message), error.data));
   else {
-    io.stderr(`${term(error.message)}\n`);
-    if (error instanceof HintedError) io.stderr(term(error.hint));
+    io.stderr(`${term(substitute(error.message))}\n`);
+    if (error instanceof HintedError) io.stderr(term(substitute(error.hint)));
   }
   return exitCodeOf(error.code);
 };
@@ -623,17 +705,26 @@ export const run = async (argv: readonly string[], io: CliIo): Promise<number> =
   }
   const { json } = parsed.intent;
   const topic = topicOf(parsed.intent.kind);
+  const displayPath = errorPathDisplayOf({
+    workspace: "workspace" in parsed.intent ? parsed.intent.workspace : io.cwd,
+    cwd: io.cwd,
+    raw: parsed.raw,
+  });
   try {
     io.stdout(await runIntent(parsed.intent, resolvedIoOf(io)));
     return EXIT_OK;
   } catch (error: unknown) {
-    if (error instanceof UsageError) return usageFailure(error.message, topic, io);
+    if (error instanceof UsageError) {
+      return usageFailure(error.message, topic, io, (text) =>
+        substituteErrorPaths(text, error.paths, displayPath),
+      );
+    }
     if (error instanceof StrictFailure) {
       // The report is contract output (still a single-line envelope under `--json`): it enters stdout verbatim first; error lines go to stderr only.
       io.stdout(error.report);
       io.stderr(`${term(error.message)}\n`);
       return EXIT_FAILURE;
     }
-    return reportFailure(error, json, io);
+    return reportFailure(error, json, io, displayPath);
   }
 };

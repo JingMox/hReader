@@ -5,6 +5,7 @@ import { extname } from "node:path";
 
 import { HrError, type HrErrorCode } from "../hr-error";
 import { decodeUtf8, encodeUtf8 } from "../io/bytes";
+import { PATH_HIDDEN } from "../io/path-display";
 import { jsonObject, parseJson } from "../schema";
 import { cutAtCodePoint } from "../text/truncate";
 import { COOKIE_NAME, CSRF_HEADER, cookieOf, csrfAllowed, tokenMatches } from "./auth";
@@ -38,7 +39,7 @@ const FIXED_MESSAGES: Partial<Record<HrErrorCode, string>> = {
 /** Response bodies carry only "humans shouldn't see internal paths" copy: absolute paths and JSON source fragments are scrubbed, details go only to `--debug`'s stderr.
  * @internal the thumb route's render-error translation reuses this same exit; not part of the public export surface. */
 export const publicMessageOf = (text: string): string => {
-  const withoutPaths = text.replace(/\/(?:[\w.@%+-]+\/+)+[\w.@%+-]*/gu, "[路径已隐藏]");
+  const withoutPaths = text.replace(/\/(?:[\w.@%+-]+\/+)+[\w.@%+-]*/gu, PATH_HIDDEN);
   const withoutSource = withoutPaths.replace(/["'`][^"'"'`]{40,}["'`]/gu, "[内容已隐藏]");
   return withoutSource.length > 200 ? `${cutAtCodePoint(withoutSource, 200)}…` : withoutSource;
 };
