@@ -1,5 +1,6 @@
-// 文件树"页面资源折叠"：资产标记展开/持久化、资源行走 /open-asset 系统打开、
-// page-folder 条目以 <title> 为显示名、"显示所有文件"开关还原原始目录结构。
+// File-tree "page asset folding": the asset marker expands/persists, asset rows open via the
+// /open-asset system-open bridge, page-folder entries use <title> as their display name, and the
+// "show all files" switch restores the raw directory structure.
 import { describe, expect, it } from "vitest";
 import type { HTMLElement, HTMLInputElement } from "happy-dom";
 

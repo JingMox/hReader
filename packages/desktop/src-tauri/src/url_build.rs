@@ -1,4 +1,4 @@
-//! bootstrap URL 拼装：docId 走 path-segment、token 走 query，两者都按 RFC3986 转义。
+//! Bootstrap URL assembly: docId goes in a path segment, token goes in the query, both RFC3986-escaped.
 
 use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 
@@ -11,11 +11,14 @@ const RFC3986_ENCODE_SET: &AsciiSet = &NON_ALPHANUMERIC
 
 const PATH_ENCODE_SET: &AsciiSet = &RFC3986_ENCODE_SET.remove(b'/');
 
-/// `docId` 是 workspace 相对路径：`/` 保留成路径分隔符，其余非未保留字符一律转义。
-/// `#` 尤其不能漏——它是 fragment 分隔符，漏了就轮到 `?t=` 被截断成 fragment。
+/// `docId` is a workspace-relative path: `/` stays as the path separator, every other
+/// non-unreserved character is escaped.
+/// `#` especially must not slip through — it is the fragment separator, and letting it through
+/// means `?t=` gets cut off into a fragment.
 ///
-/// `.`/`..`/空段一律拒绝：daemon 侧的 `isInside`+`realpath`（`packages/core/src/io/paths.ts`）
-/// 已经挡住了越界，但 URL 层不该把这种路径编码出去。错误是返回值，不是 panic。
+/// `.`/`..`/empty segments are all rejected: the daemon side's `isInside`+`realpath`
+/// (`packages/core/src/io/paths.ts`) already blocks escapes, but the URL layer should not be
+/// encoding such paths anyway. Errors are return values, not panics.
 pub fn encode_path(doc_id: &str) -> Result<String, PathError> {
     for segment in doc_id.split('/') {
         if segment.is_empty() {
@@ -47,8 +50,9 @@ pub fn encode_query(value: &str) -> String {
     utf8_percent_encode(value, RFC3986_ENCODE_SET).to_string()
 }
 
-/// 壳**唯一**的认证入口：webview 自己加载这个 URL，服务端 302 到同路径并 `Set-Cookie`，
-/// cookie 才进得了 webview 的 jar（Rust 侧代拿 cookie 没用）。所以绝不许改成 `/?t=`。
+/// The shell's **only** authentication entry: the webview loads this URL itself, the server 302s
+/// to the same path with `Set-Cookie`, and only then does the cookie land in the webview's jar
+/// (fetching the cookie on the Rust side does not work). So this must never be changed to `/?t=`.
 pub fn bootstrap_url(port: u16, doc_id: &str, token: &str) -> Result<String, PathError> {
     Ok(format!(
         "http://127.0.0.1:{port}/s/{}?t={}",
@@ -57,12 +61,12 @@ pub fn bootstrap_url(port: u16, doc_id: &str, token: &str) -> Result<String, Pat
     ))
 }
 
-/// 三栏阅读器首跳入口（配合 `--app-dir`）：`/` 在 cookie+token 层种下 cookie 后 302 到 `/?doc=<docId>`。
+/// First-hop entry of the three-pane reader (works with `--app-dir`): `/` plants the cookie at the cookie+token layer, then 302s to `/?doc=<docId>`.
 pub fn reader_url(port: u16, token: &str) -> String {
     format!("http://127.0.0.1:{port}/?t={}", encode_query(token))
 }
 
-/// 已拿到 cookie 后的文档切换 URL（停留在 `/` 三栏阅读器内）。
+/// Document-switch URL for after the cookie is held (stays inside the `/` three-pane reader).
 pub fn doc_reader_url(port: u16, doc_id: &str) -> Result<String, PathError> {
     encode_path(doc_id)?;
     Ok(format!(
@@ -108,7 +112,7 @@ mod tests {
         assert_eq!(encode_path("a/./x.html"), Err(PathError::DotSegment));
         assert_eq!(encode_path("a//b.html"), Err(PathError::EmptySegment));
         assert_eq!(encode_path(""), Err(PathError::EmptySegment));
-        // 文件名里含点（`a..b.html`）是合法的，切段后不等于 `..`。
+        // A file name containing dots (`a..b.html`) is legal — after segmentation it does not equal `..`.
         assert_eq!(encode_path("a..b.html"), Ok("a..b.html".to_string()));
         assert_eq!(
             bootstrap_url(8123, "../x.html", "tok"),

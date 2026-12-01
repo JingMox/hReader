@@ -1,9 +1,9 @@
-//! 新建空白文档与欢迎引导页的 HTML 模板装配。
+//! HTML template assembly for the new blank document and the welcome guide page.
 
 const STARTER_TEMPLATE: &str = include_str!("../../../templates/starter.html");
 const WELCOME_TEMPLATE: &str = include_str!("../../../templates/welcome.html");
 
-/// 生成供 HTML 标签或正文中使用的转义文本。
+/// Produce escaped text for use inside HTML tags or body copy.
 pub fn escape_html(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -11,7 +11,7 @@ pub fn escape_html(text: &str) -> String {
         .replace('"', "&quot;")
 }
 
-/// 新建空白排版文档模板（已带规范 `data-hr-id`，可立即在阅读器和 CLI 中使用）。
+/// Template for a new blank typeset document (already carries a normalized `data-hr-id`, ready for the reader and the CLI).
 pub fn starter_html(title: &str) -> String {
     let safe_title = escape_html(if title.trim().is_empty() {
         "未命名文档"
@@ -21,7 +21,7 @@ pub fn starter_html(title: &str) -> String {
     STARTER_TEMPLATE.replace("{{TITLE}}", &safe_title)
 }
 
-/// 首次无工作区文档打开时的欢迎引导页（带核心能力与真实组件演示）。
+/// Welcome guide page for the first open when the workspace has no document (demos core capabilities and real components).
 pub fn welcome_html() -> &'static str {
     WELCOME_TEMPLATE
 }

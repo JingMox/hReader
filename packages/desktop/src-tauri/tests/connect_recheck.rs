@@ -1,7 +1,7 @@
-//! 导航前的复核（TOCTOU）：`decide` 说"复用"之后端口被抢走，壳必须拒绝导航。
+//! The pre-navigation recheck (TOCTOU): after `decide` says "reuse" and the port gets grabbed, the shell must refuse navigation.
 //!
-//! 这一层测的是**接线**：`connect_with` 真的调了 `spawn_decision::recheck`。
-//! 只测 `recheck` 本身抓不到"`connect` 里忘了调它"这种变异（`decide` 之后直接拼 URL）。
+//! This layer tests the **wiring**: `connect_with` really calls `spawn_decision::recheck`.
+//! Testing `recheck` alone cannot catch the "forgot to call it inside `connect`" mutation (build the URL right after `decide`).
 
 use std::cell::Cell;
 use std::fs;
@@ -11,13 +11,13 @@ use hreader_desktop::options::ShellOptions;
 use hreader_desktop::spawn_decision::{Conflict, Probe};
 use hreader_desktop::{connect_with, StartupError};
 
-/// 按阶段变化的探针：第一次探测（`decide`）用 steps[0]，之后的探测（导航前的复核）用 steps[1]。
-/// `decide` 与 `recheck` 都以 `port_open` 开步，所以用"已开过的轮数"当阶段号。
+/// A probe that varies by phase: the first probe round (`decide`) uses steps[0]; the later round (the pre-navigation recheck) uses steps[1].
+/// Both `decide` and `recheck` open with `port_open`, so the "number of rounds opened" is the phase index.
 struct Scripted {
     steps: Vec<(bool, bool, Option<u32>)>,
-    /// 已经开了几轮探测（`decide` 一轮、导航前复核一轮）。
+    /// How many probe rounds have been opened (`decide` is one round, the pre-navigation recheck is one round).
     rounds: Cell<usize>,
-    /// 本轮用的阶段号：由本轮的 `port_open` 定下，轮内三个方法共用同一份现场。
+    /// The phase index used by this round: fixed by this round's `port_open`, shared by all three methods within the round.
     at: Cell<usize>,
 }
 
@@ -114,8 +114,8 @@ fn conflict_of(error: StartupError) -> Conflict {
 #[test]
 fn navigation_is_refused_when_the_port_changes_hands_before_it() {
     let fixture = Fixture::new("recheck");
-    // 第一轮（`decide`）是自己，第二轮（导航前的复核）已经被换手。
-    // 拒绝 = 没有 Session = 没有 webview 导航，抢到端口的人也就收不到那个带 `?t=` 的首个请求。
+    // Round one (`decide`) is ourselves; round two (the pre-navigation recheck) has already changed hands.
+    // Refusing = no Session = no webview navigation, so whoever grabbed the port never receives the first request bearing `?t=`.
     let probe = Scripted::new(&[(true, true, Some(42)), (true, true, Some(7))]);
     // `connect_with` may spawn a CLI internally; hold the exec guard's read
     // half around the call so a fork can never overlap a fixture's write fd.

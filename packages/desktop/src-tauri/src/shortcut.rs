@@ -1,8 +1,8 @@
-//! 全局快捷键配置的解析：可解析、可关闭（`null`）、默认值必含修饰键。
+//! Parsing of the global-shortcut config: parseable, can be disabled (`null`), and every default must carry a real modifier.
 
 use std::collections::BTreeMap;
 
-/// 唯一真源：`packages/desktop/accels.json`（JS 侧的冲突检查也读同一份文件）。
+/// The single source of truth: `packages/desktop/accels.json` (the JS-side conflict check reads the same file).
 const ACCELS_JSON: &str = include_str!("../../accels.json");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,7 +20,7 @@ pub struct Accel {
 }
 
 impl Accel {
-    /// 与书写顺序无关的同一性：`CmdOrCtrl+Shift+H` 与 `Shift+CmdOrCtrl+H` 是同一个键。
+    /// Order-independent identity: `CmdOrCtrl+Shift+H` and `Shift+CmdOrCtrl+H` are the same key.
     fn signature(&self) -> String {
         let mut modifiers: Vec<&Modifier> = self.modifiers.iter().collect();
         modifiers.sort_by_key(|modifier| format!("{modifier:?}"));
@@ -34,11 +34,11 @@ pub enum AccelError {
     Empty,
     MissingKey,
     UnknownModifier(String),
-    /// 只有 Shift 不算：阅读器的 `Shift+D` 是应用内键，全局键必须带真修饰键才不抢它。
+    /// Shift alone does not count: the reader's `Shift+D` is an in-app key, so a global key must carry a real modifier to avoid stealing it.
     MissingModifier,
-    /// `Escape` 是阅读器的关窗/退焦点键，占它等于把应用按键吃掉。
+    /// `Escape` is the reader's close-window/unfocus key; taking it means swallowing an app key.
     ReservedKey,
-    /// 两个别名注册了同一个键：后一个会被系统当作"已占用"而注册失败，必须在加载期就说清楚。
+    /// Two aliases registering the same key: the later one fails as "already taken" — say so clearly at load time.
     DuplicateAccelerator {
         first: String,
         second: String,
@@ -87,7 +87,7 @@ pub fn parse_accel(text: &str) -> Result<Accel, AccelError> {
     })
 }
 
-/// `null` 配置 = 关闭全部全局快捷键（返回空列表，不是错误、也不许因此起不来）。
+/// A `null` config = all global shortcuts off (returns an empty list — not an error, and must not block startup).
 pub fn accels_from_json(text: &str) -> Result<Vec<(String, Accel)>, AccelError> {
     let entries: Option<BTreeMap<String, String>> =
         serde_json::from_str(text).map_err(|_| AccelError::InvalidConfig)?;
@@ -102,7 +102,7 @@ pub fn accels_from_json(text: &str) -> Result<Vec<(String, Accel)>, AccelError> 
     Ok(accels)
 }
 
-/// 同一个键被两个别名注册：系统只会认第一个，第二个静默失效（比报错更难查），所以这里直接拒绝。
+/// Two aliases registering the same key: the system only honors the first and the second silently dies (harder to debug than an error), so reject it here.
 fn reject_duplicates(accels: &[(String, Accel)]) -> Result<(), AccelError> {
     let mut seen: Vec<(String, String)> = Vec::new();
     for (name, accel) in accels {

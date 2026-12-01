@@ -1,4 +1,4 @@
-// 块级元素判定、DOM 规范化克隆、行内 HTML 序列化与光标聚焦。
+// Block-level element detection, normalized DOM cloning, inline HTML serialization, and cursor focusing.
 const hrd = window.__hrd;
 
 const EDITABLE_TAGS = new Set(["p", "h1", "h2", "h3", "h4", "blockquote"]);

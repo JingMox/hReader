@@ -1,4 +1,4 @@
-//! `hr` CLI 的三级定位：`--cli-path` > `HREADER_CLI` > `PATH`（纯决策，存在性判定由调用方注入）。
+//! Three-level locating of the `hr` CLI: `--cli-path` > `HREADER_CLI` > `PATH` (pure decision; the existence check is injected by the caller).
 
 use std::ffi::{OsStr, OsString};
 use std::io;
@@ -22,9 +22,9 @@ pub struct Located {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LocateError {
-    /// 显式给了但那个路径不在：不静默往下回退（否则用户以为在用自己那份 `hr`）。
+    /// Explicitly given but missing at that path: do not silently fall through (or the user thinks they're running their own `hr`).
     ExplicitMissing(PathBuf),
-    /// 三级全落空：干净机器需要先 `npm i -g @hreader/cli` 或设 `HREADER_CLI`。
+    /// All three levels missed: a clean machine needs `npm i -g @hreader/cli` or `HREADER_CLI` set first.
     NotFound,
 }
 
@@ -54,7 +54,7 @@ impl SysReadDirEntry for EmptyDirEntry {
     }
 }
 
-/// 将调用方注入的 `exists` 判定适配为 `which::sys::Sys`，在保持纯函数可测性的前提下复用 `which` 的 PATH 查找。
+/// Adapt the caller-injected `exists` check into `which::sys::Sys`, reusing `which`'s PATH lookup while keeping the pure function testable.
 struct InjectedSys<'a> {
     exists: &'a dyn Fn(&Path) -> bool,
 }

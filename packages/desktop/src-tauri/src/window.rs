@@ -1,4 +1,4 @@
-//! 平台壳：创建窗口、原生菜单栏、前端/本地桥接与全局快捷键；装配逻辑在 `connect`。
+//! Platform shell: create the window, native menu bar, frontend/native bridge and global shortcuts; wiring lives in `connect`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -25,7 +25,7 @@ pub enum LaunchTarget {
         workspace: PathBuf,
         cli: PathBuf,
     },
-    /// 首个文档拉不起 `hr serve`：工作区照开（文件树可用），正文区给这份文档的失败原因。
+    /// The first document cannot start `hr serve`: the workspace still opens (file tree works), and the body area shows this document's failure reason.
     DocError {
         workspace: PathBuf,
         cli: PathBuf,
@@ -42,11 +42,11 @@ struct DesktopState {
     workspace: PathBuf,
     doc_id: String,
     cli: PathBuf,
-    /// `hr-desktop.local` 桥导航的会话令牌：页面 JS 必须回带它壳才执行原生动作。
+    /// Session token for `hr-desktop.local` bridge navigations: page JS must echo it back before the shell runs a native action.
     bridge_token: String,
-    /// 当前这份文档为什么打不开；`None` = 没有文档级失败。
+    /// Why the current document cannot be opened; `None` = no document-level failure.
     doc_error: Option<workbench::DocError>,
-    /// 外来 iframe 的外部导航门栏：webview 经 `/doc-state` 桥同步；`None` = 非外来壳。
+    /// External-navigation gate for foreign iframes: synced from the webview via the `/doc-state` bridge; `None` = not a foreign shell.
     doc_gate: Option<DocGate>,
     /// Shell-level prefs (default template, etc.): `<home>/settings.json`, read once at startup.
     settings: settings::ShellSettings,
@@ -70,8 +70,8 @@ impl DesktopState {
         }
     }
 
-    /// 文档级失败的工作台状态：没有打开的文档，但工作区文件树照常可用，点其他文件即可恢复。
-    /// 不动 `reaper`/`port`/`token`——daemon 死没死由调用点决定，这里只管"该显示什么"。
+    /// Workbench state for a document-level failure: no document is open, but the workspace file tree still works — clicking another file recovers.
+    /// Does not touch `reaper`/`port`/`token` — whether the daemon died is the caller's decision; this only decides "what to show".
     fn mark_doc_error(&mut self, workspace: PathBuf, doc_id: &str, message: String) {
         self.workspace = workspace;
         self.doc_id = String::new();
@@ -252,11 +252,11 @@ pub fn run(target: LaunchTarget) -> i32 {
                                 .map(|guard| external_nav_action(guard.doc_gate))
                                 .unwrap_or(ExternalAction::Open);
                             match action {
-                                // 联网开：框架内导航是全包语义的一部分，留在 iframe 里。
+                                // Network on: in-frame navigation is part of the all-or-nothing semantics — stay in the iframe.
                                 ExternalAction::Allow => true,
-                                // 联网关的外来 iframe 自导航：连系统浏览器都不给开。
+                                // Self-navigation of a foreign iframe with network off: not even the system browser gets it.
                                 ExternalAction::Deny => false,
-                                // 文档里的外链不能把整个工作台导航走：交给系统浏览器。
+                                // An external link in a document must not navigate the whole workbench away: hand it to the system browser.
                                 ExternalAction::Open => {
                                     open_external(nav_url);
                                     false
@@ -286,7 +286,7 @@ pub fn run(target: LaunchTarget) -> i32 {
             });
 
             register(app.handle(), &accels)?;
-            // 关窗口 ≠ 退出：SIGTERM/SIGINT 也必须走到收尸，否则壳拉起的 daemon 会漏下来占端口。
+            // Closing the window != quitting: SIGTERM/SIGINT must also reach the reaper, or daemons spawned by the shell leak and hold their ports.
             signals::watch();
             let handle = app.handle().clone();
             let stop_shared = Arc::clone(&setup_shared);
@@ -566,7 +566,7 @@ fn reload_themes(app: &tauri::AppHandle, shared: &SharedState) {
     }
 }
 
-/// 原生全屏的菜单键：macOS 沿用系统习惯 `^⌘F`，其他平台给 F11。
+/// Menu key for native fullscreen: macOS follows the platform convention `^⌘F`, other platforms get F11.
 #[cfg(target_os = "macos")]
 const NATIVE_FULLSCREEN_ACCEL: &str = "Ctrl+CmdOrCtrl+F";
 #[cfg(not(target_os = "macos"))]
@@ -615,17 +615,18 @@ fn handle_menu_event(app: &tauri::AppHandle, shared: &SharedState, id: &str) {
     }
 }
 
-/// `on_navigation` 的目标分类：工作台只许在 loopback/Tauri scheme 里动，外链交给浏览器，
-/// 其余 scheme（`file:`/`javascript:`/`data:`…）一律拦截——文档内容本身不可信。
+/// Classification of `on_navigation` targets: the workbench may only move inside loopback/Tauri
+/// schemes; external links go to the browser, every other scheme (`file:`/`javascript:`/`data:`…)
+/// is blocked — document content itself is untrusted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NavClass {
-    /// daemon 页面与 Tauri app scheme：放行。
+    /// daemon pages and the Tauri app scheme: allow.
     Local,
-    /// `hr-desktop.local` 原生桥：壳接管，永不真正导航。
+    /// `hr-desktop.local` native bridge: the shell takes over and never really navigates.
     Bridge,
-    /// http(s) 外链：交给系统浏览器。
+    /// http(s) external links: hand to the system browser.
     External,
-    /// 其他一律拦截。
+    /// Everything else is blocked.
     Deny,
 }
 
@@ -643,15 +644,16 @@ fn classify_navigation(url: &tauri::Url) -> NavClass {
     }
 }
 
-/// 外来文档 iframe 的外部导航门栏：webview 经 `/doc-state` 桥同步的生效联网维。
-/// `None` = 非外来壳或尚未上报——外链照旧交给系统浏览器。
+/// External-navigation gate for foreign document iframes: the effective network dimension synced
+/// from the webview via the `/doc-state` bridge.
+/// `None` = not a foreign shell or nothing reported yet — external links keep going to the system browser.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct DocGate {
-    /// 生效的联网维：开 = 外部导航是全包语义的一部分，留在框架内；关 = 连系统浏览器都不给开。
+    /// The effective network dimension: on = external navigation is part of the all-or-nothing semantics and stays in the frame; off = even the system browser is denied.
     network: bool,
 }
 
-/// `NavClass::External` 的裁决：交给系统浏览器 / 留在框架内 / 直接拒绝。
+/// Verdict for `NavClass::External`: hand to the system browser / stay in the frame / refuse outright.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ExternalAction {
     Open,
@@ -659,8 +661,9 @@ enum ExternalAction {
     Deny,
 }
 
-/// 外来 iframe 自导航的闸门：联网是全包语义——开档时外部导航留在框架内，
-/// 关档时连系统浏览器都不给开。非外来壳（None）照旧 Open。
+/// Gate for foreign iframe self-navigation: network is all-or-nothing — with it on, external
+/// navigation stays in the frame; with it off, even the system browser is denied.
+/// Non-foreign shells (None) keep Open.
 fn external_nav_action(gate: Option<DocGate>) -> ExternalAction {
     match gate {
         Some(gate) if gate.network => ExternalAction::Allow,
@@ -669,7 +672,7 @@ fn external_nav_action(gate: Option<DocGate>) -> ExternalAction {
     }
 }
 
-/// `/doc-state` 桥的载荷：webview 上报当前文档是否外来壳与其生效联网维。
+/// Payload of the `/doc-state` bridge: the webview reports whether the current document is a foreign shell and its effective network dimension.
 struct DocGateReport {
     doc: String,
     foreign: bool,
@@ -684,7 +687,7 @@ fn parse_doc_gate(url: &tauri::Url) -> DocGateReport {
     }
 }
 
-/// 落闸只认当前文档：晚到的旧文档上报不许改新文档的裁决；`foreign=0` 归还门栏。
+/// The gate only trusts the current document: a late report from an old document must not change the new document's verdict; `foreign=0` returns the gate.
 fn apply_doc_gate(current: &mut Option<DocGate>, report: &DocGateReport, current_doc: &str) {
     if report.doc != current_doc {
         return;
@@ -698,7 +701,7 @@ fn apply_doc_gate(current: &mut Option<DocGate>, report: &DocGateReport, current
     };
 }
 
-/// 桥 URL 必须回带 `?t=<bridgeToken>`：文档/外部页猜不到这个会话随机值，伪造不了原生动作。
+/// A bridge URL must echo `?t=<bridgeToken>`: documents/external pages cannot guess this per-session random value, so they cannot forge native actions.
 fn bridge_authorized(url: &tauri::Url, expected: &str) -> bool {
     if expected.is_empty() {
         return false;
@@ -706,7 +709,7 @@ fn bridge_authorized(url: &tauri::Url, expected: &str) -> bool {
     query_param(url, "t").is_some_and(|token| token == expected)
 }
 
-/// RandomState 的实例种子每次随机：令牌无需密码学强度，只需页面读不到也猜不中。
+/// RandomState's per-instance seed is random every time: the token needs no cryptographic strength — it only needs to be unreadable and unguessable by the page.
 fn mint_bridge_token() -> String {
     use std::collections::hash_map::RandomState;
     use std::hash::{BuildHasher, Hasher};
@@ -740,7 +743,7 @@ fn external_link_target(url: &tauri::Url) -> Option<tauri::Url> {
     }
 }
 
-/// 外链交给系统浏览器打开，而不是让 webview 离开工作台。
+/// External links open in the system browser instead of letting the webview leave the workbench.
 fn open_external(url: &tauri::Url) {
     #[cfg(target_os = "macos")]
     {
@@ -782,7 +785,7 @@ fn handle_bridge_navigation(app: &tauri::AppHandle, shared: &SharedState, url: &
         }
         "/reauth" => handle_reauth(app, shared),
         "/doc-state" => {
-            // webview 上报外来壳门栏：只认当前文档，foreign=0 即归还。
+            // The webview reports the foreign-shell gate: only the current document counts, foreign=0 returns it.
             if let Ok(mut guard) = shared.lock() {
                 let report = parse_doc_gate(url);
                 let current_doc = guard.doc_id.clone();
@@ -880,8 +883,8 @@ fn toast(app: &tauri::AppHandle, msg: &str, is_err: bool) {
     }
 }
 
-/// 文档级打开失败落到空工作台：文件树照常可用、正文区给出这份文档的原因，点其他文件即可恢复。
-/// `hr serve` 起不来只挡这一份文档，不再让整个工作区失败。
+/// A document-level open failure lands on the empty workbench: the file tree still works, the body area states this document's reason, and clicking another file recovers.
+/// A failed `hr serve` only blocks this one document — it no longer fails the whole workspace.
 fn show_doc_error(
     app: &tauri::AppHandle,
     shared: &SharedState,
@@ -909,7 +912,7 @@ fn ensure_daemon_and_open(
     target_ws: PathBuf,
     doc_id: String,
 ) {
-    // 工作区级失败：目录本身进不去，谈不上"这份文档"——提示后什么都不动。
+    // Workspace-level failure: if the directory itself cannot be entered there is no "this document" — toast and change nothing.
     if !target_ws.is_dir() {
         toast(
             app,
@@ -945,7 +948,7 @@ fn ensure_daemon_and_open(
                     let _ = win.navigate(parsed);
                 }
             }
-            // docId 不合法只挡这一份：daemon 还活着，不能误杀。
+            // An invalid docId only blocks this one document: the daemon is still alive and must not be killed.
             Err(err) => show_doc_error(app, shared, target_ws, &doc_id, err.to_string()),
         }
         return;
@@ -1492,8 +1495,9 @@ fn reveal_path(target: &Path) {
     }
 }
 
-/// `/open-asset` 只把"被动类型"交给系统默认程序：查看器打开的格式不会执行
-/// 代码。其余一切——包括目录、.app bundle、脚本与无扩展名文件——只 reveal。
+/// `/open-asset` only hands "passive types" to the system default program: formats a viewer
+/// opens do not execute code. Everything else — including directories, .app bundles, scripts
+/// and extension-less files — only gets revealed.
 const ASSET_OPEN_WHITELIST: &[&str] = &[
     // images
     "png", "jpg", "jpeg", "gif", "webp", "avif", "svg", "ico", "bmp", "tiff", "heic",
@@ -1512,8 +1516,8 @@ enum AssetOpenAction {
     Reveal,
 }
 
-/// 扩展名大小写不敏感判白名单；目录（含 .app bundle）一律 Reveal——
-/// `open` 一个 .app 会启动它，等同于执行任意二进制。
+/// Extension match against the whitelist is case-insensitive; directories (including .app
+/// bundles) always get Reveal — `open`-ing a .app launches it, which equals running an arbitrary binary.
 fn asset_open_action(target: &Path) -> AssetOpenAction {
     if target.is_dir() {
         return AssetOpenAction::Reveal;
@@ -1533,9 +1537,11 @@ fn asset_open_action(target: &Path) -> AssetOpenAction {
     }
 }
 
-/// reveal 与 open-asset 共用的目标解析：`?doc=` 来自页面，绝对路径/`..` 先字面
-/// 拒查；再 canonicalize，要求真实路径仍落在（同样 canonicalize 后的）工作区内。
-/// 越界或不存在返回 `None`——调用方什么都不做，绝不能回落到工作区根再动手。
+/// Target resolution shared by reveal and open-asset: `?doc=` comes from the page, so absolute
+/// paths and `..` are rejected literally first; then canonicalize and require the real path to
+/// still land inside the (also canonicalized) workspace.
+/// Out-of-bounds or missing targets return `None` — the caller does nothing and must never
+/// fall back to the workspace root and act there.
 fn resolve_verified_target(workspace: &Path, doc: &str) -> Option<PathBuf> {
     let ws_real = workspace
         .canonicalize()
@@ -1595,8 +1601,9 @@ fn open_path_default(target: &Path) {
     }
 }
 
-/// 资源文件先过边界校验，再按类型分流：白名单被动类型交给系统默认程序，
-/// 其余一律"在 Finder 中显示"——系统 `open` 对 .app/.command/.sh 等会直接执行。
+/// Asset files pass the boundary check first, then dispatch by type: whitelisted passive types
+/// go to the system default program; everything else only gets "show in Finder" — the system
+/// `open` would directly execute .app/.command/.sh and friends.
 fn open_asset_in_workspace(app: &tauri::AppHandle, shared: &SharedState, doc_opt: Option<&str>) {
     let resolved = match shared.lock() {
         Ok(guard) => {
@@ -1668,7 +1675,7 @@ fn switch_workspace(
     new_ws: PathBuf,
     target_doc: Option<String>,
 ) {
-    // 工作区级失败：目录本身不可用就不切过去，留在当前工作区。
+    // Workspace-level failure: if the directory itself is unusable, do not switch — stay in the current workspace.
     if !new_ws.is_dir() {
         toast(
             app,
@@ -1758,7 +1765,7 @@ fn pick_folder_async(app: tauri::AppHandle, shared: SharedState) {
     });
 }
 
-/// 哪些运行时事件意味着"壳要走了"：关窗、退出请求、真退出。幂等收尸，多认几个事件不亏。
+/// Which runtime events mean "the shell is leaving": window close, exit request, real exit. Reaping is idempotent — recognizing a few extra events costs nothing.
 fn exits(event: &tauri::RunEvent) -> bool {
     match event {
         tauri::RunEvent::Exit | tauri::RunEvent::ExitRequested { .. } => true,
@@ -1774,14 +1781,14 @@ fn window_exits(event: &tauri::WindowEvent) -> bool {
     )
 }
 
-/// 全局键只做一件事：把主窗口叫到前台（阅读器自己的按键一个都不抢）。
+/// The global key does exactly one thing: bring the main window to the front (it steals none of the reader's own keys).
 ///
-/// 注册失败必须是**启动失败**：吞掉 `Err` 就等于"快捷键默默不生效"，比崩更难查。
+/// A registration failure must be a **startup failure**: swallowing `Err` means "the shortcut silently does nothing", which is harder to trace than a crash.
 fn register(app: &tauri::AppHandle, accels: &[(String, Accel)]) -> Result<(), ShortcutError> {
     register_with(accels, &TauriRegistrar(app))
 }
 
-/// 注册动作抽成 trait：真实现要一个活着的应用，失败分支只能靠假实现才测得到。
+/// The registration step is behind a trait: the real implementation needs a live application, so the failure branch is only testable through a fake.
 trait Registrar {
     fn register(&self, shortcuts: &[Shortcut]) -> Result<(), String>;
 }
@@ -1807,9 +1814,9 @@ impl Registrar for TauriRegistrar<'_> {
 
 #[derive(Debug)]
 pub(crate) enum ShortcutError {
-    /// 配了却映射不到 `tauri_plugin_global_shortcut` 的 `Code`：配错了就得说，不许跳过。
+    /// Configured but unmappable to a `tauri_plugin_global_shortcut` `Code`: a bad config must be reported, never skipped.
     Unmappable(String),
-    /// 系统拒绝注册（键被别的应用占着、或两个别名撞了同一个键）。
+    /// The system refused registration (the key is held by another app, or two aliases collide on the same key).
     Rejected(String),
 }
 
@@ -1855,7 +1862,7 @@ fn shortcut_of(accel: &Accel) -> Option<Shortcut> {
     Some(Shortcut::new(Some(modifiers), code))
 }
 
-/// `accels.json` 写 `H`/`1` 这种短名（人写的），`Code` 要 `KeyH`/`Digit1`。
+/// `accels.json` uses short names like `H`/`1` (written by humans); `Code` wants `KeyH`/`Digit1`.
 fn code_name(raw: &str) -> String {
     let mut chars = raw.chars();
     match (chars.next(), chars.next()) {
@@ -1949,9 +1956,10 @@ mod tests {
     fn reader_urls_stay_local_so_foreign_doc_frames_are_untouched() {
         use tauri::Url;
         let nav = |raw: &str| classify_navigation(&Url::parse(raw).expect("url"));
-        // `/s/<docId>` 沙箱 iframe（含 `?t=` 文档令牌与 `?r=` 重载标记）必须放行：
-        // wry 的 on_navigation 对子帧同样触发（wkwebview/navigation.rs 的
-        // navigation_policy 不查 targetFrame.isMainFrame），loopback 落 Local 才不误伤。
+        // `/s/<docId>` sandbox iframes (with the `?t=` document token and `?r=` reload marker) must
+        // be allowed: wry's on_navigation fires for subframes too (wkwebview/navigation.rs's
+        // navigation_policy does not check targetFrame.isMainFrame); only a loopback → Local
+        // verdict avoids collateral damage.
         assert_eq!(nav("http://127.0.0.1:8123/s/report.html"), NavClass::Local);
         assert_eq!(
             nav("http://127.0.0.1:8123/s/report.html?t=abc123"),
@@ -1961,11 +1969,12 @@ mod tests {
             nav("http://localhost:8123/s/report.html?r=n3"),
             NavClass::Local
         );
-        // `/api/*` 与 SSE 本是子资源请求不进导航闸；真走到这里（误开顶层）也按 Local 放行。
+        // `/api/*` and SSE are subresource requests that never reach the navigation gate; if they somehow do (a mistaken top-level open), Local still allows them.
         assert_eq!(nav("http://127.0.0.1:8123/api/doc/x/info"), NavClass::Local);
         assert_eq!(nav("http://127.0.0.1:8123/api/events"), NavClass::Local);
-        // 外来文档里的外链进 External——交给系统浏览器、webview 内导航取消，
-        // 这对外来文档同样成立：外链绝不借 loopback 的壳加载。
+        // External links inside a foreign document land in External — the system browser takes over
+        // and in-webview navigation is cancelled; the same holds for foreign documents: external
+        // links never load via the loopback shell.
         assert_eq!(nav("https://phish.example/?next=/s/x"), NavClass::External);
     }
 
@@ -1995,29 +2004,31 @@ mod tests {
         assert!(!bridge_authorized(&url("bridge?t=other"), "secret"));
         assert!(!bridge_authorized(&url("bridge"), "secret"));
         assert!(!bridge_authorized(&url("bridge?t="), "secret"));
-        // 令牌本身不能是空串，否则 `?t=` 也能对上。
+        // The token itself must not be the empty string, or `?t=` would match too.
         assert!(!bridge_authorized(&url("bridge?t="), ""));
         let a = mint_bridge_token();
         let b = mint_bridge_token();
         assert!(!a.is_empty() && a != b, "桥令牌必须随机且不复用");
     }
 
-    /// 对抗面：导航分类的等价形态——大小写归一、尾点/缩写/非标准 loopback、
-    /// 伪协议族。任何漏网都只有两种结局：漏进 Local（外来页借 loopback 加载）或
-    /// 漏进 Bridge（伪造原生动作）。
+    /// Adversarial surface: equivalent forms for navigation classification — case normalization,
+    /// trailing-dot/abbreviated/non-standard loopbacks, pseudo-scheme families. Any miss has
+    /// exactly two outcomes: smuggled into Local (a foreign page loads via loopback) or smuggled
+    /// into Bridge (forged native actions).
     #[test]
     fn navigation_edge_forms_cannot_smuggle_local_or_bridge() {
         use tauri::Url;
         let nav = |raw: &str| classify_navigation(&Url::parse(raw).expect("url"));
-        // 归一化后的等价形态仍是本来的类（scheme/host 大小写不挡路）。
+        // Normalized equivalent forms keep their original class (scheme/host case is no obstacle).
         assert_eq!(nav("HTTP://127.0.0.1:8123/x"), NavClass::Local);
         assert_eq!(nav("http://LOCALHOST:8123/x"), NavClass::Local);
         assert_eq!(nav("TaUrI://localhost/x"), NavClass::Local);
         assert_eq!(nav("HTTP://HR-DESKTOP.LOCAL/bridge"), NavClass::Bridge);
-        // WHATWG IPv4 归一化：`127.1`/`2130706433`/`0x7f000001`/`127.0.0.1.`
-        // 解析出来就是 127.0.0.1——判 Local 语义正确（它们确实是回环流量）。
-        // 真正的认证边界在 daemon 的 Host 精确匹配：浏览器原样带 Host，
-        // `127.1:port` 会被 core 的 hostAllowed 拒掉，导航放行 ≠ 请求通过。
+        // WHATWG IPv4 normalization: `127.1`/`2130706433`/`0x7f000001`/`127.0.0.1.` all parse to
+        // 127.0.0.1 — a Local verdict is semantically right (they really are loopback traffic).
+        // The real authentication boundary is the daemon's exact Host match: the browser sends
+        // Host verbatim, `127.1:port` gets rejected by core's hostAllowed — navigation allowed
+        // != request through.
         for raw in [
             "http://127.0.0.1.:8123/x",
             "http://127.1:8123/x",
@@ -2026,8 +2037,9 @@ mod tests {
         ] {
             assert_eq!(nav(raw), NavClass::Local, "{raw}");
         }
-        // 尾点域名/0.0.0.0/userinfo/https 回环都不是 Local，也绝不该变成 Bridge：
-        // 一律 External——交给系统浏览器和"当普通网站打开"语义一致，绝不内嵌。
+        // Trailing-dot domains / 0.0.0.0 / userinfo / https loopbacks are not Local and must never
+        // become Bridge: all External — consistent with handing them to the system browser as
+        // "open as a normal website", never embedded.
         for raw in [
             "http://localhost.:8123/x",
             "http://0.0.0.0:8123/x",
@@ -2037,7 +2049,7 @@ mod tests {
         ] {
             assert_eq!(nav(raw), NavClass::External, "{raw}");
         }
-        // 其余 scheme 一律 Deny：内容页没有合法理由触发它们。
+        // Every other scheme is Deny: a content page has no legitimate reason to trigger them.
         for raw in [
             "ws://127.0.0.1:8123/",
             "wss://127.0.0.1:8123/",
@@ -2052,8 +2064,9 @@ mod tests {
         }
     }
 
-    /// 令牌只经 sync eval 进主 frame 之后，每个原生动作路径都必须仍然
-    /// 归 Bridge 类、带对令牌才放行——否则 webview JS 的新取令牌方式会把功能饿死。
+    /// Now that the token only enters the main frame via sync eval, every native-action path must
+    /// still classify as Bridge and carry the right token to pass — otherwise a new token-reading
+    /// scheme in webview JS would starve the feature.
     #[test]
     fn every_native_action_path_stays_bridge_and_token_gated() {
         use tauri::Url;
@@ -2102,7 +2115,7 @@ mod tests {
     fn bridge_auth_first_t_wins_and_param_name_is_case_sensitive() {
         use tauri::Url;
         let url = |q: &str| Url::parse(&format!("http://hr-desktop.local/{q}")).expect("url");
-        // 首值生效：伪造者把真令牌塞在后面也救不了前面的假值（query_pairs 顺序读取）。
+        // First value wins: a forger appending the real token cannot save the fake value in front (query_pairs reads in order).
         assert!(!bridge_authorized(
             &url("bridge?t=forged&t=secret"),
             "secret"
@@ -2111,9 +2124,9 @@ mod tests {
             &url("bridge?t=secret&t=forged"),
             "secret"
         ));
-        // 参数名大小写敏感：`?T=` 不是 `?t=`。
+        // The parameter name is case-sensitive: `?T=` is not `?t=`.
         assert!(!bridge_authorized(&url("bridge?T=secret"), "secret"));
-        // 百分号编码按解码后值比较：`a%2Bb` 解回 `a+b`；字面 `+` 是空格。
+        // Percent-encoding compares the decoded value: `a%2Bb` decodes back to `a+b`; a literal `+` is a space.
         assert!(bridge_authorized(&url("bridge?t=a%2Bb"), "a+b"));
         assert!(!bridge_authorized(&url("bridge?t=a+b"), "a+b"));
     }
@@ -2177,8 +2190,8 @@ mod tests {
         assert!(external_link_target(&no).is_none());
     }
 
-    /// reveal / open-asset 的目标必须 canonicalize 后仍落在工作区内：越界或
-    /// 不存在一律拒绝（None），绝不回落到工作区根再动手。
+    /// Targets of reveal / open-asset must still land inside the workspace after canonicalize:
+    /// out-of-bounds or missing paths are refused (None), never a fall back to the workspace root.
     #[test]
     fn verified_target_rejects_escape_and_missing_paths() {
         let ws = std::env::temp_dir().join(format!("hr-reveal-{}", std::process::id()));
@@ -2186,16 +2199,16 @@ mod tests {
         fs::create_dir_all(ws.join("sub")).expect("建工作区");
         fs::write(ws.join("doc.html"), "<p>x</p>").expect("写文档");
         fs::write(ws.join("sub").join("doc.html"), "<p>x</p>").expect("写子文档");
-        // 绝对路径与 .. 逃逸直接拒绝，不是回落根目录。
+        // Absolute paths and .. escapes are refused outright — no fall back to the root.
         assert_eq!(resolve_verified_target(&ws, "/etc/passwd"), None);
         assert_eq!(resolve_verified_target(&ws, "../outside.html"), None);
         assert_eq!(resolve_verified_target(&ws, "..\\..\\win"), None);
-        // 不存在的路径也拒绝——没东西可验证。
+        // Missing paths are refused too — there is nothing to verify.
         assert_eq!(resolve_verified_target(&ws, "missing.html"), None);
         let _ = fs::remove_dir_all(&ws);
     }
 
-    /// 空 doc 指工作区自身；工作区内的相对路径解析到 canonicalize 后的真实路径。
+    /// An empty doc means the workspace itself; in-workspace relative paths resolve to the canonicalized real path.
     #[test]
     fn verified_target_resolves_real_paths_inside_the_workspace() {
         let ws = std::env::temp_dir().join(format!("hr-verified-{}", std::process::id()));
@@ -2211,8 +2224,8 @@ mod tests {
         let _ = fs::remove_dir_all(&ws);
     }
 
-    /// 符号链接可以合法存在，但 canonicalize 之后落到工作区外的一律拒绝；
-    /// 指回工作区内部的链接解析到真实路径后照常可用。
+    /// Symlinks may legitimately exist, but anything that lands outside the workspace after
+    /// canonicalize is refused; links pointing back inside resolve to their real paths and work as usual.
     #[cfg(unix)]
     #[test]
     fn verified_target_rejects_symlinks_that_escape_the_workspace() {
@@ -2232,7 +2245,7 @@ mod tests {
         assert_eq!(resolve_verified_target(&ws, "linkdir/evil.png"), None);
         assert_eq!(resolve_verified_target(&ws, "link.png"), None);
         assert_eq!(resolve_verified_target(&ws, "linkdir"), None);
-        // 指向工作区内部的符号链接解析后留在边界内，照常可用。
+        // Symlinks pointing inside the workspace stay within the boundary after resolution and work as usual.
         let ws_real = ws.canonicalize().expect("canonicalize ws");
         assert_eq!(
             resolve_verified_target(&ws, "inside-link/ok.png"),
@@ -2242,8 +2255,8 @@ mod tests {
         let _ = fs::remove_dir_all(&outside);
     }
 
-    /// D29：`open` 遇到 .app/.command/.pkg/.sh 等会直接执行——只有被动类型
-    /// （图片/文档/音视频/字体/css）交给系统默认程序，其余一律只"在 Finder 中显示"。
+    /// D29: `open` executes .app/.command/.pkg/.sh and friends directly — only passive types
+    /// (images/documents/audio/video/fonts/css) go to the system default program; everything else only gets "show in Finder".
     #[test]
     fn asset_open_action_only_allows_passive_extensions() {
         let ws = std::env::temp_dir().join(format!("hr-allow-{}", std::process::id()));
@@ -2291,7 +2304,7 @@ mod tests {
         let _ = fs::remove_dir_all(&ws);
     }
 
-    /// .app 本质是目录 bundle：任何目录都只可 reveal，`open` 一个 .app 会启动它。
+    /// A .app is really a directory bundle: any directory may only be revealed — `open`-ing a .app launches it.
     #[test]
     fn asset_open_action_reveals_directories_including_bundles() {
         let ws = std::env::temp_dir().join(format!("hr-bundle-{}", std::process::id()));
@@ -2345,8 +2358,9 @@ mod tests {
         }
     }
 
-    /// D2：外来 iframe 的外部导航裁决——联网关时连系统浏览器都不给开，
-    /// 联网开时留在框架内（联网是全包语义）；非外来壳照旧交系统浏览器。
+    /// D2: external-navigation verdict for foreign iframes — with network off even the system
+    /// browser is denied; with network on it stays in the frame (network is all-or-nothing);
+    /// non-foreign shells keep going to the system browser.
     #[test]
     fn foreign_doc_external_nav_is_gated_by_the_network_dimension() {
         assert_eq!(external_nav_action(None), ExternalAction::Open);
@@ -2360,8 +2374,9 @@ mod tests {
         );
     }
 
-    /// `/doc-state` 桥载荷的解析与落闸：只认当前文档，晚到的旧文档上报不改新文档的
-    /// 裁决；`foreign=0`（外来壳离场）归还门栏。
+    /// Parsing and gating of the `/doc-state` bridge payload: only the current document counts —
+    /// a late report from an old document does not change the new document's verdict; `foreign=0`
+    /// (the foreign shell left) returns the gate.
     #[test]
     fn doc_state_reports_gate_only_the_current_doc() {
         use tauri::Url;

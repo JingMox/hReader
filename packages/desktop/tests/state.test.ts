@@ -1,4 +1,4 @@
-// state.js：apiPost 的响应契约、偏好读写与迁移、桥导航令牌、转义与 docId 解析。
+// state.js: apiPost's response contract, prefs read/write and migration, bridge-navigation token, escaping, and docId parsing.
 import { describe, expect, it, vi } from "vitest";
 
 import { createSandbox } from "./harness.ts";
@@ -18,7 +18,7 @@ function fetchMock(s: Sandbox, init: { ok: boolean; status: number; text: string
 }
 
 describe("apiPost", () => {
-  it("成功时回传 JSON body，且请求带 csrf 头与 same-origin 凭据", async () => {
+  it("should return the JSON body on success, with the csrf header and same-origin credentials", async () => {
     const s = createSandbox();
     const mock = fetchMock(s, { ok: true, status: 200, text: '{"done":true,"n":3}' });
     const out = (await s.hrd.apiPost("/api/patch", { docId: "a.html" })) as Record<string, unknown>;
@@ -34,7 +34,7 @@ describe("apiPost", () => {
     s.dispose();
   });
 
-  it("HTTP 失败优先用 JSON 的 message，其次 code，兜底状态码", async () => {
+  it("should prefer the JSON message, then code, falling back to the status code on HTTP failure", async () => {
     const s = createSandbox();
     fetchMock(s, { ok: false, status: 500, text: '{"message":"磁盘只读","code":"io"}' });
     await expect(s.hrd.apiPost("/api/patch", {})).rejects.toThrow("磁盘只读");
@@ -47,7 +47,7 @@ describe("apiPost", () => {
     s.dispose();
   });
 
-  it("响应体非 JSON 但 200：parseJsonSafe 回退成空对象", async () => {
+  it("should fall back to an empty object for a non-JSON body with a 200", async () => {
     const s = createSandbox();
     fetchMock(s, { ok: true, status: 200, text: "<html>oops</html>" });
     const out = await s.hrd.apiPost("/api/x", {});
@@ -55,7 +55,7 @@ describe("apiPost", () => {
     s.dispose();
   });
 
-  it("fetch 自身 reject（断网）：错误原样冒泡", async () => {
+  it("should bubble the error up unchanged when fetch itself rejects", async () => {
     const s = createSandbox();
     Object.assign(s.window, {
       fetch: vi.fn(() => Promise.reject(new Error("connection refused"))),
@@ -66,21 +66,21 @@ describe("apiPost", () => {
 });
 
 describe("bridgeNavigate", () => {
-  it("带会话令牌发起 hr-desktop.local 桥导航", () => {
+  it("should issue an hr-desktop.local bridge navigation carrying the session token", () => {
     const s = createSandbox({ ctx: { bridgeToken: "tok-9" } });
     s.hrd.bridgeNavigate("/drag");
     expect(s.window.location.href).toBe("http://hr-desktop.local/drag?t=tok-9");
     s.dispose();
   });
 
-  it("路径已带 query 时用 & 追加令牌", () => {
+  it("should append the token with & when the path already carries a query", () => {
     const s = createSandbox({ ctx: { bridgeToken: "t" } });
     s.hrd.bridgeNavigate("/open?doc=a%20b.html");
     expect(s.window.location.href).toBe("http://hr-desktop.local/open?doc=a%20b.html&t=t");
     s.dispose();
   });
 
-  it("/pick-folder 额外清掉侧边栏的 sessionStorage 记忆", () => {
+  it("should also clear the sidebar's sessionStorage memory for /pick-folder", () => {
     const s = createSandbox();
     s.window.sessionStorage.setItem("hrd_sidebar_tab", "toc");
     s.window.sessionStorage.setItem("hrd_auto_outline", "1");
@@ -91,8 +91,8 @@ describe("bridgeNavigate", () => {
   });
 });
 
-describe("偏好读写", () => {
-  it("无存储时给默认值；存的字段会合并进默认集", () => {
+describe("preference read/write", () => {
+  it("should give defaults when nothing is stored and merge stored fields into the default set", () => {
     const s = createSandbox();
     expect(s.hrd.state.prefs.uiTheme).toBe("light");
     s.dispose();
@@ -107,12 +107,12 @@ describe("偏好读写", () => {
     });
     expect(s2.hrd.state.prefs.uiTheme).toBe("dark");
     expect(s2.hrd.state.prefs.fontSize).toBe(21);
-    // 未存的键回落默认值。
+    // Keys that were not stored fall back to their defaults.
     expect(s2.hrd.state.prefs.maxWidth).toBe("740px");
     s2.dispose();
   });
 
-  it("v3 缺失时迁移 v2 偏好；坏 JSON 回退默认", () => {
+  it("should migrate v2 prefs when v3 is missing and fall back to defaults on broken JSON", () => {
     const s = createSandbox({
       beforeLoad: (win) => {
         win.localStorage.setItem(
@@ -134,7 +134,7 @@ describe("偏好读写", () => {
     s2.dispose();
   });
 
-  it("savePrefs 写回 localStorage 并同步 state", () => {
+  it("should write back to localStorage and sync state in savePrefs", () => {
     const s = createSandbox();
     s.hrd.savePrefs({ ...s.hrd.state.prefs, uiTheme: "paper" });
     const raw = s.window.localStorage.getItem("hr_desktop_prefs_v3");
@@ -146,8 +146,8 @@ describe("偏好读写", () => {
   });
 });
 
-describe("文档上下文解析", () => {
-  it('escapeHtmlText 转义 &<>"', () => {
+describe("document context parsing", () => {
+  it('should escape &<>" in escapeHtmlText', () => {
     const s = createSandbox();
     expect(s.hrd.escapeHtmlText('<a href="x">&"y"</a>')).toBe(
       "&lt;a href=&quot;x&quot;&gt;&amp;&quot;y&quot;&lt;/a&gt;",
@@ -155,7 +155,7 @@ describe("文档上下文解析", () => {
     s.dispose();
   });
 
-  it("currentDocId：?doc > /s/<id> > ctx.docId", () => {
+  it("should resolve currentDocId as ?doc > /s/<id> > ctx.docId", () => {
     const byQuery = createSandbox({ url: "http://127.0.0.1:8123/?doc=q%20doc.html" });
     expect(byQuery.hrd.currentDocId()).toBe("q doc.html");
     byQuery.dispose();
@@ -169,7 +169,7 @@ describe("文档上下文解析", () => {
     byCtx.dispose();
   });
 
-  it("isEmptyMode 在没有 docId 时为真", () => {
+  it("should report isEmptyMode true when there is no docId", () => {
     const s = createSandbox({ ctx: { docId: "" } });
     expect(s.hrd.isEmptyMode()).toBe(true);
     s.dispose();

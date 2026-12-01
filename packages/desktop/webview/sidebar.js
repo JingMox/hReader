@@ -1,4 +1,4 @@
-// 侧边栏、标题栏拖拽区、批注抽屉与空工作区引导页。
+// Sidebar, title-bar drag region, annotation drawer, and the empty-workspace guide page.
 const hrd = window.__hrd;
 
 function openNotesDrawer(open) {
@@ -152,7 +152,7 @@ function handleFilesPanelClick(e, search) {
     hrd.loadMoreThumbs(search.value);
     return;
   }
-  // 页面资源标记：展开/收起该页的资源列表，不影响"点击行打开文档"。
+  // Page-asset marker: expands/collapses that page's asset list without affecting "click row to open document".
   const assetToggle = e.target.closest("[data-hrd-assets]");
   if (assetToggle) {
     const key = "assets:" + assetToggle.getAttribute("data-hrd-assets");
@@ -172,7 +172,7 @@ function handleFilesPanelClick(e, search) {
     hrd.renderFilesPanel(search.value);
     return;
   }
-  // 资源文件（含"显示所有文件"下的非 HTML 文件）：不当文档打开，交给系统默认程序。
+  // Asset files (including non-HTML files under "show all files"): do not open as documents — hand them to the system default app.
   const assetBtn = e.target.closest("[data-hrd-asset]");
   if (assetBtn) {
     const assetPath = assetBtn.getAttribute("data-hrd-asset");
@@ -250,7 +250,7 @@ function buildNotesDrawerChrome() {
 
 function emptyStateHtml() {
   const ws = hrd.escapeHtmlText(hrd.state.ctx.workspace || "未选择工作区");
-  // docError 只挡这一份文档：标题说清是哪份、原因是什么，其余引导动作照常可用。
+  // docError blocks only this one document: the title says which doc and why; the other guide actions stay usable.
   const docError =
     hrd.state.ctx.docError && typeof hrd.state.ctx.docError === "object"
       ? hrd.state.ctx.docError

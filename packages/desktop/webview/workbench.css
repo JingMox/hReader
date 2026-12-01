@@ -1280,10 +1280,10 @@ body[data-hrd-bar="floating"] .hrd-sb-btn {
   background: var(--hrd-hover);
 }
 
-/* 沉浸模式：app 把状态写在 #hr-root[data-hr-immersive]，壳层镜像成
-   body[data-hrd-immersive] 后在这里收掉全部工作台装饰。
-   注意 #hr-root 的 grid 与 #hr-statusbar 的 fixed+flex 都是 !important——
-   这两处必须壳层自己压掉，app 的 display:none 赢不过 !important。 */
+/* Immersive mode: the app writes state on #hr-root[data-hr-immersive]; after the shell
+   mirrors it as body[data-hrd-immersive], this rule removes every workbench decoration.
+   Note that #hr-root's grid and #hr-statusbar's fixed+flex are both !important —
+   these two must be overridden by the shell itself; the app's display:none cannot beat !important. */
 body[data-hrd-immersive] #hr-root,
 body[data-hrd-immersive] #hr-root.hrd-notes-open {
   grid-template-columns: 0px minmax(0, 1fr) 0px !important;

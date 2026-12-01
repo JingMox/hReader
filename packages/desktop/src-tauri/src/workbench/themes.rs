@@ -1,4 +1,4 @@
-//! 自定义 JSON 主题的加载、字段校验与安全清洗。
+//! Loading, field validation, and safe sanitization of custom JSON themes.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize, Serializer};
 
 const SAMPLE_CUSTOM_THEME: &str = include_str!("../../../templates/sample-theme.json");
 
-/// 用户自定义外观主题（从 `~/.hreader/themes/*.json` 或 `<workspace>/.hreader/themes/*.json` 加载）。
+/// A user-defined visual theme (loaded from `~/.hreader/themes/*.json` or `<workspace>/.hreader/themes/*.json`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CustomTheme {
     pub id: String,
@@ -27,7 +27,7 @@ fn serialize_vars_map<S: Serializer>(
     serializer.collect_map(vars.iter().map(|(k, v)| (k, v)))
 }
 
-/// 宽松字段解码：类型不符时忽略原值而不是整份主题拒载。
+/// Lenient field decoding: a wrong-typed value is ignored rather than rejecting the whole theme.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Lenient<T> {
@@ -54,7 +54,7 @@ struct RawCustomTheme {
     css: Option<Lenient<String>>,
 }
 
-/// 返回用户级自定义主题配置目录（`~/.hreader/themes`）。
+/// The user-level custom-theme config directory (`~/.hreader/themes`).
 pub fn user_themes_dir() -> Option<PathBuf> {
     let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
@@ -62,7 +62,7 @@ pub fn user_themes_dir() -> Option<PathBuf> {
     Some(home.join(".hreader").join("themes"))
 }
 
-/// 确保主题目录存在；若尚无任何 `.json` 主题文件，写入一份可直接修改的示例配置文件。
+/// Ensure the theme directory exists; if it holds no `.json` theme file yet, write a sample config ready to edit.
 pub fn ensure_user_themes_dir_in(dir: &Path) -> std::io::Result<PathBuf> {
     fs::create_dir_all(dir)?;
     let has_json = fs::read_dir(dir).ok().is_some_and(|entries| {
@@ -79,7 +79,7 @@ pub fn ensure_user_themes_dir_in(dir: &Path) -> std::io::Result<PathBuf> {
     Ok(dir.to_path_buf())
 }
 
-/// 从用户全局目录与工作区 `.hreader/themes/*.json` 加载已校验的安全自定义主题。
+/// Load validated, sanitized custom themes from the user-global dir and the workspace's `.hreader/themes/*.json`.
 pub fn load_custom_themes(user_dir: Option<&Path>, workspace: &Path) -> Vec<CustomTheme> {
     let mut themes: Vec<CustomTheme> = Vec::new();
     if let Some(dir) = user_dir {
@@ -123,7 +123,7 @@ fn read_themes_from_dir(dir: &Path, out: &mut Vec<CustomTheme>) {
     }
 }
 
-/// 主题 JSON 也是有界输入：超限直接跳过，不为不可能合法的输入付出无界内存。
+/// Theme JSON is also bounded input: oversized input is skipped outright — no unbounded memory spent on input that cannot be legal.
 const MAX_THEME_FILE_BYTES: u64 = 1024 * 1024;
 
 fn read_theme_file_capped(path: &Path) -> Option<String> {
@@ -291,9 +291,9 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
-    /// `</style` 的所有 HTML 合法收尾变体都必须被剥掉：大小写、`/`、空白、`>`，
-    /// 以及注释/CDATA/字符串等包壳——HTML 解析器只认 `</style` 这个前缀，逐处清除后
-    /// 无论外面套什么壳都无法提前终止 style 元素。
+    /// Every HTML-legal closing variant of `</style` must be stripped: case, `/`, whitespace, `>`,
+    /// and comment/CDATA/string wrappers — the HTML parser only recognizes the `</style` prefix,
+    /// so after clearing each occurrence no outer wrapper can terminate the style element early.
     #[test]
     fn sanitize_strips_every_close_style_variant() {
         let variants = [
@@ -317,14 +317,14 @@ mod tests {
         }
     }
 
-    /// `< /style`（`<` 与 `/` 之间有空格）不是 HTML 的合法闭合标签，保留无害。
+    /// `< /style` (a space between `<` and `/`) is not a legal HTML closing tag — harmless to keep.
     #[test]
     fn spaced_close_tag_is_not_an_end_tag() {
         let out = sanitize_custom_css("a::before{content:\"< /style>\"}");
         assert!(out.contains("< /style"));
     }
 
-    /// 主题 JSON 也是有界输入：超限文件直接跳过，不为不可能合法的输入付出无界内存。
+    /// Theme JSON is also bounded input: an oversized file is skipped outright — no unbounded memory spent on input that cannot be legal.
     #[test]
     fn oversized_theme_file_is_skipped() {
         let root = temp_ws("themes-big");

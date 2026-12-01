@@ -1,4 +1,4 @@
-//! `--smoke`：无窗口跑一遍真实链路，三层证据各打一行 JSON 字段（stdout 只有一行，token 已脱敏）。
+//! `--smoke`: runs the real chain once windowless; three layers of evidence, one JSON field each (stdout is a single line, token already redacted).
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -33,7 +33,7 @@ fn probe(argv: &[String], options: &ShellOptions) -> Result<String, String> {
         .map_err(|error| startup_message(&crate::StartupError::Open(error)))?;
     let doc_id =
         document_of(&action, &options.workspace).map_err(|error| startup_message(&error))?;
-    // 与 GUI 共用同一条定位链：--cli-path / HREADER_CLI / PATH / 内置资源，少一处分叉。
+    // Shares the same locate chain as the GUI: --cli-path / HREADER_CLI / PATH / bundled resources — one less fork.
     let cli = crate::locate_cli(options).map_err(|error| startup_message(&error))?;
 
     let state = daemon_file::read_daemon(&daemon_file::daemon_file_in(&options.home))
@@ -54,7 +54,7 @@ fn probe(argv: &[String], options: &ShellOptions) -> Result<String, String> {
     };
 
     let info = daemon.info();
-    // 第一层：端口有人在听，且 `/healthz` 回的 pid 就是刚记的 pid（不是别的进程）。
+    // Layer one: something is listening on the port, and the pid `/healthz` replies is the pid just recorded (not some other process).
     let health = http_get(info.port, "/healthz", None).ok_or("healthz 不通")?;
     if health.status != 200 || !health.body.contains(&format!("\"pid\":{}", info.pid)) {
         return Err(format!(
@@ -63,7 +63,7 @@ fn probe(argv: &[String], options: &ShellOptions) -> Result<String, String> {
         ));
     }
 
-    // 第二层：`/s/<docId>?t=<token>` 必须 302 到 `/` 并下发 cookie——这是 bootstrap 唯一正道。
+    // Layer two: `/s/<docId>?t=<token>` must 302 to `/` and set a cookie — the only legitimate bootstrap path.
     let nav = crate::url_build::bootstrap_url(info.port, &doc_id, &info.token)
         .map_err(|error| format!("bootstrap URL 拼不出来：{error}"))?;
     let path = nav
@@ -76,7 +76,7 @@ fn probe(argv: &[String], options: &ShellOptions) -> Result<String, String> {
         .as_deref()
         .ok_or_else(|| format!("bootstrap 没下发 cookie（status {}）", bootstrap.status))?;
 
-    // 第三层：拿着 cookie 取文档页，正文非空——证明认证真的过了、文档真的在那儿。
+    // Layer three: fetch the document page with the cookie; a non-empty body proves auth really passed and the document really exists.
     let document = http_get(info.port, "/", Some(cookie)).ok_or("文档页不通")?;
     if document.status != 200 || !document.body.contains("<") {
         return Err(format!("文档页没拿到（status {}）", document.status));

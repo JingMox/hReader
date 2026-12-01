@@ -1,9 +1,9 @@
-//! 日志脱敏：所有要离开进程的文本（stdout/stderr/日志）都必须过 `redact`。
+//! Log redaction: all text leaving the process (stdout/stderr/logs) must pass through `redact`.
 //!
-//! token 的形状是不含 `+`/`/`/`=` 的 base64url 游程（`packages/core/src/server/server.ts` 里生成），
-//! 所以"输出里还有一条 ≥N 字符的 base64url 游程"就是脱敏漏了——`has_base64url_span` 是这条判据。
+//! A token is shaped as a base64url run without `+`/`/`/`=` (generated in `packages/core/src/server/server.ts`),
+//! so "a base64url run of ≥N chars still appears in the output" means redaction leaked — `has_base64url_span` is that check.
 
-/// token 为空时原样返回：空串替换会把整串文本打成 `***`，那是误伤而不是脱敏。
+/// Return the text unchanged when the token is empty: substituting an empty string would turn the whole text into `***` — friendly fire, not redaction.
 pub fn redact(text: &str, token: &str) -> String {
     if token.is_empty() {
         return text.to_string();
@@ -30,7 +30,7 @@ pub fn has_base64url_span(text: &str, min_len: usize) -> bool {
 mod tests {
     use super::*;
 
-    /// 真实 token 形状：48 字符 base64url。
+    /// The real token shape: a 48-char base64url run.
     const TOKEN: &str = "Qm9vR2xtU3R4dHl6MTIzNDU2Nzg5MEFCQ0RFRkdISUpLTE0N";
 
     #[test]

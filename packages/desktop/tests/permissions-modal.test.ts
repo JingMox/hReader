@@ -1,6 +1,6 @@
-// 偏好设置里的"外来 HTML 权限"一节：读写只走 core 的 /api/permissions，
-// 不落 webview prefs（服务端拿不到本地存储）。GET 失败时两框保持禁用，
-// 不把占位的"逐个文档"当真理写回去。
+// The "foreign HTML permissions" section of preferences: reads and writes only go through core's
+// /api/permissions — never webview prefs (the server cannot reach local storage). When the GET
+// fails, both boxes stay disabled; the placeholder "per-document" is never written back as truth.
 import { describe, expect, it, vi, type Mock } from "vitest";
 import type { HTMLSelectElement } from "happy-dom";
 
@@ -9,7 +9,7 @@ import type { Sandbox } from "./harness.ts";
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-/** happy-dom 的 fetch 自带真实网络：按 harness 的 Object.assign 惯例换成可控 stub。 */
+/** happy-dom's fetch uses the real network: swap in a controllable stub per the harness's Object.assign convention. */
 function stubModesFetch(s: Sandbox, modes: unknown, status = 200): Mock {
   const fetchMock = vi.fn((input: unknown) => {
     const url =
@@ -32,7 +32,7 @@ function permSelects(s: Sandbox): { scripts: HTMLSelectElement; network: HTMLSel
   };
 }
 
-/** 打开设置弹窗并等回填 Promise 落地；返回 fetch 间谍供断言。 */
+/** Open the settings modal and wait for the refill Promise to settle; returns the fetch spy for assertions. */
 async function openSettings(s: Sandbox, modes: unknown): Promise<Mock> {
   const fetchMock = stubModesFetch(s, modes);
   s.hrd.openSettingsModal();
@@ -40,8 +40,8 @@ async function openSettings(s: Sandbox, modes: unknown): Promise<Mock> {
   return fetchMock;
 }
 
-describe("设置弹窗 · 外来 HTML 权限", () => {
-  it("打开时 GET /api/permissions 并回填两个三选一", async () => {
+describe("settings modal · foreign HTML permissions", () => {
+  it("should GET /api/permissions on open and refill both three-way selects", async () => {
     const s = createSandbox();
     const fetchMock = await openSettings(s, { scripts: "allow", network: "deny" });
 
@@ -57,7 +57,7 @@ describe("设置弹窗 · 外来 HTML 权限", () => {
     s.dispose();
   });
 
-  it("完成时把两个模式 POST 到 /api/permissions（不落 prefs）", async () => {
+  it("should POST both modes to /api/permissions on Done (without landing in prefs)", async () => {
     const s = createSandbox();
     await openSettings(s, { scripts: "per-doc", network: "per-doc" });
     const post = vi.fn().mockResolvedValue({ modes: { scripts: "deny", network: "allow" } });
@@ -77,7 +77,7 @@ describe("设置弹窗 · 外来 HTML 权限", () => {
     s.dispose();
   });
 
-  it("GET 失败：两框保持禁用且完成按钮不再写权限", async () => {
+  it("should keep both boxes disabled and stop Done writing permissions on GET failure", async () => {
     const s = createSandbox();
     Object.assign(s.window, {
       fetch: vi.fn(() => Promise.resolve(new s.window.Response("{}", { status: 500 }))),
@@ -100,7 +100,7 @@ describe("设置弹窗 · 外来 HTML 权限", () => {
     s.dispose();
   });
 
-  it("恢复默认把两个全局档复位为逐个文档", async () => {
+  it("should restore both global settings to per-document on Reset to defaults", async () => {
     const s = createSandbox();
     await openSettings(s, { scripts: "allow", network: "allow" });
     const post = vi.fn().mockResolvedValue({ modes: { scripts: "per-doc", network: "per-doc" } });
@@ -116,7 +116,7 @@ describe("设置弹窗 · 外来 HTML 权限", () => {
     s.dispose();
   });
 
-  it("畸形 modes 不炸、不解禁", async () => {
+  it("should neither crash nor unlock the selects on malformed modes", async () => {
     const s = createSandbox();
     await openSettings(s, "garbage");
     const { scripts, network } = permSelects(s);

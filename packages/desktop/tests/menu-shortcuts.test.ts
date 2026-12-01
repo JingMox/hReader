@@ -1,4 +1,4 @@
-// 快捷键与原生菜单动作分发：钉死此前回归过的 ⌘⇧O/N/S/E/P 与全部菜单动作映射。
+// Shortcuts and native-menu action dispatch: pins down the previously regressed ⌘⇧O/N/S/E/P and every menu-action mapping.
 import { describe, expect, it, vi } from "vitest";
 import type { HTMLSelectElement } from "happy-dom";
 
@@ -7,7 +7,7 @@ import type { Sandbox } from "./harness.ts";
 
 function make(): Sandbox {
   const s = createSandbox();
-  // 菜单/快捷键只调 hrd.* 注册表：全部换成间谍，断言的是"哪个动作派发给谁"。
+  // Menus/shortcuts only call the hrd.* registry: swap them all for spies — we assert "which action got dispatched to whom".
   for (const name of [
     "openFileSwitcherModal",
     "openNewDocModal",
@@ -42,22 +42,22 @@ function menuAction(s: Sandbox, action: string): void {
   dispatch(action);
 }
 
-describe("⌘⇧ 快捷键（此前回归过的五条）", () => {
-  it("⌘⇧O 落到打开文件切换器（MOD_SHORTCUTS 先于 shift 分支解析）", () => {
+describe("⌘⇧ shortcuts (the five that regressed before)", () => {
+  it("should land on the open-file switcher for ⌘⇧O (MOD_SHORTCUTS resolves before the shift branch)", () => {
     const s = make();
     keydown(s.window, { key: "O", metaKey: true, shiftKey: true });
     expect(s.hrd.openFileSwitcherModal).toHaveBeenCalledTimes(1);
     s.dispose();
   });
 
-  it("⌘⇧N 落到新建文档", () => {
+  it("should land on new document for ⌘⇧N", () => {
     const s = make();
     keydown(s.window, { key: "N", metaKey: true, shiftKey: true });
     expect(s.hrd.openNewDocModal).toHaveBeenCalledTimes(1);
     s.dispose();
   });
 
-  it("⌘⇧S 走 save-doc：flushBlockSave 然后提示已保存", async () => {
+  it("should go to save-doc for ⌘⇧S: flushBlockSave, then the saved toast", async () => {
     const s = make();
     keydown(s.window, { key: "S", metaKey: true, shiftKey: true });
     await Promise.resolve();
@@ -67,14 +67,14 @@ describe("⌘⇧ 快捷键（此前回归过的五条）", () => {
     s.dispose();
   });
 
-  it("⌘⇧E 落到块 HTML 编辑", () => {
+  it("should land on block HTML editing for ⌘⇧E", () => {
     const s = make();
     keydown(s.window, { key: "E", metaKey: true, shiftKey: true });
     expect(s.hrd.openBlockHtmlModal).toHaveBeenCalledTimes(1);
     s.dispose();
   });
 
-  it("⌘⇧P 调系统打印", () => {
+  it("should invoke system print for ⌘⇧P", () => {
     const s = make();
     keydown(s.window, { key: "P", metaKey: true, shiftKey: true });
     expect(s.print).toHaveBeenCalledTimes(1);
@@ -82,8 +82,8 @@ describe("⌘⇧ 快捷键（此前回归过的五条）", () => {
   });
 });
 
-describe("普通 ⌘ 快捷键", () => {
-  it("⌘O/⌘N/⌘S/⌘E/⌘P/⌘/ 各就各位", () => {
+describe("plain ⌘ shortcuts", () => {
+  it("should land each of ⌘O/⌘N/⌘S/⌘E/⌘P/⌘/ on its action", () => {
     const s = make();
     keydown(s.window, { key: "o", metaKey: true });
     expect(s.hrd.openFileSwitcherModal).toHaveBeenCalled();
@@ -100,7 +100,7 @@ describe("普通 ⌘ 快捷键", () => {
     s.dispose();
   });
 
-  it("⌘⇧K/L/R/F 走 shift 专属表", () => {
+  it("should route ⌘⇧K/L/R/F through the shift-only table", () => {
     const s = make();
     keydown(s.window, { key: "k", metaKey: true, shiftKey: true });
     expect(s.hrd.openComponentModal).toHaveBeenCalled();
@@ -113,7 +113,7 @@ describe("普通 ⌘ 快捷键", () => {
     s.dispose();
   });
 
-  it("⌘K opens the reader's library-search panel; ⌘⇧K stays on components", () => {
+  it("should open the reader's library-search panel for ⌘K and keep ⌘⇧K on components", () => {
     const s = make();
     s.hrd.openLibrarySearch = vi.fn();
     keydown(s.window, { key: "k", metaKey: true });
@@ -131,7 +131,7 @@ describe("普通 ⌘ 快捷键", () => {
     s.dispose();
   });
 
-  it("openLibrarySearch dispatches hr-search-open only when the reader mounted the capability", () => {
+  it("should dispatch hr-search-open only when the reader mounted the capability", () => {
     const s = make();
     const root = mustGet(s.document, "#hr-root");
     root.setAttribute("data-hr-search", "");
@@ -157,7 +157,7 @@ describe("普通 ⌘ 快捷键", () => {
     s2.dispose();
   });
 
-  it("⌘Z 撤销；⌘⇧Z 也是撤销（当前没有 redo 映射）", () => {
+  it("should undo for ⌘Z and ⌘⇧Z alike (no redo mapping currently)", () => {
     const s = make();
     keydown(s.window, { key: "z", metaKey: true });
     keydown(s.window, { key: "Z", metaKey: true, shiftKey: true });
@@ -165,7 +165,7 @@ describe("普通 ⌘ 快捷键", () => {
     s.dispose();
   });
 
-  it("可编辑焦点下 ⌘Z 不拦原生撤销；⌘⇧Z 仍走 undoDocument", () => {
+  it("should leave native undo alone for ⌘Z under editable focus and still run undoDocument for ⌘⇧Z", () => {
     const s = make();
     const input = s.document.createElement("input");
     s.document.body.appendChild(input);
@@ -179,8 +179,8 @@ describe("普通 ⌘ 快捷键", () => {
   });
 });
 
-describe("焦点与修饰键门控", () => {
-  it("/ 在非编辑焦点下展开搜索，编辑焦点下不抢输入", () => {
+describe("focus and modifier gating", () => {
+  it("should expand search for / outside editable focus and not steal input under editable focus", () => {
     const s = make();
     s.hrd.toggleSearchBox = vi.fn();
     keydown(s.window, { key: "/" });
@@ -198,7 +198,7 @@ describe("焦点与修饰键门控", () => {
     s2.dispose();
   });
 
-  it("可编辑焦点下 ⌘O 仍生效（mod 快捷键不受编辑焦点拦截）", () => {
+  it("should still work for ⌘O under editable focus (mod shortcuts are not blocked by editable focus)", () => {
     const s = make();
     const input = s.document.createElement("input");
     s.document.body.appendChild(input);
@@ -208,7 +208,7 @@ describe("焦点与修饰键门控", () => {
     s.dispose();
   });
 
-  it("无修饰键的普通按键不触发任何动作", () => {
+  it("should trigger no action for plain keys without modifiers", () => {
     const s = make();
     keydown(s.window, { key: "o" });
     keydown(s.window, { key: "s" });
@@ -218,8 +218,8 @@ describe("焦点与修饰键门控", () => {
   });
 });
 
-describe("原生菜单动作分发", () => {
-  it("每个菜单 id 都派发给对应动作", () => {
+describe("native menu action dispatch", () => {
+  it("should dispatch every menu id to its action", () => {
     const s = make();
     const cases: [string, () => unknown][] = [
       ["open-file", () => s.hrd.openFileSwitcherModal],
@@ -253,7 +253,7 @@ describe("原生菜单动作分发", () => {
     s.dispose();
   });
 
-  it("tag:/comp:/theme:/ui: 前缀动作", () => {
+  it("should dispatch tag:/comp:/theme:/ui: prefixed actions", () => {
     const s = make();
     menuAction(s, "tag:h2");
     expect(s.hrd.convertBlockTag).toHaveBeenCalledWith(expect.anything(), "h2");
@@ -266,8 +266,8 @@ describe("原生菜单动作分发", () => {
       false,
     );
 
-    // hr-theme-select 存在时 theme: 走 select.value + change 事件，
-    // change 监听器再转发给 persistStyle——整条链必须走通。
+    // When hr-theme-select exists, theme: goes through select.value + the change event,
+    // whose listener forwards to persistStyle — the whole chain must run through.
     const sel = mustGet(s.document, "#hr-theme-select") as HTMLSelectElement;
     const opt = s.document.createElement("option");
     opt.value = "paper";
@@ -281,7 +281,7 @@ describe("原生菜单动作分发", () => {
     s.dispose();
   });
 
-  it("未知动作与 comp: 不存在的 id 都是 no-op", () => {
+  it("should no-op on unknown actions and on a nonexistent comp: id", () => {
     const s = make();
     menuAction(s, "nonexistent");
     menuAction(s, "comp:not-a-real-component");
@@ -289,7 +289,7 @@ describe("原生菜单动作分发", () => {
     s.dispose();
   });
 
-  it("toggle-left/toggle-right/toggle-focus 走状态开关", () => {
+  it("should route toggle-left/toggle-right/toggle-focus through the state switches", () => {
     const s = make();
     menuAction(s, "toggle-left");
     expect(s.hrd.toggleLeftSidebar).toHaveBeenCalled();

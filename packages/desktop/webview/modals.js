@@ -1,4 +1,4 @@
-// 偏好设置、新建文档、快速切换、组件面板、帮助指南与导出分发。
+// Preferences, new document, quick switch, component panel, help guide, and export/share.
 const hrd = window.__hrd;
 
 function buildTypographyFieldsHtml(prefs, themeOpts) {
@@ -83,8 +83,8 @@ function buildSettingsBodyHtml(themeOpts) {
   `;
 }
 
-// 三选一与 core 的 PermissionMode 一一对应；先禁用渲染，GET 回来再放开，避免把
-// 占位值当真值误存。
+// The three options map one-to-one onto core's PermissionMode; render disabled first, enable
+// after the GET returns — never store the placeholder as if it were the real value.
 function buildModeOptionsHtml(current) {
   const opts = [
     ["per-doc", "逐个文档开关（默认）"],
@@ -124,7 +124,7 @@ async function hydratePermissionSelects(m) {
     scripts.disabled = false;
     network.disabled = false;
   } catch (err) {
-    // 读不到就锁死在禁用态：宁可这一栏不可用，也不能把"逐个文档"假值写回去。
+    // If the read fails, stay locked disabled: better an unusable row than writing back a fake "per-document" value.
     hrd.showToast("读取页面权限设置失败：" + (err && err.message ? err.message : err), true);
   }
 }
@@ -144,8 +144,8 @@ async function applySettingsFromModal(m) {
     defaultVisual: visual,
     showAllFiles: m.querySelector("#hrd-set-showall").checked,
   });
-  // 全局权限不落本地 prefs：服务端是唯一真相源，这里直接写 daemon。
-  // GET 没回来时两个框仍是禁用态——只写"放开过"的值，不把占位写回去。
+  // Global permissions never land in local prefs: the server is the single source of truth — write to the daemon here.
+  // Until the GET returns, both boxes stay disabled — only write the value once it was unlocked, never a placeholder.
   if (permScripts && permNetwork && !permScripts.disabled && !permNetwork.disabled) {
     try {
       await hrd.apiPost("/api/permissions", {
@@ -157,7 +157,7 @@ async function applySettingsFromModal(m) {
     }
   }
   hrd.applyPrefs();
-  // "显示所有文件"立即生效：不必重开窗口才能看到资源文件。
+  // "Show all files" takes effect immediately — no need to reopen the window to see asset files.
   const searchEl = document.getElementById("hr-search");
   hrd.renderFilesPanel(searchEl ? searchEl.value : "");
   hrd.closeModal();
@@ -209,7 +209,7 @@ function openSettingsModal() {
     const searchEl = document.getElementById("hr-search");
     hrd.renderFilesPanel(searchEl ? searchEl.value : "");
     hrd.closeModal();
-    // 服务端的两个全局档也要跟着回"逐个文档"，否则本地清了远端还在接管开关。
+    // The two server-side global settings must also return to "per-document", or the remote keeps overriding after the local reset.
     hrd
       .apiPost("/api/permissions", { scripts: "per-doc", network: "per-doc" })
       .then(() => hrd.showToast("已恢复默认设置"))

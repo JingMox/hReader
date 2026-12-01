@@ -1,21 +1,21 @@
-//! 壳自己的命令行（不含 `--open`：文档参数由 `open_arg` 单独解释才不把 `--home` 的值当文件）。
+//! The shell's own command line (without `--open`: the document argument is interpreted separately by `open_arg` so `--home`'s value is not mistaken for a file).
 
 use std::path::{Path, PathBuf};
 
-/// 带值 flag 的单一清单：`open_arg` 靠它跳过这些值，否则 `--home /tmp/h` 的 `/tmp/h`
-/// 会被当成"双击进来的文档路径"。
+/// The single list of flags that take a value: `open_arg` uses it to skip those values, or the
+/// `/tmp/h` of `--home /tmp/h` would be read as a "document path double-clicked in".
 pub const VALUE_FLAGS: [&str; 5] = ["--home", "--workspace", "--cli-path", "--port", "--hold"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShellOptions {
     pub smoke: bool,
-    /// 壳自己的 `HREADER_HOME/.hreader/daemon.json`——必须和 CLI 的默认 home 隔离，
-    /// 否则用户另开的 `hr serve` 会被壳当成自己的 daemon 接管。
+    /// The shell's own `HREADER_HOME/.hreader/daemon.json` — must be isolated from the CLI's
+    /// default home, or a `hr serve` the user runs elsewhere would be adopted as the shell's own daemon.
     pub home: PathBuf,
     pub workspace: PathBuf,
     pub cli_path: Option<PathBuf>,
     pub port: Option<u16>,
-    /// `--hold <secs>`：无窗口存活 N 秒（退出清理的可测入口）。
+    /// `--hold <secs>`: stay alive N seconds without a window (the testable entry for shutdown cleanup).
     pub hold: Option<u64>,
 }
 
@@ -38,7 +38,7 @@ impl std::fmt::Display for OptionsError {
     }
 }
 
-/// `argv` 不含程序名；相对路径按 `cwd` 解析（Finder 双击时 `cwd` 是 `/`）。
+/// `argv` excludes the program name; relative paths resolve against `cwd` (which is `/` for a Finder double-click).
 pub fn parse(
     argv: &[String],
     cwd: &Path,
@@ -83,22 +83,22 @@ pub fn parse(
                 let seconds = raw
                     .parse::<u64>()
                     .map_err(|_| OptionsError::BadHold(raw.clone()))?;
-                // `--hold` 是调试用开关；不设上限时 `Instant + Duration::from_secs(u64::MAX)`
-                // 会溢出 panic。
+                // `--hold` is a debugging switch; without a cap, `Instant + Duration::from_secs(u64::MAX)`
+                // would overflow and panic.
                 if seconds > 86_400 {
                     return Err(OptionsError::BadHold(raw));
                 }
                 options.hold = Some(seconds);
             }
             "--open" => {
-                // 值属于 `open_arg`，这里只跳过，避免被当成未知 flag。
+                // The value belongs to `open_arg`; it is only skipped here so it is not read as an unknown flag.
                 value(&mut index)?;
             }
             other if other.starts_with("-psn_") => {}
             other if other.starts_with('-') => {
                 return Err(OptionsError::UnknownFlag(other.to_string()))
             }
-            // 位置参数只可能是 LaunchServices 给的双击路径，交给 `open_arg`。
+            // A positional argument can only be the double-click path handed over by LaunchServices — leave it to `open_arg`.
             _ => {}
         }
     }
@@ -211,7 +211,7 @@ mod tests {
 
     #[test]
     fn hold_is_capped_below_instant_overflow() {
-        // `--hold` 进入 `Instant::now() + Duration::from_secs(n)`：u64::MAX 直接溢出 panic。
+        // `--hold` feeds `Instant::now() + Duration::from_secs(n)`: u64::MAX overflows and panics outright.
         assert_eq!(
             parse_in(&["--hold", &u64::MAX.to_string()]),
             Err(OptionsError::BadHold(u64::MAX.to_string()))

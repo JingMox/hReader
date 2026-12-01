@@ -1,7 +1,8 @@
-//! 子进程归属记账：只有本进程 `own` 过的 pid 才允许 kill。
+//! Bookkeeping of child-process ownership: only a pid this process `own`ed may be killed.
 //!
-//! `daemon.json` 里的 pid 可能是**用户自己**起的 daemon（壳重启后复用），那不是壳的孩子。
-//! 没有这份账就会在退出时误杀用户进程——这是最关键的一条。
+//! The pid in `daemon.json` may be a daemon **the user** started themselves (reused after a shell
+//! restart) — that is not the shell's child. Without this ledger, exit would kill the user's
+//! process by mistake — the single most important entry.
 
 #[derive(Debug, Default)]
 pub struct ChildRegistry {
@@ -16,7 +17,7 @@ impl ChildRegistry {
         }
     }
 
-    /// 记账但不接管：从 `daemon.json` 读到的 pid 走这里，永远不进 kill 名单（先到先得，不降级）。
+    /// Recorded but not owned: a pid read from `daemon.json` goes through here and never enters the kill list (first-come-first-served, no demotion).
     pub fn adopt_external(&mut self, pid: u32) {
         if !self.own.contains(&pid) && !self.external.contains(&pid) {
             self.external.push(pid);
