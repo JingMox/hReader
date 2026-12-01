@@ -1,5 +1,7 @@
-// 这层管：trust 的对抗面——并发 grant 不互相丢、只读 trust.json 报 500 且不丢旧授权、
-// 路径键授权在字节被 API 写改动后仍然有效、子目录外来文档也能授权。
+// This layer covers trust's adversarial surface — concurrent grants never lose
+// each other, a read-only trust.json 500s without losing old grants, a
+// path-keyed grant stays valid after an API write changed the bytes, and
+// foreign docs in subdirectories can be granted.
 
 import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -40,7 +42,7 @@ const cspOf = async (port: number, token: string, docId: string): Promise<string
 
 const trustFileOf = (workspace: string): string => join(workspace, ".hreader", "trust.json");
 
-describe("trust · 并发 grant", () => {
+describe("trust · concurrent grants", () => {
   it("should keep both grants when two docs are granted in parallel", async () => {
     await withServer(async (ctx) => {
       const [first, second] = await Promise.all([
@@ -49,7 +51,8 @@ describe("trust · 并发 grant", () => {
       ]);
 
       expect([first, second]).toEqual([200, 200]);
-      // 共享表由 trust.lock 串行化：两个写都落盘，trust.json 仍是合法 JSON。
+      // trust.lock serializes the shared table: both writes land and trust.json is
+      // still valid JSON.
       const table: unknown = JSON.parse(readFileSync(trustFileOf(ctx.workspace), "utf8"));
       expect(Object.keys(table as Record<string, unknown>)).toHaveLength(2);
       expect(await cspOf(ctx.port, ctx.token, "a.html")).toContain("sandbox allow-scripts");
@@ -58,10 +61,11 @@ describe("trust · 并发 grant", () => {
   });
 });
 
-describe("trust · 存储不可写", () => {
+describe("trust · unwritable store", () => {
   it("should answer 500 and keep old grants when trust.json is read-only", async () => {
     await withServer(async (ctx) => {
-      // 先给 a.html 授权落一份合法 trust.json，再把文件本身锁成只读。
+      // Grant a.html first so a valid trust.json lands, then make the file itself
+      // read-only.
       expect(await grant(ctx.port, ctx.token, "a.html")).toBe(200);
       const before = readFileSync(trustFileOf(ctx.workspace), "utf8");
       chmodSync(trustFileOf(ctx.workspace), 0o444);
@@ -74,7 +78,8 @@ describe("trust · 存储不可写", () => {
         });
 
         expect(denied.status).toBe(500);
-        // 只读位拦的是写入本身：旧授权一个字节都没动，b.html 也没被半写进表。
+        // The read-only bit stops the write itself: not one byte of the old grants
+        // moved, and b.html was not half-written into the table.
         expect(readFileSync(trustFileOf(ctx.workspace), "utf8")).toBe(before);
         expect(await cspOf(ctx.port, ctx.token, "a.html")).toContain("sandbox allow-scripts");
         expect(await cspOf(ctx.port, ctx.token, "b.html")).not.toContain("allow-scripts");
@@ -85,7 +90,7 @@ describe("trust · 存储不可写", () => {
   });
 });
 
-describe("trust · 写入口", () => {
+describe("trust · write entries", () => {
   const shaOf = (workspace: string, docId: string): string =>
     createHash("sha256")
       .update(readFileSync(join(workspace, docId)))
@@ -107,14 +112,17 @@ describe("trust · 写入口", () => {
         }),
       });
 
-      // 外来文档仍没有内容写入口：derive 缺 <article> → 422，拒绝发生在 writeAtomic 之前。
+      // Foreign docs still have no content-write entry: derive finds no <article> →
+      // 422, and the rejection happens before writeAtomic.
       expect(patch.status).toBe(422);
       expect(jsonBodyOf(patch)).toMatchObject({ code: "invalid_document" });
       expect(shaOf(ctx.workspace, "a.html")).toBe(shaBefore);
       expect(await cspOf(ctx.port, ctx.token, "a.html")).toContain("sandbox allow-scripts");
 
-      // 换主题是确认的例外：只写 `<style id="hr-theme">` 区间并回 200。
-      // 它改了字节但路径没变——路径键授权必须保留，CSP 仍含 allow-scripts。
+      // Theme switching is the sanctioned exception: it only writes inside the
+      // `<style id="hr-theme">` region and returns 200. It changes bytes but not
+      // the path — the path-keyed grant must survive, and the CSP still contains
+      // allow-scripts.
       const style = await httpCall(ctx.port, {
         method: "POST",
         path: "/api/style",
@@ -155,7 +163,8 @@ describe("trust · 写入口", () => {
         body: JSON.stringify({ nodeId: "hr-d", anchor: { exact: "x", start: 0 }, note: "n" }),
       });
 
-      // hr-id 骗得过定位，骗不过派生：缺 <article> → 422。连批注（hr-meta）也不许写进外来文档。
+      // An hr-id can fool location but not derivation: no <article> → 422. Not even
+      // an annotation (hr-meta) may be written into a foreign doc.
       expect(patch.status).toBe(422);
       expect(jsonBodyOf(patch)).toMatchObject({ code: "invalid_document" });
       expect(add.status).toBe(422);
@@ -176,7 +185,9 @@ describe("trust · 写入口", () => {
         body: JSON.stringify({ docId: "a.html", start: 0, end: 3, text: "外来" }),
       });
 
-      // 片段批注会把 hr-meta 塞进外来文档再 422（写完才 derive）：gate 之后拒绝在前、字节不变。
+      // A fragment annotation would stuff hr-meta into the foreign doc, then 422
+      // (derive runs after the write): post-gate rejection comes first and the
+      // bytes stay unchanged.
       expect(response.status).toBe(422);
       expect(jsonBodyOf(response)).toMatchObject({ code: "invalid_document" });
       expect(shaOf(ctx.workspace, "a.html")).toBe(shaBefore);
@@ -185,7 +196,7 @@ describe("trust · 写入口", () => {
   });
 });
 
-describe("trust · 子目录", () => {
+describe("trust · subdirectories", () => {
   it("should grant trust for a subdirectory foreign doc", async () => {
     await withServer(async (ctx) => {
       expect(await grant(ctx.port, ctx.token, "sub/deep.html")).toBe(200);

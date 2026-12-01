@@ -1,4 +1,5 @@
-// 这层管：单点分支的补强——hub/daemon/watcher/runtime/server 的边角 + 门面导出。
+// This layer reinforces spot branches — edges of hub/daemon/watcher/runtime/
+// server plus the facade exports.
 
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -42,7 +43,7 @@ const fakeRes = () => {
   };
 };
 
-describe("hub · 连接表", () => {
+describe("hub · connection table", () => {
   it("should fan out published events, count clients, remove and close them", () => {
     const hub = createHub({ ring: createEventRing(4), heartbeatMs: 60_000 });
     const res = fakeRes();
@@ -78,7 +79,7 @@ describe("hub · 连接表", () => {
   });
 });
 
-describe("hub · Last-Event-ID 解析", () => {
+describe("hub · Last-Event-ID parsing", () => {
   it("should treat undefined/blank/NaN/negative as 0 and replay from the ring start", () => {
     const ring = createEventRing(4);
     const hub = createHub({ ring, heartbeatMs: 60_000 });
@@ -104,7 +105,7 @@ describe("hub · Last-Event-ID 解析", () => {
   });
 });
 
-describe("watcher · 回调过滤", () => {
+describe("watcher · callback filtering", () => {
   const harness = (): {
     readonly fire: (name: string | undefined) => void;
     readonly changes: string[];
@@ -142,7 +143,7 @@ describe("watcher · 回调过滤", () => {
   });
 });
 
-describe("daemon · 失败与自删", () => {
+describe("daemon · failures and self-removal", () => {
   it("should map a rename failure to io_failure", async () => {
     const home = tmp();
     const deps = {
@@ -183,7 +184,7 @@ describe("daemon · 失败与自删", () => {
   });
 });
 
-describe("daemon · 失败与自删（续）", () => {
+describe("daemon · failures and self-removal (2)", () => {
   it("should map an unlink failure that is not ENOENT to io_failure", async () => {
     const home = tmp();
     try {
@@ -211,7 +212,7 @@ describe("daemon · 失败与自删（续）", () => {
   });
 });
 
-describe("server · 端口占用与关闭", () => {
+describe("server · busy port and shutdown", () => {
   it("should map EADDRINUSE to port_in_use", async () => {
     const blocker = createServer();
     await new Promise<void>((resolve) => {
@@ -240,7 +241,7 @@ describe("server · 端口占用与关闭", () => {
   });
 });
 
-describe("facade · 导出面", () => {
+describe("facade · export surface", () => {
   it("should expose the documented runtime exports", () => {
     expect(facade.startServer).toBeTypeOf("function");
     expect(facade.createEventRing).toBeTypeOf("function");
@@ -254,7 +255,7 @@ describe("facade · 导出面", () => {
   });
 });
 
-describe("writeDaemonOf · 正常路径", () => {
+describe("writeDaemonOf · happy path", () => {
   it("should write a 0600 daemon.json that reads back", async () => {
     const home = tmp();
     try {

@@ -1,4 +1,5 @@
-// 这层管：watcher 的三条现实路径——自身写不回声、外部改去抖一次、rm 后重建不崩。
+// This layer covers the watcher's three real-world paths — own writes don't
+// echo, external edits debounce to one, and rm-then-recreate doesn't crash.
 
 import { readFileSync, renameSync, rmSync } from "node:fs";
 import { writeFileSync as writeText } from "node:fs";
@@ -18,7 +19,8 @@ const append = async (port: number, token: string, text: string): Promise<number
       docId: "doc.html",
       action: "append",
       targetId: "hr-d",
-      // 行内片段才能落在 <p>（hr-d）里；块级会被内容模型校验拒掉。
+      // Only an inline fragment can land inside <p> (hr-d); block-level children are
+      // rejected by content-model validation.
       fragment: `<b>${text}</b>`,
     }),
   });
@@ -30,12 +32,14 @@ const settle = async (ms: number): Promise<void> =>
     setTimeout(resolve, ms);
   });
 
-describe("watcher · 自身写的回声", () => {
+describe("watcher · own-write echo", () => {
   it("should emit exactly one event per self write (no echo duplicates)", async () => {
     await withServer(async (ctx) => {
       const sse = openSse(ctx.port, "/api/events", { Cookie: cookieOf(ctx.token) });
       await sse.waitFor(1);
-      // 每次写后等到"确实收到第 N 个 doc.changed"再写下一次：回声窗口与 100ms 去抖都不再靠 sleep 猜。
+      // After each write, wait for "the Nth doc.changed actually arrived" before
+      // writing the next: neither the echo window nor the 100ms debounce relies
+      // on a guessed sleep.
       for (const [index, text] of ["a", "b", "c"].entries()) {
         expect(await append(ctx.port, ctx.token, text)).toBe(200);
         const deadline = Date.now() + 3000;
@@ -52,7 +56,8 @@ describe("watcher · 自身写的回声", () => {
       const ids = sse.frames.map((frame) => frame.id);
       sse.close();
 
-      // 每写一次至少一个，且绝不能出现"同一事件重放两遍"（客户端会重复渲染）。
+      // Each write yields at least one event, and the same event must never replay
+      // twice (the client would render twice).
       expect(changed.length).toBeGreaterThanOrEqual(3);
       expect(ids).toEqual(ids.map((_, index) => index));
       const payloads = changed.map((frame) => frame.data);
@@ -63,7 +68,7 @@ describe("watcher · 自身写的回声", () => {
   });
 });
 
-describe("watcher · 外部改动", () => {
+describe("watcher · external edits", () => {
   it("should debounce an external write into a single doc.changed", async () => {
     await withServer(async (ctx) => {
       const opened = await httpCall(ctx.port, {
@@ -91,7 +96,7 @@ describe("watcher · 外部改动", () => {
   });
 });
 
-describe("watcher · 外部改动（续）", () => {
+describe("watcher · external edits (2)", () => {
   it("should survive an atomic replace (rm + recreate) without crashing", async () => {
     await withServer(async (ctx) => {
       const opened = await httpCall(ctx.port, {
@@ -104,8 +109,9 @@ describe("watcher · 外部改动（续）", () => {
       const temp = join(ctx.workspace, "swap.tmp");
       writeText(temp, readFileSync(ctx.file, "utf8").replace(">正文二<", ">换掉<"));
       renameSync(temp, ctx.file);
-      // 等 doc.changed 到达 = watcher 已经把 unlink+add 这对事件完整处理完且没崩，
-      // 比"睡 250ms 再探头看"多证了一层（原来那次 httpCall 只证明盘上有文件）。
+      // Waiting for doc.changed = the watcher has fully processed the unlink+add
+      // pair without crashing — one layer more proof than "sleep 250ms and peek"
+      // (the original httpCall only proved a file was on disk).
       await sse.waitForEvent("doc.changed");
       const response = await httpCall(ctx.port, {
         path: "/api/doc/doc.html/model",
@@ -133,7 +139,8 @@ describe("watcher · 外部改动（续）", () => {
         headers: { cookie: cookieOf(ctx.token) },
       });
       writeText(ctx.file, '<article data-hr-id="hr-a"><p>回来了</p></article>');
-      // 文件回来后的 doc.changed 证明监听链在 unlink→add 之后照常工作。
+      // doc.changed after the file returns proves the watch chain works normally
+      // after unlink→add.
       await sse.waitForEvent("doc.changed");
       const back = await httpCall(ctx.port, {
         path: "/api/doc/doc.html/model",

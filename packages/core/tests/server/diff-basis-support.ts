@@ -1,5 +1,6 @@
-// 这层管：`annotations-diff-basis.test.ts` 用的服务器夹具——同一篇文档、同一批 patch、
-// 同一个 diff 端点；用例只差别在不同历史形状，夹具不必重复写。
+// Fixtures for `annotations-diff-basis.test.ts` — same document, same patches,
+// same diff endpoint; the cases differ only in history shape, so the fixtures
+// need no duplication.
 
 import { expect } from "vitest";
 
@@ -9,7 +10,7 @@ import { withPost } from "./wire";
 export const fieldOf = (body: unknown, key: string): unknown =>
   typeof body === "object" && body !== null ? Reflect.get(body, key) : undefined;
 
-/** 随文件进来的那条批注（`anchor.exact` 决定它在正文里挂哪儿）。 */
+/** The annotation that arrives with the file (`anchor.exact` decides where it hooks into the text). */
 export interface MetaAnnotation {
   readonly id: string;
   readonly nodeId: string;
@@ -17,7 +18,7 @@ export interface MetaAnnotation {
   readonly note: string;
 }
 
-/** 一份带 meta 脚本的文档：`body` 是正文。 */
+/** A document carrying a meta script; `body` is the article text. */
 export const docWithMeta = (body: string, annotation: MetaAnnotation): string =>
   [
     "<!doctype html>",
@@ -39,14 +40,14 @@ export const docWithMeta = (body: string, annotation: MetaAnnotation): string =>
     "</body></html>",
   ].join("\r\n");
 
-/** 一篇自带 meta 脚本、但工作区里没有任何历史快照的文档（拷贝进来的文件就是这种形状）。 */
+/** A document with a meta script but no history snapshot in the workspace (the shape of a copied-in file). */
 export const DOC_WITH_META = (annotationId: string, nodeId: string): string =>
   docWithMeta(
     `<article data-hr-id="hr-a"><h2 data-hr-id="hr-b">标题</h2><p data-hr-id="${nodeId}">正文一</p><p data-hr-id="hr-d">正文二</p></article>`,
     { id: annotationId, nodeId, exact: "正文", note: "随文件进来" },
   );
 
-/** 正文里**没有**这条批注指向的块（用户在编辑器里删掉了它），但 meta 脚本还在。 */
+/** The document does **not** contain the block this annotation points at (the user deleted it in an editor), but the meta script remains. */
 export const docWithOrphanMeta = (annotationId: string, nodeId: string, note: string): string =>
   docWithMeta(
     '<article data-hr-id="hr-a"><h2 data-hr-id="hr-b">标题</h2><p data-hr-id="hr-c">正文一</p></article>',

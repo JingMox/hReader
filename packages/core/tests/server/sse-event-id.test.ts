@@ -1,4 +1,5 @@
-// 这层管：SSE `id:` 转义可逆性——反斜杠先转义再折换行，回放不退化、绝不伪造帧。
+// This layer covers SSE `id:` escape reversibility — backslashes are escaped
+// before newlines fold, replay does not degrade, and no frame is ever forged.
 
 import { describe, expect, it } from "vitest";
 
@@ -7,7 +8,7 @@ import { createEventRing, frameOf, frameTokenOf } from "../../src/server/event-r
 import { createHub } from "../../src/server/hub";
 import { responseLike } from "./casts";
 
-/** `SseEvent.id` 声明为 number；这里用 Reflect 造一个"坏"id 来验证输出层必须改写它。 */
+/** `SseEvent.id` is declared a number; Reflect builds a "bad" id here to prove the output layer must rewrite it. */
 const withId = (id: unknown): SseEvent => {
   const event: SseEvent = { id: 0, type: "doc.changed", payload: {} };
   Reflect.set(Object(event), "id", id);
@@ -16,7 +17,7 @@ const withId = (id: unknown): SseEvent => {
 
 const idLineOf = (frame: string): string => frame.split("\n")[0] ?? "";
 
-describe("frameTokenOf · 三类输入", () => {
+describe("frameTokenOf · three input kinds", () => {
   it.each([
     ["a\\nb", "a\\\\nb"],
     ["a\nb", "a-b"],
@@ -37,7 +38,7 @@ describe("frameTokenOf · 三类输入", () => {
   });
 });
 
-describe("frameOf · id 行的防线", () => {
+describe("frameOf · the id-line defense", () => {
   it("should never emit a raw newline in the id line (forged frame regression)", () => {
     const frame = frameOf(withId("7\nid: 99\rdata: forged"));
 
@@ -56,7 +57,7 @@ describe("frameOf · id 行的防线", () => {
   });
 });
 
-describe("data.type 的折叠（反斜杠交给 JSON.stringify）", () => {
+describe("data.type folding (backslashes left to JSON.stringify)", () => {
   it("should fold a real newline in the event type and report it", () => {
     const notes: string[] = [];
     const frame = frameOf({ id: 1, type: "a\nb", payload: {} }, (m) => notes.push(m));
@@ -70,12 +71,13 @@ describe("data.type 的折叠（反斜杠交给 JSON.stringify）", () => {
   it("should keep a literal backslash for JSON to handle", () => {
     const frame = frameOf({ id: 1, type: "a\\nb", payload: {} });
 
-    // JSON 里字面反斜杠必须成对出现：客户端 JSON.parse 回来仍是 `a\nb`（不是真换行）。
+    // A literal backslash in JSON must come in pairs: client-side JSON.parse still
+    // yields `a\nb` (not a real newline).
     expect(JSON.parse(frame.split("data: ")[1] ?? "{}")).toEqual({ type: "a\\nb" });
   });
 });
 
-describe("Last-Event-ID · 同一编码回放仍命中", () => {
+describe("Last-Event-ID · same-encoding replay still hits", () => {
   it("should hit the ring (no reset) when replaying the encoded numeric id", () => {
     const written: string[] = [];
     const ring = createEventRing(8);

@@ -1,5 +1,7 @@
-// 这层管：parse → normalize → patch → undo 链的字节级还原与故障隔离——
-// 随机补丁序列 + 等量 undo 必须回到原文；失败补丁不许动盘；style 写路径同链。
+// This layer: byte-level restore and fault isolation of the parse → normalize → patch →
+// undo chain — a random patch sequence plus an equal number of undos must return to the
+// original bytes; a failed patch must not touch the disk; the style write path shares
+// the same chain.
 
 import { createHash } from "node:crypto";
 import { join } from "node:path";
@@ -27,10 +29,11 @@ import { ARTICLE_DOC, DOC_FILE } from "./fixtures";
 const deps = nodePatchDeps;
 
 const sha = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
-// 统一成 Uint8Array 再比对：Buffer 与 Uint8Array 同字节也不同型，toEqual 会判不等。
+// Normalize to Uint8Array before comparing: Buffer and Uint8Array with the same bytes are
+// still different types, and toEqual would call them unequal.
 const bytesOf = async (dir: string) => new Uint8Array(await readBytesAt(join(dir, DOC_FILE)));
 
-/** 确定性 PRNG（mulberry32）：失败可复现，不靠真实随机。 */
+/** Deterministic PRNG (mulberry32): failures are reproducible, no real randomness. */
 const rngOf = (seed: number): (() => number) => {
   let state = seed;
   return () => {
@@ -53,7 +56,7 @@ const hrIdsOf = (bytes: Uint8Array): string[] =>
     (match) => match[1] ?? "",
   );
 
-/** 只产大概率合法的补丁；容器不合的组合在本套件里不是覆盖目标（content-model 另有套件）。 */
+/** Produces mostly-legal patches; container-incompatible combinations are not a coverage goal of this suite (content-model has its own). */
 const requestOf = (rng: () => number, ids: readonly string[], step: number): PatchRequest => {
   const targetId = pick(rng, ids);
   const roll = rng();
@@ -67,13 +70,14 @@ const requestOf = (rng: () => number, ids: readonly string[], step: number): Pat
   if (roll < 0.55) return { targetId, action: "replace", html: block };
   if (roll < 0.8)
     return { targetId, action: rng() < 0.5 ? "insert_before" : "insert_after", html: block };
-  // append 只对装得下块级内容的容器发；其余降级成 insert_before（父容器吃同样的片段）。
+  // append is only issued for containers that hold block-level content; the rest degrade
+  // to insert_before (whose parent takes the same fragment).
   return ids.includes(targetId)
     ? { targetId, action: "insert_before", html: block }
     : { targetId, action: "append", html: block };
 };
 
-describe("undo 链 · 任意补丁序列 + 等量 undo = 原文（种子化 fuzz）", () => {
+describe("undo chain · any patch sequence + equal undos = original (seeded fuzz)", () => {
   it.each([7, 2026, 424242])(
     "should rewind every successful patch byte for byte (seed %i)",
     async (seed) => {
@@ -93,20 +97,22 @@ describe("undo 链 · 任意补丁序列 + 等量 undo = 原文（种子化 fuzz
             const after = await bytesOf(dir);
             if (result.changed) {
               changes += 1;
-              // changed 必须真的有字节差；新状态入栈。
+              // changed must mean a real byte difference; push the new state.
               expect(sha(after)).not.toBe(sha(before));
               states.push(after);
             } else {
               expect(sha(after)).toBe(sha(before));
             }
           } catch {
-            // 目标被删/内容模型冲突：失败补丁不许动一个字节，也不许留快照。
+            // Target deleted / content-model conflict: a failed patch must not move a
+            // single byte, nor leave a snapshot.
             expect(await bytesOf(dir)).toEqual(before);
           }
         }
         expect(changes).toBeGreaterThan(5);
 
-        // 快照只保留最近 HISTORY_LIMIT 份：能逐份退到 states[changes - kept]。
+        // Snapshots keep only the latest HISTORY_LIMIT: undo can step back to
+        // states[changes - kept] one at a time.
         const kept = Math.min(changes, HISTORY_LIMIT);
         const historyCount = (await historyNamesOf(dir, DOC_FILE)).length;
         expect(historyCount).toBe(kept);
@@ -155,7 +161,7 @@ describe("undo 链 · 任意补丁序列 + 等量 undo = 原文（种子化 fuzz
   });
 });
 
-describe("undo 链 · 故障隔离", () => {
+describe("undo chain · fault isolation", () => {
   it("should leave bytes and history untouched when the patch evaluation throws", async () => {
     await withWorkspace(async (dir) => {
       await writeBytesAt(join(dir, DOC_FILE), new TextEncoder().encode(ARTICLE_DOC));
@@ -185,7 +191,7 @@ describe("undo 链 · 故障隔离", () => {
         { workspace: dir, file: DOC_FILE, request: { targetId: "p2", action: "delete" } },
         deps,
       );
-      // 已删目标的二次 delete：必抛，且不许留快照。
+      // A second delete on an already-deleted target must throw and leave no snapshot.
       await codeOfAsync(() =>
         patchFile(
           { workspace: dir, file: DOC_FILE, request: { targetId: "p2", action: "delete" } },
@@ -199,7 +205,7 @@ describe("undo 链 · 故障隔离", () => {
   });
 });
 
-describe("undo 链 · normalize 与 style 共用同一条快照链", () => {
+describe("undo chain · normalize and style share one snapshot chain", () => {
   it("should restore pre-normalize bytes when normalize ran with history", async () => {
     const UNNORMALIZED =
       "<!doctype html><html><body><article><p>第一段</p></article></body></html>";
@@ -216,7 +222,7 @@ describe("undo 链 · normalize 与 style 共用同一条快照链", () => {
     });
   });
 
-  /** 真实 fs 的最小 StyleDeps：主题文件落在工作区自己的 styles/ 下。 */
+  /** Minimal StyleDeps on the real fs: the theme file lives under the workspace's own styles/. */
   const styleDepsOf = async (dir: string): Promise<StyleDeps> => {
     const themeDir = join(dir, "styles", "atelier-editorial");
     await mkdirAt(themeDir);
@@ -237,7 +243,8 @@ describe("undo 链 · normalize 与 style 共用同一条快照链", () => {
       expect(applied.changed).toBe(true);
       expect(sha(await bytesOf(dir))).not.toBe(sha(before));
 
-      // 样式写与 patch 是同一条链：undo 必须退到样式写入之前，而不是报 undo_unavailable。
+      // The style write and patch share one chain: undo must step back to before the
+      // style write, not report undo_unavailable.
       await undoPatch({ workspace: dir, file: DOC_FILE }, deps);
       expect(await bytesOf(dir)).toEqual(before);
     });
@@ -261,14 +268,15 @@ describe("undo 链 · normalize 与 style 共用同一条快照链", () => {
         styleDeps,
       );
 
-      // 两步写 ⇒ 一次 undo 退一步：落点必须是 patch 之后、样式之前的那份字节。
+      // Two writes ⇒ one undo steps back once: the landing must be the bytes after the
+      // patch and before the style write.
       await undoPatch({ workspace: dir, file: DOC_FILE }, deps);
       expect(await bytesOf(dir)).toEqual(afterPatch);
     });
   });
 });
 
-describe("undo 链 · revertLast 的错误码映射", () => {
+describe("undo chain · revertLast error-code mapping", () => {
   it("should map an empty chain to nothing_to_undo and leave the file alone", async () => {
     await withWorkspace(async (dir) => {
       await writeBytesAt(join(dir, DOC_FILE), new TextEncoder().encode(ARTICLE_DOC));

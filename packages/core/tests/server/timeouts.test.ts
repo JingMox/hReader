@@ -1,5 +1,7 @@
-// 这层管：连接层三档超时（头/体/空闲）与畸形 `Last-Event-ID` 的既定语义——全部用极小的超时值，
-// 绝不真等 10/30 秒；每个 socket 都有硬上限，挂住即失败。
+// This layer covers the connection's three timeout tiers (headers/body/idle)
+// and the established semantics of malformed `Last-Event-ID` — all with tiny
+// timeout values, never actually waiting 10/30 seconds; every socket has a hard
+// ceiling and a hang is a failure.
 
 import { connect } from "node:net";
 
@@ -15,7 +17,7 @@ interface Exchange {
   readonly closed: boolean;
 }
 
-/** 写出原文后只等"连接关闭或超时"，用来观察服务器是否主动收尾。 */
+/** After writing the raw bytes, only wait for "connection closed or timed out" — used to observe whether the server wraps up on its own. */
 const drain = (port: number, text: string, budgetMs = 2000): Promise<Exchange> =>
   new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
@@ -57,7 +59,7 @@ const chunkedHead = (ctx: TestServer): string =>
     "abc",
   ].join("\r\n");
 
-describe("timeouts · 请求体半截（slowloris）", () => {
+describe("timeouts · truncated request body (slowloris)", () => {
   it("should answer 408 and close when a chunked body stalls", async () => {
     await withServer(async (ctx) => {
       const { raw, closed } = await drain(ctx.port, chunkedHead(ctx));
@@ -68,8 +70,9 @@ describe("timeouts · 请求体半截（slowloris）", () => {
   });
 });
 
-describe("timeouts · 请求头半截", () => {
-  // 头不完整交给 Node `requestTimeout` —— 回 408 或直接关连接都合规。
+describe("timeouts · truncated request headers", () => {
+  // Incomplete headers go to Node's `requestTimeout` — both a 408 and a dropped
+  // connection are compliant.
   it("should either answer 408 or close when the request line is never finished", async () => {
     await withServer(async (ctx) => {
       const { raw, closed } = await drain(ctx.port, "GET /");
@@ -80,7 +83,7 @@ describe("timeouts · 请求头半截", () => {
   });
 });
 
-describe("timeouts · keep-alive 空闲", () => {
+describe("timeouts · keep-alive idle", () => {
   it("should close an idle keep-alive connection after the idle window", async () => {
     await withServer(async (ctx) => {
       const text = [
@@ -99,7 +102,7 @@ describe("timeouts · keep-alive 空闲", () => {
   });
 });
 
-describe("Last-Event-ID · 畸形值（已知非目标，静默按未命中处理）", () => {
+describe("Last-Event-ID · malformed values (known non-goal, silently treated as a miss)", () => {
   it("should treat a malformed Last-Event-ID as 0 and never crash the stream", async () => {
     await withServer(async (ctx) => {
       const text = [
@@ -127,7 +130,8 @@ describe("Last-Event-ID · 畸形值（已知非目标，静默按未命中处�
     const lookup = ring.since(0);
 
     expect(lookup.hit).toBe(false);
-    // 未命中时不补发环内事件：客户端先收到 `reset`，随后整页重取（见 hub.backfill）。
+    // On a miss no ring events are backfilled: the client first gets a `reset`,
+    // then refetches the whole page (see hub.backfill).
     expect(lookup.events).toEqual([]);
   });
 });

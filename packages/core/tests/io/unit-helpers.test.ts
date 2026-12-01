@@ -1,5 +1,6 @@
-// 这层管：纯层与 io 里那些"小到没人为它单独写文件"的导出函数，逐分支打满；
-// 只 import 被测模块，不经过 patchFile/undo 等上层（纯层隔离）。
+// This layer: exported functions in the pure layer and io that are "too small for anyone
+// to write a file for", exercised branch by branch; only the module under test is
+// imported, never patchFile/undo and other upper layers (pure-layer isolation).
 
 import { describe, expect, it } from "vitest";
 
@@ -34,7 +35,7 @@ const ATTRS = [
   ["Hidden", "yes"],
 ] as const;
 
-describe("attrs · 大小写敏感的精确匹配与宽松匹配", () => {
+describe("attrs · case-sensitive exact match and loose match", () => {
   it("should match exactly for hasAttribute and case-insensitively for the loose variants", () => {
     expect(hasAttribute(ATTRS, "data-hr-id")).toBe(true);
     expect(hasAttribute(ATTRS, "DATA-HR-ID")).toBe(false);
@@ -48,7 +49,7 @@ describe("attrs · 大小写敏感的精确匹配与宽松匹配", () => {
   });
 });
 
-describe("bytes · 严格 UTF-8 与 BOM 保留", () => {
+describe("bytes · strict UTF-8 and BOM preservation", () => {
   it("should keep a BOM in the text and round-trip it", () => {
     const bom = new Uint8Array([0xef, 0xbb, 0xbf, 0x61]);
     expect(decodeUtf8(bom, "/ws/a.html")).toBe("\uFEFFa");
@@ -72,7 +73,7 @@ describe("bytes · 严格 UTF-8 与 BOM 保留", () => {
   });
 });
 
-describe("process · pid 存活探测", () => {
+describe("process · pid liveness probing", () => {
   it("should treat non-positive and non-integer pids as dead without probing", () => {
     expect(isProcessAlive(0)).toBe(false);
     expect(isProcessAlive(-1)).toBe(false);
@@ -84,7 +85,7 @@ describe("process · pid 存活探测", () => {
 const NOW = 1_700_000_000_000;
 const dirs = ["/ws", "/ws/.hreader", "/ws/.hreader/locks"];
 
-describe("io 端口的失败翻译（走假 fs，不碰真盘）", () => {
+describe("io port failure translation (fake fs, no real disk)", () => {
   it("should map a read failure to io_failure without inventing bytes", async () => {
     const fake = fakeFs({ "/ws/a.html": "x" });
     fake.fail("readFile", systemError("EACCES"));
@@ -109,17 +110,20 @@ describe("io 端口的失败翻译（走假 fs，不碰真盘）", () => {
   });
 });
 
-describe("io 端口的失败翻译（续）", () => {
-  // 这条曾经把"数据丢失缺陷"写成了期望：`ageOf()` 在 lstat 失败时返回 MAX_SAFE_INTEGER，
-  // 于是一个刚创建、只是暂时读不动的锁会被判成陈旧并抢走 —— 两个写者同时持锁 → 丢写。
-  // 实现已改为"不可读 = 年龄 0 = 不陈旧"；断言随之翻转。
+describe("io port failure translation (cont.)", () => {
+  // This case once encoded a data-loss defect as the expectation: `ageOf()` returned
+  // MAX_SAFE_INTEGER when lstat failed, so a freshly created lock that was only briefly
+  // unreadable got judged stale and stolen — two writers holding the lock → lost write.
+  // The implementation now treats "unreadable = age 0 = not stale"; the assertion was
+  // flipped accordingly.
   it("should keep an unreadable lock and time out instead of stealing it", async () => {
     const lock = "/ws/.hreader/locks/lock.lock";
     const fake = fakeFs({ "/ws/a.html": "x", [lock]: "{broken" });
     for (const dir of dirs) fake.state.dirs.add(dir);
     fake.fail("lstat", systemError("EIO"), (path) => path === lock);
 
-    // 假时钟 + 假 sleep 绑定推进：等到 deadline 就抛，不会真等也不会忙转。
+    // Fake clock + fake sleep advance together: it throws at the deadline, never really
+    // waiting and never spinning.
     const local = fixedClock(NOW);
     const attempt = acquireLock(
       { path: lock, timeoutMs: 20 },
@@ -128,7 +132,8 @@ describe("io 端口的失败翻译（续）", () => {
 
     await expect(attempt).rejects.toMatchObject({ code: "locked" });
     await expect(attempt).rejects.toThrow(/锁/u);
-    // 原文件一个字节都不许被动过：抢锁会覆盖 nonce，等于把持有者的写保护抹掉。
+    // Not a single byte of the original file may be touched: stealing the lock would
+    // overwrite the nonce, erasing the holder's write protection.
     expect(fake.textAt(lock)).toBe("{broken");
   });
 });

@@ -1,4 +1,5 @@
-// 这层管：`src/server/auth.ts` 的纯判定（Host/Origin/CSRF 与 cookie/token 比较）；不起 socket。
+// This layer covers `src/server/auth.ts`'s pure decisions (Host/Origin/CSRF
+// plus cookie/token comparison); no sockets are opened.
 
 import { describe, expect, it } from "vitest";
 
@@ -13,7 +14,7 @@ import {
 
 const PORT = 7420;
 
-describe("hostAllowed · 反 DNS-rebinding", () => {
+describe("hostAllowed · anti DNS-rebinding", () => {
   it.each([
     ["127.0.0.1:7420", true],
     ["localhost:7420", true],
@@ -28,7 +29,7 @@ describe("hostAllowed · 反 DNS-rebinding", () => {
   });
 });
 
-describe("originAllowed · 跨站请求来源", () => {
+describe("originAllowed · cross-site request origin", () => {
   it.each([
     [undefined, true],
     ["http://127.0.0.1:7420", true],
@@ -45,7 +46,7 @@ describe("originAllowed · 跨站请求来源", () => {
   });
 });
 
-describe("originAllowed · 自定义 allowHosts", () => {
+describe("originAllowed · custom allowHosts", () => {
   it("should treat an empty allow list as absent (loopback rules apply)", () => {
     expect(originAllowed("http://127.0.0.1:7420", PORT, [])).toBe(true);
     expect(originAllowed("https://127.0.0.1:7420", PORT, [])).toBe(false);
@@ -62,7 +63,7 @@ describe("originAllowed · 自定义 allowHosts", () => {
   });
 });
 
-describe("cookieOf · 只取第一个同名 cookie", () => {
+describe("cookieOf · only the first same-named cookie", () => {
   it("should return undefined when the header is absent", () => {
     expect(cookieOf(undefined, COOKIE_NAME)).toBeUndefined();
   });
@@ -81,7 +82,7 @@ describe("cookieOf · 只取第一个同名 cookie", () => {
   });
 });
 
-describe("tokenMatches · 定长比较", () => {
+describe("tokenMatches · constant-time comparison", () => {
   it("should reject a missing token", () => {
     expect(tokenMatches(undefined, "a".repeat(32))).toBe(false);
   });
@@ -100,7 +101,7 @@ describe("tokenMatches · 定长比较", () => {
   });
 });
 
-describe("csrfAllowed · 自定义头固定值", () => {
+describe("csrfAllowed · fixed-value custom header", () => {
   it.each([
     ["1", true],
     ["0", false],

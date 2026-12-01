@@ -1,4 +1,5 @@
-// 这层管：history 保留上限（10 份）与裁剪顺序、同毫秒 seq、undo 逐级回退；不测字节保真。
+// This layer: the history retention cap (10 snapshots) and prune order, same-millisecond
+// seq, and stepwise undo rollback; byte fidelity is not tested here.
 
 import { join } from "node:path";
 
@@ -21,7 +22,7 @@ import {
 const AT = Date.parse("2026-03-04T05:06:07.008Z");
 const STAMP = new Date(AT).toISOString();
 
-/** 固定时钟：12 次写入落在同一毫秒，seq 是唯一能区分快照的键。 */
+/** Fixed clock: the 12 writes land in the same millisecond, so seq is the only key distinguishing snapshots. */
 const deps = {
   fs: nodePatchDeps.fs,
   clock: { now: () => new Date(AT) },
@@ -45,7 +46,7 @@ const appendOnce = (dir: string, index: number): ReturnType<typeof patchFile> =>
     deps,
   );
 
-describe("history · 12 次写入只留 10 份", () => {
+describe("history · 12 writes keep only 10 snapshots", () => {
   it("should prune the two oldest snapshots and keep the newest ten", async () => {
     await withWorkspace(async (dir) => {
       const file = join(dir, DOC_FILE);
@@ -79,7 +80,7 @@ describe("history · 12 次写入只留 10 份", () => {
   });
 });
 
-describe("history · undo 两次回到第 11 次之前", () => {
+describe("history · two undos return before the 11th write", () => {
   it("should step back one snapshot per undo and delete what it consumed", async () => {
     await withWorkspace(async (dir) => {
       const file = join(dir, DOC_FILE);
@@ -105,7 +106,7 @@ describe("history · undo 两次回到第 11 次之前", () => {
   });
 });
 
-describe("history · 目录不存在即没有快照", () => {
+describe("history · a missing directory means no snapshots", () => {
   it("should create the directory on first write and report undo_unavailable before it", async () => {
     await withWorkspace(async (dir) => {
       const file = join(dir, DOC_FILE);

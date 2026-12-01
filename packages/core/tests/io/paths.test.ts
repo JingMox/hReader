@@ -1,4 +1,5 @@
-// 这层管：路径逃逸的四类入口（词法 `..`、绝对路径、符号链接文件/目录、`.hreader`）与不落盘证明。
+// This layer: the four path-escape entry classes (lexical `..`, absolute paths, symlink
+// files/dirs, `.hreader`) plus the proof that nothing lands.
 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -43,7 +44,7 @@ const withOutsideDir = async <T>(run: (dir: string) => Promise<T>): Promise<T> =
   }
 };
 
-describe("路径逃逸 · 词法与绝对路径", () => {
+describe("path escape · lexical and absolute paths", () => {
   it("should reject ../ and never create the target", async () => {
     await withWorkspace(async (dir) => {
       const name = `escape-${sha1Of(dir).slice(0, 8)}.html`;
@@ -71,7 +72,7 @@ describe("路径逃逸 · 词法与绝对路径", () => {
   });
 });
 
-describe("路径逃逸 · 符号链接", () => {
+describe("path escape · symlinks", () => {
   it("should reject a file link that resolves outside and leave it byte-identical", async () => {
     await withOutsideDir(async (outside) => {
       const secret = join(outside, "secret.html");
@@ -100,7 +101,7 @@ describe("路径逃逸 · 符号链接", () => {
   });
 });
 
-describe("路径逃逸 · 符号链接（续）", () => {
+describe("path escape · symlinks (cont.)", () => {
   it("should accept an inside link and key history by the real relative path", async () => {
     await withWorkspace(async (dir) => {
       await mkdirAt(join(dir, "sub"));
@@ -110,7 +111,8 @@ describe("路径逃逸 · 符号链接（续）", () => {
         {
           workspace: dir,
           file: "link.html",
-          // 行内片段才能落在 <p> 里（append 的容器就是目标自己）；这条用例只关心符号链接下历史键名。
+          // Only an inline fragment can land inside <p> (append's container is the target
+          // itself); this case only cares about the history key under a symlink.
           request: { targetId: "p1", action: "append", html: "<b>加</b>" },
         },
         deps,
@@ -123,7 +125,7 @@ describe("路径逃逸 · 符号链接（续）", () => {
   });
 });
 
-describe("路径逃逸 · 不是普通文件", () => {
+describe("path escape · not a regular file", () => {
   it("should reject missing, empty-name, directory and dangling links", async () => {
     await withWorkspace(async (dir) => {
       await mkdirAt(join(dir, "folder.html"));
@@ -143,7 +145,7 @@ describe("路径逃逸 · 不是普通文件", () => {
   });
 });
 
-describe("错误报文 · 可读性", () => {
+describe("error messages · readability", () => {
   const errorOf = async (run: () => Promise<unknown>): Promise<HrError> => {
     try {
       await run();

@@ -1,6 +1,8 @@
-// 写批注的插入点不能被"隐式 body 的零宽 span"或正文里的字面 `</body>` 带偏。
-// `appendAnnotation` 是纯函数（不落盘、不加锁），片段输入在这里可直接构造；
-// HTTP 层会先拒绝"文档里没有 <article>"，所以片段路径只有在纯函数这一层才可达。
+// The annotation insertion point must not be fooled by "an implicit body's
+// zero-width span" or a literal `</body>` inside the text. `appendAnnotation` is
+// a pure function (no disk, no lock), so fragment input can be built directly
+// here; the HTTP layer rejects "no <article> in the document" first, making the
+// fragment path reachable only at the pure-function layer.
 
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -13,7 +15,7 @@ import { appendAnnotation } from "../../src/server/annotation";
 import { httpCall, withServer, type TestServer } from "./harness";
 import { withPost } from "./wire";
 
-/** 写入时间戳由调用方从注入时钟取；纯函数层只透传，测试里用固定值保证字节级可比。 */
+/** The write timestamp comes from the caller's injected clock; the pure layer only passes it through, so tests use a fixed value for byte-level comparability. */
 const CREATED_AT = "2026-01-01T00:00:00.000Z";
 const META_OPEN = '<script id="hr-meta"';
 
@@ -25,7 +27,7 @@ const inputOf = (body: string): Parameters<typeof appendAnnotation>[1] => ({
   status: "pending_ai",
 });
 
-describe("片段文档 · 插入点", () => {
+describe("fragment doc · insertion point", () => {
   it("should append the meta script after the fragment instead of before it", () => {
     const html = '<p data-hr-id="hr-c">片段正文</p>';
 
@@ -40,7 +42,8 @@ describe("片段文档 · 插入点", () => {
 
     const outcome = appendAnnotation(html, inputOf("片段正文"), "an_00000001", CREATED_AT);
 
-    // 写进去读不回来 = 批注当场丢了；`diagnostics` 里有原因也不等于用户能看到。
+    // Written but unreadable = the annotation was dropped on the spot; a reason in
+    // `diagnostics` does not mean the user can see it.
     const parsed = readAnnotations(outcome.html);
     expect(parsed.diagnostics).toEqual([]);
     expect(parsed.annotations.map((card) => card.id)).toEqual(["an_00000001"]);
@@ -59,7 +62,7 @@ const literalSeed = (workspace: string): void => {
   );
 };
 
-/** 正文块的字节快照（`shasum` 级）：写批注不许改动正文一个字节，包括实体转义形式。 */
+/** Byte snapshot of the body block (`shasum` level): writing an annotation must not move a single byte of the text, including its entity-escaped form. */
 const blockDigestOf = (html: string): string => {
   const block = /<p data-hr-id="hr-c">[^<]*<\/p>/.exec(html)?.[0];
   if (block === undefined) throw new Error("正文块不见了");
@@ -81,14 +84,15 @@ const postNote = async (ctx: TestServer): Promise<void> => {
   expect(response.status).toBe(201);
 };
 
-describe("正文里的字面 </body> · 插入点", () => {
+describe("literal </body> in the text · insertion point", () => {
   it("should keep the block bytes and put the meta before the real body end", async () => {
     await withServer(async (ctx) => {
       const before = blockDigestOf(readFileSync(ctx.file, "utf8"));
       await postNote(ctx);
       const html = readFileSync(ctx.file, "utf8");
 
-      // `shasum` 级比对：正文块一个字节都不许动（字符串包含会把“改了一个实体”放过）。
+      // `shasum`-level comparison: not one byte of the body block may change (a
+      // substring check would let "changed an entity" slip through).
       expect(blockDigestOf(html)).toBe(before);
       expect(html.indexOf(META_OPEN)).toBeGreaterThan(html.indexOf("</p>"));
       expect(html.indexOf(META_OPEN)).toBeLessThan(html.lastIndexOf("</body>"));

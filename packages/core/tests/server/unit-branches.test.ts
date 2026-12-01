@@ -1,5 +1,7 @@
-// 这层管：只能靠注入 deps 或内部入口打到的 server 分支——runtime 广播、daemon 早退、watcher、
-// limits 计时器、http-io 协议守卫、hub/event-ring 边界与各模块的可单测小部件。
+// This layer covers server branches only reachable via injected deps or
+// internal entries — runtime broadcast, daemon early-returns, the watcher,
+// limits timers, http-io protocol guards, hub/event-ring edges, and each
+// module's unit-testable widgets.
 
 import {
   mkdirSync,
@@ -110,7 +112,7 @@ const closedPort = async (): Promise<number> => {
   return port;
 };
 
-/** 写入时间戳由调用方从注入时钟取；纯函数层只透传，测试里用固定值保证字节级可比。 */
+/** The write timestamp comes from the caller's injected clock; the pure layer only passes it through, so tests use a fixed value for byte-level comparability. */
 const CREATED_AT = "2026-01-01T00:00:00.000Z";
 
 const messageOf = (body: string | Uint8Array): string => {
@@ -125,7 +127,7 @@ interface Sink {
   readonly stub: object;
 }
 
-/** `ServerResponse` 替身：真类外壳 + 结构化的 write/flush，收集写出的帧。 */
+/** `ServerResponse` double: a real-class shell plus structured write/flush, collecting the written frames. */
 const sinkOf = (): Sink => {
   const chunks: string[] = [];
   return {
@@ -146,7 +148,7 @@ const sinkOf = (): Sink => {
 };
 
 interface WatchSlot {
-  /** `remember` 会给同一目录再挂一个带文件名的 watcher，所以回调是多个：全部触发。 */
+  /** `remember` attaches a second (filename-qualified) watcher on the same directory, so there are multiple callbacks: fire them all. */
   readonly fires: ((event: string, name: string | undefined) => void)[];
   readonly fire: (event: string, name: string | undefined) => void;
 }
@@ -221,7 +223,7 @@ const eventFrame = async (ctx: FrameCtx, fire: () => void, waitFor: string): Pro
   }
 };
 
-describe("runtime · 注入 watch 的广播分支", () => {
+describe("runtime · broadcast branches via injected watch", () => {
   it("should broadcast library.changed for an unrelated file and doc.error for a vanished doc", async () => {
     const slot = slotOf();
     const workspace = root("hr-rt-ws-");
@@ -255,7 +257,7 @@ describe("runtime · 注入 watch 的广播分支", () => {
   });
 });
 
-describe("runtime · 注入 watch 的广播分支（续）", () => {
+describe("runtime · broadcast branches via injected watch (2)", () => {
   it("should stay silent when the file is rewritten with identical content", async () => {
     const slot = slotOf();
     await withServer(async (ctx) => {
@@ -272,7 +274,7 @@ describe("runtime · 注入 watch 的广播分支（续）", () => {
   });
 });
 
-describe("runtime · 内部路径与 tmp 噪声过滤", () => {
+describe("runtime · internal-path and tmp-noise filtering", () => {
   it("should stay silent for .hreader internals and atomic-write tmp names", async () => {
     const slot = slotOf();
     const workspace = root("hr-rt-ws-");
@@ -287,7 +289,8 @@ describe("runtime · 内部路径与 tmp 噪声过滤", () => {
           slot.fire("change", ".hreader");
           slot.fire("change", ".hreader/history/x.html");
           slot.fire("change", ".hr-tmp.1.abc.doc.html");
-          // write-file-atomic 的 tmp 是 `<目标>.<数字>`：漏过滤会广播一个不存在的文件名。
+          // write-file-atomic's tmp is `<target>.<number>`: a filtering miss would
+          // broadcast a nonexistent filename.
           slot.fire("change", "doc.html.7654321");
           slot.fire("change", "doc.html~");
         },
@@ -300,7 +303,7 @@ describe("runtime · 内部路径与 tmp 噪声过滤", () => {
   });
 });
 
-describe("ensureNoDaemon · 三条早退", () => {
+describe("ensureNoDaemon · three early returns", () => {
   it("should start when the recorded daemon is dead", async () => {
     const workspace = root("hr-daemon-ws-");
     const home = root("hr-daemon-home-");
@@ -316,7 +319,7 @@ describe("ensureNoDaemon · 三条早退", () => {
   });
 });
 
-describe("ensureNoDaemon · 三条早退（续）", () => {
+describe("ensureNoDaemon · three early returns (2)", () => {
   it("should start when the recorded pid is alive but its port is closed", async () => {
     const workspace = root("hr-daemon2-ws-");
     const home = root("hr-daemon2-home-");
@@ -340,10 +343,12 @@ describe("ensureNoDaemon · 三条早退（续）", () => {
   });
 });
 
-describe("watcher · 相邻改动不丢", () => {
+describe("watcher · adjacent changes are not lost", () => {
   it("should emit every debounced change — no time-window drops", async () => {
-    // 旧的自写回声窗会把窗口内的别进程写（MCP/CLI）整段吞掉；
-    // 现在连续两次改动各自在去抖后都送达，"算不算改"由下游字节 sha 判定。
+    // The old self-write echo window would swallow another process's writes
+    // (MCP/CLI) inside the window wholesale; now two consecutive changes are
+    // each delivered after debounce, and "did it change" is judged downstream
+    // by the byte sha.
     const changes: string[] = [];
     let seen!: () => void;
     const delivered = new Promise<void>((resolve) => {
@@ -593,7 +598,7 @@ describe("runtime · self-write echo winning the noteWrite race", () => {
   });
 });
 
-describe("startServer · 端口被占用", () => {
+describe("startServer · port busy", () => {
   it("should reject with port_in_use", async () => {
     const workspace = root("hr-bind-ws-");
     const home = root("hr-bind-home-");
@@ -617,7 +622,7 @@ describe("startServer · 端口被占用", () => {
   });
 });
 
-describe("http-io · errorReply 的三条映射", () => {
+describe("http-io · errorReply's three mappings", () => {
   it("should map an unexpected Error to a 500 with a fixed public message", () => {
     const reply = errorReply(new Error("内部细节不要泄露"));
 
@@ -634,7 +639,7 @@ describe("http-io · errorReply 的三条映射", () => {
   });
 });
 
-describe("http-io · 走私面守卫（真 socket）", () => {
+describe("http-io · smuggling-surface guard (real socket)", () => {
   const head = (port: number, token: string, extra: readonly string[]): string =>
     [
       "POST /api/patch HTTP/1.1",
@@ -673,7 +678,7 @@ describe("http-io · 走私面守卫（真 socket）", () => {
   });
 });
 
-describe("http-io · 方法不允许（405 + allow）", () => {
+describe("http-io · method not allowed (405 + allow)", () => {
   it("should answer 405 and advertise the allowed methods", async () => {
     await withServer(async (ctx) => {
       const text = await rawExchange(
@@ -696,7 +701,7 @@ describe("http-io · 方法不允许（405 + allow）", () => {
   });
 });
 
-describe("auth · allowHosts 的三条分支", () => {
+describe("auth · allowHosts' three branches", () => {
   it("should fall back to loopback for empty/absent lists and accept a custom list", () => {
     expect(hostAllowed(undefined, 6080)).toBe(false);
     expect(hostAllowed("127.0.0.1:6080", 6080, [])).toBe(true);
@@ -706,7 +711,7 @@ describe("auth · allowHosts 的三条分支", () => {
   });
 });
 
-describe("event-ring · 帧头转义与诊断出口", () => {
+describe("event-ring · frame-header escaping and diagnostic exit", () => {
   it("should replace CR/LF in the type token and report it once", () => {
     const notes: string[] = [];
     const event: SseEvent = { id: 7, type: "doc\r\nchanged", payload: {} };
@@ -735,7 +740,7 @@ describe("event-ring · 帧头转义与诊断出口", () => {
   });
 });
 
-describe("hub · createServerHub 的两个 arity", () => {
+describe("hub · createServerHub's two arities", () => {
   it("should build a hub with and without a diagnostic sink", () => {
     const plain = createServerHub();
     const noisy: string[] = [];
@@ -754,7 +759,7 @@ describe("hub · createServerHub 的两个 arity", () => {
   });
 });
 
-describe("server · bind 的非 EADDRINUSE 分支", () => {
+describe("server · bind's non-EADDRINUSE branch", () => {
   it("should surface the OS error unchanged when binding an out-of-range port", async () => {
     const workspace = tmp("hr-bind2-ws-");
     writeFileSync(
@@ -775,7 +780,7 @@ describe("server · bind 的非 EADDRINUSE 分支", () => {
   });
 });
 
-describe("http-io · 公开文案的两道裁剪", () => {
+describe("http-io · public copy's two redactions", () => {
   it("should hide absolute paths and truncate anything over 200 chars", () => {
     const pathy = errorReply(new HttpFault(400, "写入 /Users/someone/secret/dir/doc.html 失败"));
     expect(messageOf(pathy.body)).toBe("写入 [路径已隐藏] 失败");
@@ -799,7 +804,7 @@ describe("http-io · 公开文案的两道裁剪", () => {
   });
 });
 
-describe("server · 多个 Host 头（解析器先拒，handler 分支不可达）", () => {
+describe("server · multiple Host headers (parser rejects first, handler branch unreachable)", () => {
   it("should be rejected with 400 before our gate runs", async () => {
     await withServer(async (ctx) => {
       const text = await rawExchange(
@@ -827,7 +832,7 @@ describe("auth · defaultHostsOf", () => {
   });
 });
 
-describe("annotation · meta 缺 annotations 键", () => {
+describe("annotation · meta missing the annotations key", () => {
   it("should treat a meta object without annotations as empty", () => {
     const html =
       '<article data-hr-id="hr-a"><p data-hr-id="hr-b">x</p></article><script id="hr-meta">{}</script>';
@@ -839,7 +844,7 @@ describe("annotation · meta 缺 annotations 键", () => {
   });
 });
 
-describe("watcher · 重复 add 同一目录", () => {
+describe("watcher · adding the same directory twice", () => {
   it("should not attach a second watcher for the same dir/file key", () => {
     let attached = 0;
     const watcher = createWatcher({ onFileChange: () => undefined }, () => {
@@ -855,13 +860,13 @@ describe("watcher · 重复 add 同一目录", () => {
   });
 });
 
-describe("daemon · portOpen 的计时器臂", () => {
+describe("daemon · portOpen's timer arm", () => {
   it("should resolve false when the timeout fires before connect", async () => {
     await expect(portOpen(await closedPort(), 0)).resolves.toBe(false);
   });
 });
 
-describe("server · 非法百分号编码", () => {
+describe("server · illegal percent encoding", () => {
   it("should answer 400 for a path segment that is not valid percent-encoding", async () => {
     await withServer(async (ctx) => {
       const text = await rawExchange(
@@ -876,8 +881,9 @@ describe("server · 非法百分号编码", () => {
   });
 });
 
-describe("limits · keep-alive 空闲到点", () => {
-  // 空闲到点只关连接，不再发 408（Node `keepAliveTimeout` 的语义）。
+describe("limits · keep-alive idle expiry", () => {
+  // Idle expiry only closes the connection — no 408 is sent (Node
+  // `keepAliveTimeout` semantics).
   it("should close without a 408 once the idle window elapses", async () => {
     await withServer(
       async (ctx) => {
@@ -915,7 +921,7 @@ describe("limits · keep-alive 空闲到点", () => {
   });
 });
 
-describe("runtime · 打开文档后的 library.changed", () => {
+describe("runtime · library.changed after opening a document", () => {
   it("should broadcast library.changed for another file while a doc is open", async () => {
     const workspace = tmp("hr-rt2-ws-");
     writeFileSync(join(workspace, "doc.html"), '<article data-hr-id="hr-a"><p>x</p></article>');
@@ -948,7 +954,7 @@ describe("runtime · 打开文档后的 library.changed", () => {
   });
 });
 
-describe("hub · 没有 Last-Event-ID 也不崩", () => {
+describe("hub · no Last-Event-ID does not crash", () => {
   it("should backfill from the ring when lastEventId is omitted", () => {
     const ring = createEventRing(4);
     ring.push("doc.changed", { n: 1 });
@@ -958,7 +964,8 @@ describe("hub · 没有 Last-Event-ID 也不崩", () => {
     hub.addClient(responseLike(sink.stub), undefined);
     hub.close();
 
-    // 没有 header 时 id 记为 0：只发 ready，不补发整环（补发会把历史事件重放一遍）。
+    // With no header the id records as 0: only `ready` is sent, never a whole-ring
+    // backfill (backfill would replay history).
     const text = sink.chunks.join("");
     expect(text).toContain('"type":"ready"');
     expect(text).not.toContain("events_expired");
@@ -999,8 +1006,9 @@ const idleAfterResponse = async (
     });
   });
 
-describe("limits · idle 计时器自己触发（不是 header 计时器）", () => {
-  // keep-alive 空闲到点由 Node 的 `keepAliveTimeout` 静默关连接，不再发明 408 帧。
+describe("limits · the idle timer fires itself (not the header timer)", () => {
+  // keep-alive idle expiry silently closes the connection via Node's
+  // `keepAliveTimeout`; no home-made 408 frame is emitted.
   it("should close a completed-then-idle keep-alive socket without inventing a 408", async () => {
     await withServer(
       async (ctx) => {
@@ -1020,7 +1028,7 @@ describe("limits · idle 计时器自己触发（不是 header 计时器）", ()
   });
 });
 
-describe("http-io · TE+CL 到底谁拒", () => {
+describe("http-io · who rejects TE+CL", () => {
   it("should surface a 400 (ours or the parser's) and never smuggle", async () => {
     await withServer(async (ctx) => {
       const text = await rawExchange(
@@ -1042,14 +1050,15 @@ describe("http-io · TE+CL 到底谁拒", () => {
       );
 
       const statusOf = (): string => text.split("\r\n")[0] ?? "";
-      // 实测由 Node 的 llhttp 抢先拒绝（裸 400，无我们的 JSON 体）——我们的守卫实际是死代码（llhttp 先拒）。
+      // In practice Node's llhttp rejects first (a bare 400, no JSON body of ours) —
+      // our guard is effectively dead code (llhttp wins).
       expect(statusOf()).toMatch(/400|501/u);
       expect(text).not.toContain('"code":"ok"');
     });
   });
 });
 
-describe("daemon · portOpen 的超时臂（假时钟）", () => {
+describe("daemon · portOpen's timeout arm (fake clock)", () => {
   it("should give up after timeoutMs when neither connect nor error arrives", async () => {
     const port = await closedPort();
     vi.useFakeTimers();
@@ -1063,7 +1072,7 @@ describe("daemon · portOpen 的超时臂（假时钟）", () => {
   });
 });
 
-describe("limits · 关闭时清理挂起的 header 计时器", () => {
+describe("limits · pending header timers cleaned on close", () => {
   it("should clear pending timers when the server closes with a half-open socket", async () => {
     await withServer(
       async (ctx) => {
@@ -1081,7 +1090,7 @@ describe("limits · 关闭时清理挂起的 header 计时器", () => {
   });
 });
 
-describe("hub · 缺省 Last-Event-ID", () => {
+describe("hub · Last-Event-ID absent", () => {
   it("should treat an undefined id as 0 and send no backfill", () => {
     const written: string[] = [];
     const res = responseLike({
@@ -1105,7 +1114,7 @@ describe("hub · 缺省 Last-Event-ID", () => {
   });
 });
 
-describe("event-ring · 负数 id 落在 newest 之前", () => {
+describe("event-ring · a negative id lands before newest", () => {
   it("should answer a negative Last-Event-ID from an empty ring with an empty backfill", () => {
     const ring = createEventRing(4);
 
@@ -1115,7 +1124,7 @@ describe("event-ring · 负数 id 落在 newest 之前", () => {
   });
 });
 
-describe("daemon · portOpen 的连接失败臂", () => {
+describe("daemon · portOpen's connect-failure arm", () => {
   it("should resolve false when the port refuses the connect", async () => {
     // A just-released ephemeral port refuses the connect (ECONNREFUSED):
     // the error arm resolves false long before the 120ms timer.
@@ -1123,7 +1132,7 @@ describe("daemon · portOpen 的连接失败臂", () => {
   }, 5_000);
 });
 
-describe("daemon · removeDaemonOf 的 ENOENT 与其它故障", () => {
+describe("daemon · removeDaemonOf's ENOENT and other failures", () => {
   const seed = async (home: string): Promise<void> => {
     const { writeDaemonOf } = await import("../../src/server/daemon");
     await writeDaemonOf(
@@ -1158,7 +1167,7 @@ describe("daemon · removeDaemonOf 的 ENOENT 与其它故障", () => {
   });
 });
 
-describe("limits · keep-alive 上重挂 idle 计时器", () => {
+describe("limits · idle timer re-armed on keep-alive", () => {
   it("should serve two requests on one socket and clear timers when the server closes", async () => {
     await withServer(
       async (ctx) => {
@@ -1265,8 +1274,9 @@ describe("assertNo408 · body digits vs status line", () => {
   });
 });
 
-describe("limits · 两档计时器的收尾路径", () => {
-  // 空闲到点 = 静默关连接（Node `keepAliveTimeout`），不再有自造 408。
+describe("limits · both timer tiers' wrap-up paths", () => {
+  // Idle expiry = silently close the connection (Node `keepAliveTimeout`); no
+  // home-made 408 anymore.
   it("should close an idle keep-alive socket without a 408 frame", async () => {
     await withServer(
       async (ctx) => {
@@ -1279,7 +1289,8 @@ describe("limits · 两档计时器的收尾路径", () => {
     );
   });
 
-  // 请求头半截由 Node 的 `requestTimeout` 处理——它可能回 408，也可能直接关连接，两者都合规。
+  // Truncated request headers are handled by Node's `requestTimeout` — it may
+  // answer 408 or drop the connection outright; both are compliant.
   it("should either answer 408 or close when the request head never finishes", async () => {
     await withServer(
       async (ctx) => {
@@ -1292,7 +1303,7 @@ describe("limits · 两档计时器的收尾路径", () => {
   });
 });
 
-describe("matchRoute · 清单路由", () => {
+describe("matchRoute · listing routes", () => {
   it("should match /api/theme as the themes route with no params", () => {
     expect(matchRoute("GET", "/api/theme")).toMatchObject({
       kind: "route",
@@ -1310,20 +1321,20 @@ describe("matchRoute · 清单路由", () => {
   });
 });
 
-describe("contentTypeOf · 未知扩展名", () => {
+describe("contentTypeOf · unknown extension", () => {
   it("should fall back to application/octet-stream", () => {
     expect(contentTypeOf("/app/assets/font.woff2")).toBe("application/octet-stream");
     expect(contentTypeOf("/app/assets/README")).toBe("application/octet-stream");
   });
 });
 
-describe("auth · 小工具", () => {
+describe("auth · small helpers", () => {
   it("should list both loopback hosts for the given port", () => {
     expect(defaultHostsOf(7421)).toEqual(["127.0.0.1:7421", "localhost:7421"]);
   });
 });
 
-describe("daemon · 记录解析与存活判定", () => {
+describe("daemon · record parsing and liveness", () => {
   it("should build the store path under .hreader", () => {
     expect(daemonFileOf("/home/u")).toBe("/home/u/.hreader/daemon.json");
   });
@@ -1347,7 +1358,7 @@ describe("daemon · 记录解析与存活判定", () => {
   });
 });
 
-describe("event-ring/watcher · 帧头转义与常量", () => {
+describe("event-ring/watcher · frame-header escaping and constants", () => {
   it("should fold CR/LF and escape backslashes in header tokens", () => {
     expect(frameTokenOf("a\nb")).toBe("a-b");
     expect(frameTokenOf("a\\b")).toBe("a\\\\b");
@@ -1365,7 +1376,7 @@ describe("event-ring/watcher · 帧头转义与常量", () => {
   });
 });
 
-describe("门面 · 可单测部件仍可用", () => {
+describe("facade · unit-testable widgets still work", () => {
   it("should create a hub whose ring starts empty", () => {
     const ring = createEventRing(4);
     const hub = createHub({ ring, heartbeatMs: 60_000 });
@@ -1399,7 +1410,7 @@ describe("门面 · 可单测部件仍可用", () => {
   });
 });
 
-describe("busy · locked 到 409 的唯一翻译点", () => {
+describe("busy · the only locked→409 translation point", () => {
   it("should translate an HrError locked into busy", async () => {
     const cause = new HrError("locked", "文件被占用");
 
@@ -1411,7 +1422,8 @@ describe("busy · locked 到 409 的唯一翻译点", () => {
     expect(failure).toBeInstanceOf(HrError);
     expect(Reflect.get(Object(failure), "code")).toBe("busy");
     expect(Reflect.get(Object(failure), "message")).toContain("写请求");
-    // 原始 locked 挂在 cause 上，定位问题时链条不能断。
+    // The original locked error rides on `cause`; the chain must not break when
+    // locating a problem.
     expect(Reflect.get(Object(failure), "cause")).toBe(cause);
   });
 
@@ -1440,8 +1452,9 @@ describe("busy · locked 到 409 的唯一翻译点", () => {
   });
 });
 
-// `assetSegmentsOf` 是 `/assets/*` 的最后防线：每个守卫变异都直接对应一种穿越向量，逐条钉死。
-describe("assetSegmentsOf · 白名单全矩阵", () => {
+// `assetSegmentsOf` is `/assets/*`'s last line of defense: every guard mutation
+// maps one-to-one to a traversal vector, so each is pinned here.
+describe("assetSegmentsOf · full whitelist matrix", () => {
   it("should accept a plain nested path and split on '/'", () => {
     expect(assetSegmentsOf("nested/x.css")).toEqual(["nested", "x.css"]);
     expect(assetSegmentsOf("a/b/c.js")).toEqual(["a", "b", "c.js"]);
@@ -1473,7 +1486,7 @@ describe("assetSegmentsOf · 白名单全矩阵", () => {
   });
 });
 
-describe("http-io · 错误回执与类型表的其余字面量", () => {
+describe("http-io · error receipts and the type table's remaining literals", () => {
   it("should tag the error name for instanceof-independent consumers", () => {
     expect(new HttpFault(400, "m").name).toBe("HttpFault");
     expect(new HttpFault(400, "m").status).toBe(400);

@@ -1,4 +1,5 @@
-// 这层管：`GET /api/doc/:docId/info`——三档文档各自的 `{revision, cls, trust, scripts, reason?, kind?}` 形状与鉴权。
+// This layer covers `GET /api/doc/:docId/info` — the `{revision, cls, trust,
+// scripts, reason?, kind?}` shape and auth for each of the three doc tiers.
 
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -135,7 +136,7 @@ describe("doc info · frameUrl", () => {
   });
 });
 
-describe("doc info · 边界", () => {
+describe("doc info · boundaries", () => {
   it("should answer 404 not_a_file for a missing document", async () => {
     await withServer(async (ctx) => {
       const { status, body } = await infoOf(ctx.port, ctx.token, "nope.html");

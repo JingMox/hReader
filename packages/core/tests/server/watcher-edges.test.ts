@@ -1,6 +1,7 @@
-// 这层管：watcher / runtime 状态的对抗用例——
-// 只写未读的子目录文档丢外部编辑、remember 失败后 active 被改指、
-// 外部 unlink/rename 的 doc.error、debounce 收敛为单次 doc.changed。
+// This layer covers adversarial watcher/runtime state cases —
+// a write-only-never-read subdirectory doc losing external edits, `active`
+// being re-pointed after a remember failure, doc.error from an external
+// unlink/rename, and debounce converging to a single doc.changed.
 
 import { mkdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -22,7 +23,7 @@ const binSeed = (workspace: string): void => {
   writeFileSync(join(workspace, "bin.html"), Buffer.from([0xff, 0xfe, 0x41]));
 };
 
-describe("watcher · 子目录文档只写未读", () => {
+describe("watcher · subdirectory doc written but never read", () => {
   it("should publish doc.changed when a write-only subdirectory doc is edited externally", async () => {
     const now = Date.now();
     await withServer(
@@ -57,7 +58,7 @@ describe("watcher · 子目录文档只写未读", () => {
   });
 });
 
-describe("watcher · remember 失败", () => {
+describe("watcher · remember failure", () => {
   it("should keep tracking the previous active doc after remember fails on a binary doc", async () => {
     await withServer(async (ctx) => {
       const ok = await httpCall(ctx.port, {
@@ -81,7 +82,7 @@ describe("watcher · remember 失败", () => {
   });
 });
 
-describe("watcher · 外部删除与重命名", () => {
+describe("watcher · external delete and rename", () => {
   it("should publish doc.error when the active file is unlinked externally", async () => {
     await withServer(async (ctx) => {
       await httpCall(ctx.port, {
@@ -109,7 +110,8 @@ describe("watcher · 外部删除与重命名", () => {
       const moved = join(ctx.workspace, "moved.html");
       renameSync(ctx.file, moved);
       const errorFrame = await sse.waitForEvent("doc.error");
-      // 同字节移回会被 revision 去抖吞掉（"字节没变才不发"）；编辑器式原子保存换的是新字节。
+      // Moving identical bytes back gets swallowed by revision debounce ("not
+      // changed, not sent"); an editor-style atomic save swaps in new bytes.
       writeFileSync(ctx.file, `${DOC}\r\n<!-- recreated -->`, "utf8");
       const changed = await sse.waitForEvent("doc.changed");
       sse.close();
@@ -120,7 +122,7 @@ describe("watcher · 外部删除与重命名", () => {
   });
 });
 
-describe("watcher · 快速连改", () => {
+describe("watcher · rapid consecutive edits", () => {
   it("should coalesce a burst of external edits into a single doc.changed carrying the final revision", async () => {
     await withServer(async (ctx) => {
       await httpCall(ctx.port, {

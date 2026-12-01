@@ -1,5 +1,7 @@
-// 这层管：批注载荷的边界（NUL/超长）、`lost` 判定、anchor 结构校验、resolve 的可选字段。
-// 从 `annotations-routes.test.ts` 拆出来（那个文件已到 300 行上限），断言口径完全一致。
+// This layer covers annotation payload boundaries (NUL/oversize), the `lost`
+// verdict, anchor structure validation, and resolve's optional fields. Split out
+// of `annotations-routes.test.ts` (which hit the 300-line cap); assertion
+// conventions are identical.
 
 import { readFileSync } from "node:fs";
 
@@ -37,7 +39,7 @@ const addOne = async (ctx: TestServer): Promise<string> => {
   return typeof id === "string" ? id : "";
 };
 
-describe("POST annotations · NUL 与超长", () => {
+describe("POST annotations · NUL and oversize", () => {
   it("should round-trip a NUL byte inside the note", async () => {
     await withServer(async (ctx) => {
       const response = await postTo(ctx, `/api/doc/${ctx.docId}/annotations`, {
@@ -65,7 +67,7 @@ describe("POST annotations · NUL 与超长", () => {
   });
 });
 
-describe("GET annotations · lost 计算", () => {
+describe("GET annotations · lost computation", () => {
   it("should mark an annotation whose block is gone as lost", async () => {
     await withServer(async (ctx) => {
       await postTo(ctx, `/api/doc/${ctx.docId}/annotations`, {
@@ -78,7 +80,8 @@ describe("GET annotations · lost 计算", () => {
       });
       const body = jsonBodyOf(response);
 
-      // 先证明 nodeId 原样落盘（不被悄悄改写成 ""），否则下面的 orphaned 断言可能走的是别的分支。
+      // First prove nodeId lands on disk verbatim (not silently rewritten to ""), or
+      // the orphaned assertions below could be taking a different branch.
       expect(
         readAnnotations(readFileSync(ctx.file, "utf8")).annotations.map((it) => it.nodeId),
       ).toEqual(["hr-ghost"]);
@@ -88,10 +91,10 @@ describe("GET annotations · lost 计算", () => {
   });
 });
 
-describe("POST annotations · anchor 结构校验", () => {
+describe("POST annotations · anchor structure validation", () => {
   it.each([
-    ["字符串", "正文"],
-    ["数组", []],
+    ["string", "正文"],
+    ["array", []],
     ["null", null],
   ])("should reject a %s anchor with invalid_payload", async (_label, anchor) => {
     await withServer(async (ctx) => {
@@ -119,7 +122,7 @@ describe("POST annotations · anchor 结构校验", () => {
   });
 });
 
-describe("POST .../resolve · 无备注", () => {
+describe("POST .../resolve · no note", () => {
   it("should resolve without a resolutionNote", async () => {
     await withServer(async (ctx) => {
       const id = await addOne(ctx);
@@ -133,7 +136,7 @@ describe("POST .../resolve · 无备注", () => {
   });
 });
 
-describe("POST /api/doc/:docId · body 省略 docId（浏览器端真请求形状）", () => {
+describe("POST /api/doc/:docId · body omits docId (the browser's real request shape)", () => {
   it("should accept annotation add and undo when docId comes only from URL path", async () => {
     await withServer(async (ctx) => {
       const before = sha256Of(readFileSync(ctx.file));

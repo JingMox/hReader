@@ -1,6 +1,8 @@
-// 这层管：`normalizeFile` 的落盘编排（真实 fs）——补 id、`--write` 才落盘、第二次运行字节不变。
+// This layer: `normalizeFile`'s landing orchestration (real fs) — id backfill, `--write`
+// gates the write, and a second run is byte-identical.
 //
-// 这里必须**在测试进程内直调**：CLI 的 `hr normalize` 用例都是 spawn 子进程，v8 只统计测试进程里跑过的行。
+// This must be called **directly inside the test process**: the CLI `hr normalize` cases
+// all spawn subprocesses, and v8 only counts lines run in the test process.
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -26,7 +28,7 @@ const codeOf = async (run: () => Promise<unknown>): Promise<string> => {
 const normalizeAt = (dir: string, write: boolean): Promise<unknown> =>
   normalizeFile({ workspace: dir, file: "doc.html", write }, nodePatchDeps);
 
-describe("normalizeFile · 不是文档", () => {
+describe("normalizeFile · not a document", () => {
   it("should refuse a file without <article> instead of inventing ids on a fragment", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "doc.html"), "<p>随手记一段</p>");
@@ -37,7 +39,7 @@ describe("normalizeFile · 不是文档", () => {
   });
 });
 
-describe("normalizeFile · 只算不写", () => {
+describe("normalizeFile · compute without writing", () => {
   it("should report what it would inject and leave the disk untouched", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "doc.html"), DRAFT);
@@ -47,7 +49,7 @@ describe("normalizeFile · 只算不写", () => {
       expect(Number(Reflect.get(Object(result), "injected"))).toBeGreaterThan(0);
       expect(Reflect.get(Object(result), "changed")).toBe(false);
       expect(String(Reflect.get(Object(result), "html"))).toContain("data-hr-id=");
-      // 没给 `--write` 就一个字节都不许动。
+      // Without `--write`, not a single byte may change.
       expect(readFileSync(join(dir, "doc.html"), "utf8")).toBe(DRAFT);
     });
   });
@@ -59,7 +61,8 @@ describe("normalizeFile · --write", () => {
       await writeTextAt(join(dir, "doc.html"), DRAFT);
 
       const first = await normalizeAt(dir, true);
-      // `needsNormalize` 描述的是写完之后磁盘的状态（报 true 会让用户以为写回没生效）。
+      // `needsNormalize` describes the on-disk state after the write (reporting true would
+      // make the user think the write-back did not take effect).
       expect(Reflect.get(Object(first), "needsNormalize")).toBe(false);
       expect(Reflect.get(Object(first), "changed")).toBe(true);
       const written = readFileSync(join(dir, "doc.html"), "utf8");
@@ -70,7 +73,8 @@ describe("normalizeFile · --write", () => {
       expect(Reflect.get(Object(second), "injected")).toBe(0);
       expect(Reflect.get(Object(second), "changed")).toBe(false);
       expect(Reflect.get(Object(second), "needsNormalize")).toBe(false);
-      // 已经合法的文档必须逐字节原样返回（再序列化一遍会改用户的引号/自闭合写法）。
+      // An already-valid document must be returned byte-for-byte (serializing it again
+      // would change the user's quoting/self-closing style).
       expect(readFileSync(join(dir, "doc.html"), "utf8")).toBe(written);
       expect(String(Reflect.get(Object(second), "html"))).toBe(written);
     });

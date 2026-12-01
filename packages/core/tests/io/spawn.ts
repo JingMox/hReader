@@ -1,4 +1,5 @@
-// 这层管：真实子进程的 spawn/收发消息/退出等待（IPC 队列），供 kill 与并发用例共用。
+// This layer: spawning real subprocesses / message exchange / exit waits (IPC queue),
+// shared by the kill and concurrency cases.
 
 import { fork, type ChildProcess } from "node:child_process";
 import { join } from "node:path";
@@ -18,7 +19,7 @@ export interface FixtureWorker {
   readonly next: () => Promise<unknown>;
   readonly exit: Promise<ExitInfo>;
   readonly stderr: () => string;
-  /** barrier 只有一个动作：放行。 */
+  /** The barrier has only one action: release. */
   readonly go: () => void;
 }
 

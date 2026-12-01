@@ -1,6 +1,8 @@
-// 这层管：`POST /api/doc/:docId/trust` 的兼容面——只有外来文档能设档、`/s/` 按生效
-// 脚本位下发 CSP、info 回 `trust`/`scripts`/`permissions`、写后推 doc.changed；
-// 以及路径键语义：内容改动（含 style 写入）不再收回授权。
+// This layer covers the compatibility surface of `POST /api/doc/:docId/trust` —
+// only foreign docs can be tiered, `/s/` serves CSP by the effective script bit,
+// info returns `trust`/`scripts`/`permissions`, and writes push doc.changed;
+// plus path-key semantics: content changes (including style writes) no longer
+// revoke the grant.
 
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -65,7 +67,7 @@ const infoOf = async (port: number, token: string): Promise<Record<string, unkno
     headers: { cookie: cookieOf(token) },
   }).then((response) => jsonBodyOf(response) as Record<string, unknown>);
 
-describe("doc trust · 下发 CSP", () => {
+describe("doc trust · CSP delivery", () => {
   it("should serve the off CSP for a foreign doc before any grant", async () => {
     await withServer(async (ctx) => {
       const csp = await cspOf(ctx.port, ctx.token);
@@ -101,7 +103,7 @@ describe("doc trust · 下发 CSP", () => {
   });
 });
 
-describe("doc trust · info 字段", () => {
+describe("doc trust · info fields", () => {
   it("should report trust/scripts on a foreign doc and flip trust after a grant", async () => {
     await withServer(async (ctx) => {
       expect(await infoOf(ctx.port, ctx.token)).toMatchObject({
@@ -122,7 +124,8 @@ describe("doc trust · info 字段", () => {
 
   it("should expose the effective two-dimension permissions on a foreign doc", async () => {
     await withServer(async (ctx) => {
-      // 默认（双 per-doc、无授权）：两维都关、出处都是单文档记录。
+      // Default (both per-doc, no grants): both dimensions off, provenance is the
+      // per-document record.
       expect(await infoOf(ctx.port, ctx.token)).toMatchObject({
         permissions: {
           scripts: false,
@@ -133,7 +136,8 @@ describe("doc trust · info 字段", () => {
         },
       });
 
-      // trust=local 映成 grant {scripts:true, network:false}：network 维保持关。
+      // trust=local maps to grant {scripts:true, network:false}: the network
+      // dimension stays off.
       await postTrust(ctx.port, ctx.token, "local");
       expect(await infoOf(ctx.port, ctx.token)).toMatchObject({
         permissions: { scripts: true, network: false },
@@ -174,7 +178,7 @@ describe("doc trust · info 字段", () => {
   });
 });
 
-describe("doc trust · 拒绝面", () => {
+describe("doc trust · rejection surface", () => {
   it("should answer 409 needs_normalize for a managed doc", async () => {
     await withServer(async (ctx) => {
       const { status, body } = await postTrust(ctx.port, ctx.token, "local");
@@ -239,14 +243,16 @@ describe("doc trust · legacy route keeps the network dimension", () => {
 
   it("should keep the network grant when the trust route toggles only scripts", async () => {
     await withServer(async (ctx) => {
-      // 新接口先开联网：单文档 grant {scripts:false, network:true}。
+      // Open networking via the new API first: per-doc grant {scripts:false,
+      // network:true}.
       const granted = await postPermissions(ctx.port, ctx.token, { network: true });
       expect(granted.status).toBe(200);
       expect(await infoOf(ctx.port, ctx.token)).toMatchObject({
         permissions: { scripts: false, network: true },
       });
 
-      // 旧接口只碰脚本这一维：off = 脚本关，联网必须留在开档。
+      // The old API touches only the scripts dimension: off = scripts off, and the
+      // network grant must stay on.
       const off = await postTrust(ctx.port, ctx.token, "off");
       expect(off.status).toBe(200);
       expect(off.body).toMatchObject({ trust: "off" });
@@ -254,7 +260,7 @@ describe("doc trust · legacy route keeps the network dimension", () => {
         permissions: { scripts: false, network: true },
       });
 
-      // local = 脚本开，联网同样不许被收回。
+      // local = scripts on; the network grant likewise must not be revoked.
       const local = await postTrust(ctx.port, ctx.token, "local");
       expect(local.status).toBe(200);
       expect(local.body).toMatchObject({ trust: "local" });
@@ -265,7 +271,7 @@ describe("doc trust · legacy route keeps the network dimension", () => {
   });
 });
 
-describe("doc trust · SSE 与失效", () => {
+describe("doc trust · SSE and invalidation", () => {
   it("should publish doc.changed after a successful grant", async () => {
     await withServer(async (ctx) => {
       const sse = openSse(ctx.port, "/api/events", { Cookie: cookieOf(ctx.token) });
@@ -284,7 +290,8 @@ describe("doc trust · SSE 与失效", () => {
       await postTrust(ctx.port, ctx.token, "local");
       expect(await infoOf(ctx.port, ctx.token)).toMatchObject({ trust: "local" });
 
-      // 授权按路径记：字节变了授权保留（用户/agent 编辑文档不再掉档）。
+      // Grants key on the path: changed bytes keep the grant (edits by the user or an
+      // agent no longer drop the tier).
       writeFileSync(ctx.file, `${FOREIGN_WITH_SCRIPT}<!-- v2 -->`, "utf8");
 
       expect(await infoOf(ctx.port, ctx.token)).toMatchObject({ trust: "local" });
@@ -303,7 +310,8 @@ describe("doc trust · SSE 与失效", () => {
         body: JSON.stringify({ docId: "doc.html", visualId: "atelier-editorial" }),
       });
 
-      // 主题写进文件只换字节、不换路径：授权保留——这正是从 sha 键切到路径键要修的问题。
+      // A theme write changes bytes but not the path: the grant survives — exactly
+      // the bug switching from sha keys to path keys was meant to fix.
       expect(style.status).toBe(200);
       expect(await infoOf(ctx.port, ctx.token)).toMatchObject({ trust: "local" });
       expect(await cspOf(ctx.port, ctx.token)).toBe(LOCAL_CSP);

@@ -1,5 +1,6 @@
-// 这层管：原子写两道父目录复核之间的竞态窗口与 writeDocGrant 的并发合表；
-// 换链用假 fs 的 lstat 钩子注入，锁排他只信真 fs 的 open(wx)。
+// This layer: the race window between writeAtomic's two parent re-checks and the
+// concurrent writeDocGrant table merge; the retarget is injected through the fake fs
+// lstat hook, and lock exclusivity trusts only real fs open(wx).
 
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -32,11 +33,12 @@ const depsAt = (fake: ReturnType<typeof fakeFs>): ReturnType<typeof depsOf> => {
   return depsOf(fake.port, clock.clock, recordingSleep(clock).sleep);
 };
 
-describe("writeAtomic · 两次父目录复核之间的换链", () => {
+describe("writeAtomic · retargeting between the two parent re-checks", () => {
   it("should abort the landing when the parent is retargeted outside mid-write", async () => {
-    // 复核顺序：assertParentInside → removeStaleTmp → assertTargetNotLink → assertParentInside。
-    // removeStaleTmp 对旧 tmp 的 lstat 是两道复核之间唯一的 fs 面——借它把父目录换成外链，
-    // 第二道复核必须拦下，writeFileAtomic 不能发生。
+    // Re-check order: assertParentInside → removeStaleTmp → assertTargetNotLink → assertParentInside.
+    // removeStaleTmp's lstat on the old tmp is the only fs surface between the two
+    // re-checks — use it to swap the parent for an outside link; the second re-check
+    // must stop it and writeFileAtomic must not happen.
     const stale = tmpName(DEAD_PID, "a.html");
     const fake = fakeFs({ [DOC]: "old", [stale]: "half" });
     fake.state.dirs.add("/outside");
@@ -58,8 +60,9 @@ describe("writeAtomic · 两次父目录复核之间的换链", () => {
   });
 
   it("should not leak tmp or partially-written files after a refused landing", async () => {
-    // 拒绝发生在假 fs 的一步落盘之前：目录里除了原文件与（已回收的）旧 tmp 痕迹外，
-    // 不能多出任何 `.hr-tmp` / 数字后缀残留——真盘上这就是"半写文件"。
+    // The refusal happens before the fake fs's single landing step: besides the original
+    // file and the (already swept) old tmp trace, the directory must not gain any
+    // `.hr-tmp` / numeric-suffix residue — on a real disk that is the "half-written file".
     const fake = fakeFs({ [DOC]: "old" });
     fake.state.dirs.delete(WORKSPACE);
     fake.state.dirs.add("/elsewhere");
@@ -76,18 +79,20 @@ describe("writeAtomic · 两次父目录复核之间的换链", () => {
   });
 });
 
-describe("writeDocGrant · 并发合表", () => {
+describe("writeDocGrant · concurrent table merge", () => {
   it("should keep both grants when two writeDocGrant calls race on the shared table", async () => {
     await withWorkspace(async (dir) => {
       const workspace = await realDirOf(dir);
-      // resolveTarget 要目标存在：先落两个外来文档——授权按路径记，两篇各一条。
+      // resolveTarget requires the target to exist: land two foreign documents first —
+      // grants are recorded per path, one per document.
       await writeFile(join(workspace, "a.html"), "seed");
       await writeFile(join(workspace, "b.html"), "seed");
       const targetA = await resolveTarget({ workspace, file: "a.html" }, nodePatchDeps.fs);
       const targetB = await resolveTarget({ workspace, file: "b.html" }, nodePatchDeps.fs);
       const bytes = encodeUtf8("irrelevant");
 
-      // trust.lock 串行化读-改-写：两份授权都要落盘，而不是后者把整表覆盖回 {}。
+      // trust.lock serializes read-modify-write: both grants must land, instead of the
+      // later one overwriting the whole table back to {}.
       await Promise.all([
         writeDocGrant({ target: targetA, grant: { scripts: true, network: false } }, nodePatchDeps),
         writeDocGrant({ target: targetB, grant: { scripts: false, network: true } }, nodePatchDeps),

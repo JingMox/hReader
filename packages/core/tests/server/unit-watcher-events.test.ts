@@ -1,4 +1,6 @@
-// 这层管：`watcher.ts` 的事件归一化与边界——目录事件过滤、重复 add 去重、不可监听目录、注入源的空事件名。
+// This layer covers `watcher.ts`'s event normalization and edges — directory
+// event filtering, duplicate-add dedup, unwatchable directories, and empty
+// event names from injected sources.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,7 +12,7 @@ import { createWatcher, DEBOUNCE_MS, RECONCILE_MS } from "../../src/server/watch
 
 type OnEvent = (event: string, name: string | undefined) => void;
 
-/** 注入的事件源：attach 的回调收进 fires，用例手动派发；去抖走 vi 假时钟，与时序无关。 */
+/** Injected event source: attach's callbacks collect into fires and cases dispatch by hand; debounce runs on vi's fake clock, independent of timing. */
 const fakeSource = (): {
   readonly fires: OnEvent[];
   readonly watch: Parameters<typeof createWatcher>[1];
@@ -38,7 +40,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("createWatcher · 目录事件与重复订阅", () => {
+describe("createWatcher · directory events and duplicate subscriptions", () => {
   it("should ignore directory events and only report file changes", () => {
     withFakeTimers(() => {
       const { fires, watch } = fakeSource();
@@ -46,7 +48,8 @@ describe("createWatcher · 目录事件与重复订阅", () => {
       const watcher = createWatcher({ onFileChange: (path) => changes.push(path) }, watch);
       try {
         watcher.add("/tmp/dir", undefined);
-        // chokidar 对新建子目录报 addDir：目录事件不算"文件变了"。
+        // chokidar reports addDir for new subdirs: directory events do not count as
+        // "a file changed".
         fires[0]?.("addDir", "sub.d");
         vi.advanceTimersByTime(DEBOUNCE_MS * 4);
         expect(changes).toEqual([]);
@@ -62,7 +65,8 @@ describe("createWatcher · 目录事件与重复订阅", () => {
 
   it("should dedupe repeated add() calls for the same dir+file", () => {
     withFakeTimers(() => {
-      // "同一 dir+file 只挂一个句柄 + 事件只报一次"，与时序无关、coverage 负载下不抖。
+      // "one handle per dir+file + each event reported once" — timing-independent
+      // and stable under coverage load.
       const changes: string[] = [];
       const { fires, watch } = fakeSource();
       const watcher = createWatcher({ onFileChange: (path) => changes.push(path) }, watch);
@@ -81,14 +85,14 @@ describe("createWatcher · 目录事件与重复订阅", () => {
   });
 });
 
-describe("createWatcher · 挂载盲窗 reconcile", () => {
-  /** 带 `ready` 上报的事件源句柄：chokidar 'ready' 的抽象，注入源按同样契约给。 */
+describe("createWatcher · mount blind-window reconcile", () => {
+  /** An event-source handle that reports `ready`: the abstraction of chokidar's 'ready', provided by the injected source under the same contract. */
   interface ReadyHandle {
     readonly close: () => void;
     readonly ready: (handler: () => void) => void;
   }
 
-  /** 复刻 chokidar "就绪前的事件看不见"的挂载盲窗：事件在 ready 之前一律不派发。 */
+  /** Replicate chokidar's mount blind window, "events before ready are unseen": no event is dispatched before ready. */
   const readySource = (): {
     readonly readies: (() => void)[];
     readonly fires: OnEvent[];
@@ -125,13 +129,16 @@ describe("createWatcher · 挂载盲窗 reconcile", () => {
       );
       try {
         watcher.add("/tmp/dir", "a.html");
-        // 盲窗里事件源看不见写：心跳按节拍把被盯文件送下去做内容比对（带探针标记）。
+        // The source cannot see writes inside the blind window: the heartbeat feeds
+        // the watched file down for content comparison on each beat (with a
+        // probe marker).
         vi.advanceTimersByTime(RECONCILE_MS * 2 + 50);
         expect(seen.length).toBeGreaterThanOrEqual(2);
         expect(
           seen.every((entry) => entry.probe === true && entry.path === join("/tmp/dir", "a.html")),
         ).toBe(true);
-        // 真事件到手 = 盲窗已结束：心跳停，之后只剩去抖出来的真投递。
+        // A real event arriving = the blind window is over: the heartbeat stops and
+        // only debounced real deliveries remain.
         fires[0]?.("change", "a.html");
         vi.advanceTimersByTime(DEBOUNCE_MS * 2);
         expect(seen.at(-1)).toEqual({ path: join("/tmp/dir", "a.html"), probe: undefined });
@@ -155,7 +162,8 @@ describe("createWatcher · 挂载盲窗 reconcile", () => {
         const beforeReady = changes.length;
         expect(beforeReady).toBeGreaterThanOrEqual(1);
         for (const ready of readies) ready();
-        // ready 落定补最后一跳，然后心跳永久停：再走多少拍都不再投递。
+        // Once ready settles, one final beat lands, then the heartbeat stops for
+        // good: no further beats deliver anything.
         expect(changes).toHaveLength(beforeReady + 1);
         vi.advanceTimersByTime(RECONCILE_MS * 4);
         expect(changes).toHaveLength(beforeReady + 1);
@@ -171,9 +179,12 @@ describe("createWatcher · 挂载盲窗 reconcile", () => {
     const watcher = createWatcher({ onFileChange: (path) => changes.push(path) }, watch);
     try {
       watcher.add("/tmp/dir", "a.html");
-      // 盲窗里落下的外部写 chokidar 看不见：事件根本不来，只能靠就绪时的重读兜底。
-      // patch→add 相邻的场景：同一路径的写紧跟着挂监听——ready 时的 reconcile
-      // 必须照样送达 onFileChange，"算不算改"由下游字节 sha 判定。
+      // An external write inside the blind window is invisible to chokidar: no
+      // event ever comes, so the ready-time re-read is the only backstop. In
+      // the adjacent patch→add scenario (a write on the same path right before
+      // the watch attaches), the ready-time reconcile must still deliver
+      // onFileChange, and "did it change" is judged downstream by the byte
+      // sha.
       for (const ready of readies) ready();
       expect(changes).toEqual([join("/tmp/dir", "a.html")]);
     } finally {
@@ -205,9 +216,10 @@ describe("createWatcher · 挂载盲窗 reconcile", () => {
   });
 });
 
-describe("createWatcher · 边界输入", () => {
+describe("createWatcher · boundary inputs", () => {
   it("should survive an unwatchable directory without crashing", () => {
-    // 这条留真 chokidar：注入源复刻不了"watch() 当场抛或异步 error"两种失败形态。
+    // This one keeps real chokidar: an injected source cannot replicate the two
+    // failure shapes — "watch() throws on the spot" and "async error".
     const dir = mkdtempSync(join(tmpdir(), "hr-watch-"));
     const changes: string[] = [];
     const watcher = createWatcher({ onFileChange: (path) => changes.push(path) });

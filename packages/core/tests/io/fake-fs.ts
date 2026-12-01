@@ -1,5 +1,6 @@
-// 这层管：假 FileSystem（内存文件/目录/链接 + 故障注入 + 一次性钩子）；不碰真盘。
-// 与 harness.ts 分开只是为了让"测试辅助"各自不超过 300 行；用法仍是 `import ... from "./harness"`。
+// This layer: a fake FileSystem (in-memory files/dirs/links + fault injection + one-shot
+// hooks); it never touches the real disk. Kept apart from harness.ts only so each "test
+// helper" stays under 300 lines; usage is still `import ... from "./harness"`.
 
 import type { Clock, FileSystem, OpenFile, PatchDeps } from "../../src/io/ports";
 
@@ -22,7 +23,7 @@ export interface FakeState {
   readonly files: Map<string, Uint8Array>;
   readonly dirs: Set<string>;
   readonly mtimes: Map<string, number>;
-  /** 假符号链接：路径 → 目标；`lstat` 判 link，`realpath` 按链解析。 */
+  /** Fake symlinks: path → target; `lstat` reports link, `realpath` resolves the chain. */
   readonly links: Map<string, string>;
   readonly hooks: Hook[];
   readonly seededAt: number;
@@ -46,7 +47,7 @@ export interface FakeFs {
   readonly port: FileSystem;
   readonly state: FakeState;
   fail: (method: FsMethod, error: unknown, match?: (path: string) => boolean) => void;
-  /** 一次性副作用：在方法成功执行后触发，用来构造"读完之后文件被换掉"这类竞态。 */
+  /** One-shot side effect: fires after the method succeeds, to build races like "the file was swapped after the read". */
   once: (method: FsMethod, match: (path: string) => boolean, run: (path: string) => void) => void;
   textAt: (path: string) => string;
 }
@@ -204,7 +205,8 @@ const writeMethodsOf = (
     state.mtimes.set(path, state.seededAt);
     return Promise.resolve();
   },
-  // 假 fs 的一步写天然"原子"：tmp/rename 的细节是真实实现（write-file-atomic）自己的事。
+  // The fake fs's single-step write is inherently "atomic": the tmp/rename details are the
+  // real implementation's (write-file-atomic) own business.
   writeFileAtomic: (path, data) => {
     guard(state, "writeFileAtomic", path);
     state.files.set(path, new Uint8Array(data));

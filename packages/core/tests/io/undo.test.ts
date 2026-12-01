@@ -1,4 +1,5 @@
-// 这层管：undo 的错误分支与"历史/快照工具"的读目录、裁剪、排序细节（假 fs 精确控错）。
+// This layer: undo's error branches plus the "history/snapshot tools" directory reads,
+// pruning, and ordering details (the fake fs controls errors precisely).
 
 import { describe, expect, it } from "vitest";
 
@@ -29,7 +30,7 @@ const DOC = `${WS}/a.html`;
 const HISTORY = `${WS}/.hreader/history/${sha1Of("a.html")}`;
 const LOCK = `${WS}/.hreader/locks/${sha1Of("a.html")}.lock`;
 
-/** 快照名带内容 sha 前缀，undo 前自证没被截断。 */
+/** Snapshot names carry a content-sha prefix, proving they were not truncated before undo. */
 const snapName = (data: string, seq: number, at = "2026-01-02T03:04:05.006Z"): string =>
   `${HISTORY}/${sha256Of(encodeUtf8(data)).slice(0, 16)}-${at}-${String(seq)}.html`;
 const SNAPSHOT = snapName("orig", 1);
@@ -42,7 +43,7 @@ const depsFor = (fake: FakeFs): ReturnType<typeof depsOf> => {
 const undoAt = (fake: FakeFs): Promise<unknown> =>
   undoPatch({ workspace: WS, file: "a.html" }, depsFor(fake));
 
-describe("undoPatch · 还原", () => {
+describe("undoPatch · restore", () => {
   it("should restore the snapshot bytes, delete it and report the sha", async () => {
     const fake = fakeFs({ [DOC]: "now", [SNAPSHOT]: "orig" });
     const result = await undoAt(fake);
@@ -71,7 +72,7 @@ describe("undoPatch · 还原", () => {
   });
 });
 
-describe("undoPatch · 失败时原文件不动", () => {
+describe("undoPatch · original file untouched on failure", () => {
   it("should keep the file when the restore write fails", async () => {
     const fake = fakeFs({ [DOC]: "now", [SNAPSHOT]: "orig" });
     fake.fail("writeFileAtomic", systemError("EXDEV"));
@@ -91,7 +92,7 @@ describe("undoPatch · 失败时原文件不动", () => {
   });
 });
 
-describe("undoPatch · 失败时原文件不动（续）", () => {
+describe("undoPatch · original file untouched on failure (cont.)", () => {
   it("should refuse a snapshot whose bytes no longer match its name", async () => {
     const fake = fakeFs({ [DOC]: "now", [SNAPSHOT]: "tampered" });
 
@@ -120,7 +121,7 @@ describe("undoPatch · 失败时原文件不动（续）", () => {
   });
 });
 
-describe("history · 工具层细节", () => {
+describe("history · tool-layer details", () => {
   it("should order snapshots by sequence number, not by raw string", async () => {
     const fake = fakeFs({
       [DOC]: "x",
@@ -152,7 +153,7 @@ describe("history · 工具层细节", () => {
   });
 });
 
-describe("history · 工具层细节（续）", () => {
+describe("history · tool-layer details (cont.)", () => {
   it("should prune the oldest and fail loudly when a snapshot cannot be deleted", async () => {
     const seed: Record<string, string> = { [DOC]: "x" };
     for (let seq = 1; seq <= HISTORY_LIMIT + 2; seq += 1) {
@@ -170,7 +171,7 @@ describe("history · 工具层细节（续）", () => {
   });
 });
 
-describe("history · 工具层细节（尾）", () => {
+describe("history · tool-layer details (final)", () => {
   it("should increment the sequence within the same millisecond and wrap write errors", async () => {
     const fake = fakeFs({ [DOC]: "x" });
     const deps = depsFor(fake);

@@ -1,4 +1,6 @@
-// 这层管：原子写编排的失败矩阵（落盘调用失败、原文件不动、cause 保留）与两类遗留 tmp 识别；用假 fs 精确控错。
+// This layer: the atomic-write orchestration failure matrix (landing call fails, original
+// file untouched, cause preserved) and the two kinds of leftover-tmp recognition; the fake
+// fs controls errors precisely.
 
 import { describe, expect, it } from "vitest";
 
@@ -44,7 +46,7 @@ const failureOf = async (run: () => Promise<unknown>): Promise<{ code: string; c
   return { code: "no_throw", cause: "no_cause" };
 };
 
-describe("writeAtomic · 成功与落盘失败", () => {
+describe("writeAtomic · success and landing failure", () => {
   it("should delegate the landing to the port and sweep dead-pid tmp first", async () => {
     const dead = tmpName(DEAD_PID, "a.html");
     const fake = fakeFs({ [DOC]: "old", [dead]: "half" });
@@ -67,7 +69,7 @@ describe("writeAtomic · 成功与落盘失败", () => {
   });
 });
 
-describe("writeAtomic · 前置步骤失败", () => {
+describe("writeAtomic · pre-landing step failure", () => {
   it("should refuse to write through a parent that left the workspace", async () => {
     const fake = fakeFs({ [DOC]: "old" });
     fake.state.dirs.delete("/ws");
@@ -90,9 +92,10 @@ describe("writeAtomic · 前置步骤失败", () => {
   });
 });
 
-describe("writeAtomic · 只读目标", () => {
+describe("writeAtomic · read-only target", () => {
   it("should refuse to rewrite a file whose owner write bit is off", async () => {
-    // tmp + rename 会绕过目标自己的权限位：444 的文件照样被改写，用户以为设了只读就安全。
+    // tmp + rename would bypass the target's own permission bits: a 444 file would still
+    // be rewritten, while the user thinks setting read-only keeps it safe.
     const fake = fakeFs({ [DOC]: "old" });
     const deps = depsAt(fake);
     const readonlyDeps = {
@@ -121,7 +124,7 @@ describe("writeAtomic · 只读目标", () => {
   });
 });
 
-describe("removeStaleTmp · 旧版 .hr-tmp 只动自己且已死的", () => {
+describe("removeStaleTmp · legacy .hr-tmp sweeps only its own dead ones", () => {
   it("should delete a dead-pid tmp and keep foreign or live files", async () => {
     const dead = tmpName(DEAD_PID, "a.html");
     const live = tmpName(process.pid, "a.html");
@@ -154,7 +157,7 @@ describe("removeStaleTmp · 旧版 .hr-tmp 只动自己且已死的", () => {
   });
 });
 
-describe("removeStaleTmp · write-file-atomic 的数字残留", () => {
+describe("removeStaleTmp · write-file-atomic numeric residue", () => {
   it("should sweep an aged same-name residue but keep fresh or look-alike files", async () => {
     const aged = "/ws/a.html.1234567";
     const fresh = "/ws/a.html.7654321";
@@ -176,7 +179,8 @@ describe("removeStaleTmp · write-file-atomic 的数字残留", () => {
 
     expect(fake.state.files.has(aged)).toBe(false);
     expect(fake.state.files.has(fresh)).toBe(true);
-    // 数字不足 6 位的不算 tmp；别的目标的残留只在该目标写入时才回收。
+    // Fewer than 6 digits does not count as tmp; another target's residue is only swept
+    // when that target is written.
     expect(fake.state.files.has(lookalike)).toBe(true);
     expect(fake.state.files.has(other)).toBe(true);
   });
@@ -188,9 +192,10 @@ describe("removeStaleTmp · write-file-atomic 的数字残留", () => {
   });
 });
 
-describe("removeStaleTmp · 删不动不致命", () => {
+describe("removeStaleTmp · an undeletable tmp is not fatal", () => {
   it("should keep sweeping when one tmp cannot be deleted", async () => {
-    // 清扫是顺手活：一个残留删不掉不能把整个写流程弄死。
+    // Sweeping is best-effort: one residue that cannot be deleted must not kill the
+    // whole write flow.
     const dead = tmpName(DEAD_PID, "a.html");
     const other = tmpName(DEAD_PID, "b.html");
     const fake = fakeFs({ "/ws/a.html": "x", [dead]: "half", [other]: "half" });
@@ -203,7 +208,7 @@ describe("removeStaleTmp · 删不动不致命", () => {
   });
 });
 
-describe("writeAtomic · 父目录与落盘目标的安全复核", () => {
+describe("writeAtomic · safety re-checks of parent and landing target", () => {
   it("should refuse when the parent realpath leaves the workspace", async () => {
     const fake = fakeFs({ "/outside/a.html": "keep", "/ws/a.html": "old" });
     fake.state.dirs.add("/outside");

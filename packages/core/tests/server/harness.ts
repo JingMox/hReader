@@ -1,8 +1,11 @@
-// 这层管：服务器测试装置——真 `startServer` + 真 socket（`node:net` 原文）+ 真子进程外的 HTTP 客户端。
+// Server test rig — a real `startServer`, real sockets (raw `node:net`), and an
+// HTTP client that lives outside any child process.
 //
-// 规矩：每个 socket 都有硬超时（挂住比失败更糟）；服务器一律 `finally` 关闭并删掉临时 home/workspace。
+// Rules: every socket gets a hard timeout (a hang is worse than a failure);
+// every server is closed in `finally` and its temp home/workspace deleted.
 //
-// SSE 等待的两个入口分工（`waitFor` 帧数 / `waitForEvent` 事件名）：见 `./sse-client`。
+// The two SSE-wait entries (`waitFor` frame counts / `waitForEvent` event
+// names) are split in `./sse-client`.
 
 import { connect, type Socket } from "node:net";
 import { request as httpRequest } from "node:http";
@@ -86,10 +89,10 @@ export const defaultSeed = (workspace: string): void => {
   writeFileSync(join(workspace, "other.html"), DOC, "utf8");
 };
 
-/** HTTP 请求硬超时：必须 < vitest 默认 5000ms，否则断言文本出不来，vitest 先报 `Test timed out`。 */
+/** Hard timeout for HTTP requests: must stay below vitest's 5000ms default, or vitest reports `Test timed out` before the assertion text can print. */
 const HTTP_DEADLINE_MS = 4000;
 
-/** 原文请求：写到 `until` 出现（或 socket 关闭）为止，带硬超时。 */
+/** Raw request: writes until `until` appears (or the socket closes), with a hard timeout. */
 export const rawExchange = (
   port: number,
   text: string,
@@ -195,7 +198,8 @@ export const docPageOf = async (
   return httpCall(port, { path: location });
 };
 
-// SSE 连接拆在同目录 `sse-client.ts`（文件长度门禁），对外仍从 harness 取，保持既有调用点不变。
+// SSE connections live in the sibling `sse-client.ts` (file-length gate); callers
+// still import them from harness, so existing call sites stay unchanged.
 export { openSse, SSE_DEADLINE_MS, type SseFrame } from "./sse-client";
 
 export const cookieOf = (token: string): string => `hr=${token}`;

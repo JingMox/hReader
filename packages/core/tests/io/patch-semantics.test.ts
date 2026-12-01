@@ -1,5 +1,7 @@
-// 这层管：patch 的落盘语义——源码区间拼接、changed 按写盘字节、undo 哈希自证、锁接管与 tmp pid。
-// 实现未落地时这些用例是红的——红是返工清单，不许改断言迁就实现。
+// This layer: patch's landing semantics — source-interval splicing, `changed` keyed on
+// the written bytes, undo hash self-proof, lock takeover and tmp pids. These cases were
+// red before the implementation landed — red is the rework list; assertions must not be
+// bent to fit the implementation.
 
 import { join } from "node:path";
 
@@ -29,7 +31,7 @@ import {
 
 const deps = nodePatchDeps;
 
-/** CRLF + 单引号 + 实体 + BOM：整篇重排会在这些地方留下可检测的痕迹。 */
+/** CRLF + single quotes + entities + BOM: a whole-document reformat leaves detectable traces in exactly these spots. */
 const SPLICE_DOC = [
   "\uFEFF<!DOCTYPE html>",
   "<html lang='zh-CN'><head>",
@@ -46,7 +48,7 @@ const SPLICE_DOC = [
 const p1Start = (html: string): number => html.indexOf("<p data-hr-id='p1'");
 const p1End = (html: string): number => html.indexOf("</p>", p1Start(html)) + "</p>".length;
 
-describe("patch · 只改目标源码区间", () => {
+describe("patch · only the target source interval changes", () => {
   it("should keep CRLF, single quotes, entities and the BOM byte-identical outside the target", async () => {
     await withWorkspace(async (dir) => {
       const file = join(dir, DOC_FILE);
@@ -73,7 +75,7 @@ describe("patch · 只改目标源码区间", () => {
   });
 });
 
-describe("patch · 只改目标源码区间（续）", () => {
+describe("patch · only the target source interval changes (cont.)", () => {
   it("should remove exactly the target interval when deleting", async () => {
     await withWorkspace(async (dir) => {
       const file = join(dir, DOC_FILE);
@@ -92,9 +94,9 @@ describe("patch · 只改目标源码区间（续）", () => {
   });
 });
 
-// 幂等按"剥 ID 后的内容"判定，
-// 内容等价时直接返回原字节（不重注入 ID、changed:false、不留历史）。
-describe("patch · 内容等价即原字节返回", () => {
+// Idempotence is judged on "content after stripping ids": when content is equivalent,
+// return the original bytes directly (no id re-injection, changed:false, no history).
+describe("patch · equal content returns the original bytes", () => {
   it("should keep the original bytes and history when only the entity spelling differs", async () => {
     await withWorkspace(async (dir) => {
       const file = join(dir, DOC_FILE);
@@ -117,7 +119,7 @@ describe("patch · 内容等价即原字节返回", () => {
   });
 });
 
-describe("undo · 快照哈希自证", () => {
+describe("undo · snapshot hash self-proof", () => {
   it("should name the snapshot with the sha256-16 prefix of the original bytes", async () => {
     await withWorkspace(async (dir) => {
       const file = join(dir, DOC_FILE);
@@ -179,7 +181,7 @@ const patchOnFake = (fake: ReturnType<typeof fakeFs>): ReturnType<typeof patchFi
     { lockTimeoutMs: 0 },
   );
 
-describe("patch · 锁接管条件", () => {
+describe("patch · lock takeover conditions", () => {
   it("should not take over a lock whose pid is alive but 90s old", async () => {
     const fake = fakeFs({
       [DOC]: '<article data-hr-id="root"><p data-hr-id="p1">a</p></article>',
@@ -207,7 +209,7 @@ describe("patch · 锁接管条件", () => {
   });
 });
 
-describe("patch · tmp 只清死进程", () => {
+describe("patch · tmp only swept for dead processes", () => {
   it("should keep a live pid tmp and delete a dead pid tmp", async () => {
     const live = `${WS}/.hr-tmp.${String(process.pid)}.live.post.html`;
     const dead = `${WS}/.hr-tmp.${String(DEAD_PID)}.dead.post.html`;

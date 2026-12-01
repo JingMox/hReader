@@ -1,4 +1,6 @@
-// 这层管：并发写——20 路同文档不丢写、revision 严格单调；跨文档互不阻塞；占锁 5s → 503 busy。
+// This layer covers concurrent writes — 20 writers on one document lose no
+// writes and keep revisions strictly monotonic; cross-document writes never
+// block each other; a 5s held lock → 503 busy.
 
 import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
@@ -9,8 +11,10 @@ import { describe, expect, it } from "vitest";
 import { httpCall, withServer } from "./harness";
 import { withPost } from "./wire";
 
-// 追加的行内片段：目标是 <p>（hr-d），块级子节点会被内容模型校验拒掉；
-// 这里只关心“并发写不丢”，用行内元素同样能落地字节。
+// The appended fragment is inline: the target is a <p> (hr-d), and block-level
+// children would be rejected by content-model validation; all this file cares
+// about is "concurrent writes aren't lost", and inline elements land bytes just
+// as well.
 const appendBody = (docId: string, text: string): string =>
   JSON.stringify({ docId, action: "append", targetId: "hr-d", fragment: `<b>${text}</b>` });
 
@@ -36,7 +40,7 @@ const post = async (
   };
 };
 
-describe("concurrency · 同文档", () => {
+describe("concurrency · same document", () => {
   it("should serialize 20 parallel patches: no lost write, unique monotonic revisions", async () => {
     await withServer(async (ctx) => {
       const results = await Promise.all(
@@ -77,7 +81,7 @@ describe("concurrency · 同文档", () => {
   });
 });
 
-describe("concurrency · 跨文档", () => {
+describe("concurrency · cross-document", () => {
   it("should patch another document while a doc lock is held (locks are per-document)", async () => {
     await withServer(async (ctx) => {
       const lockDir = join(ctx.workspace, ".hreader", "locks");
@@ -109,7 +113,7 @@ describe("concurrency · 跨文档", () => {
   });
 });
 
-describe("concurrency · 锁", () => {
+describe("concurrency · lock", () => {
   it("should answer 503 busy when another live process holds the doc lock", async () => {
     await withServer(async (ctx) => {
       const lockDir = join(ctx.workspace, ".hreader", "locks");

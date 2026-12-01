@@ -1,4 +1,4 @@
-// 这层管：从真实 CLI 入口（args/run）打到的分支。
+// This layer covers the branches reached through the real CLI entry (args/run).
 
 import { createServer } from "node:http";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
@@ -20,8 +20,9 @@ const tmp = (prefix: string): string => {
   return dir;
 };
 
-describe("cli/args · --allow-host 列表", () => {
-  // `tokens.ts` 的 VALUE_FLAGS 已补 `--allow-host`，正例转正。
+describe("cli/args · --allow-host list", () => {
+  // `tokens.ts`'s VALUE_FLAGS now includes `--allow-host`, so the positive case
+  // passes.
   it("should accept --allow-host from the real CLI entry", () => {
     const parsed = parseArgs(
       ["serve", "doc.html", "--port", "6100", "--allow-host", "a.example"],
@@ -41,7 +42,7 @@ describe("cli/args · --allow-host 列表", () => {
   });
 });
 
-describe("cli/run · 缺省 stop 的 serve 臂", () => {
+describe("cli/run · serve arm without an explicit stop", () => {
   it("should use the never stub and fail fast when the port is taken", async () => {
     const port = await (async () => {
       const srv = createServer();
@@ -63,12 +64,13 @@ describe("cli/run · 缺省 stop 的 serve 臂", () => {
         out.push(text);
       },
       stderr: () => {
-        // 端口占用只写 stderr，这里不关心内容。
+        // A busy port only writes to stderr; the contents do not matter here.
       },
       readStdin: () => Promise.resolve(Buffer.alloc(0)),
       debug: false,
       launchParentPid: process.ppid,
-      // 沙箱 home：这条跑真 `serve`，默认落 `homedir()` 会碰真实 `~/.hreader`。
+      // Sandboxed home: this runs a real `serve`, and defaulting to `homedir()` would
+      // touch the real `~/.hreader`.
       home: tmp("hr-run-home-"),
     });
 
@@ -77,7 +79,7 @@ describe("cli/run · 缺省 stop 的 serve 臂", () => {
   }, 10_000);
 });
 
-describe("event-ring · payload 没有 type 字符串", () => {
+describe("event-ring · payload without a type string", () => {
   it("should fall back to an empty type instead of throwing", () => {
     const ring = createEventRing(2);
     ring.push("x", { type: 42 });

@@ -1,4 +1,5 @@
-// 这层管：手写 HTTP 原文的拼装（避免每个用例里散落超长模板串，也统一 Host 头）。
+// Assembly of handwritten raw HTTP (keeps overlong template strings out of
+// each case, and unifies the Host header).
 
 export interface RawRequest {
   readonly method: string;

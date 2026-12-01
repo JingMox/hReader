@@ -1,5 +1,7 @@
-// 这层管：外来文档的换主题口径——`/api/style` 放行（只写 `<style id="hr-theme">` 区间），
-// patch/批注对外来文档继续 422 且零写盘；undo 不加闸，样式快照照样能退回原字节。
+// This layer covers theme switching for foreign docs — `/api/style` is allowed
+// (it only writes inside the `<style id="hr-theme">` region); patch/annotation
+// on a foreign doc still 422 with zero disk writes; undo is ungated, so the
+// style snapshot can still step back to the original bytes.
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -47,7 +49,8 @@ describe("foreign doc · /api/style", () => {
       const html = readFileSync(ctx.file, "utf8");
       expect(html).toContain('<style id="hr-theme">');
       expect(html).toContain("--hr-bg: #faf8f5");
-      // 主题块之外的字节原样：正文与脚本一个字都没动。
+      // Bytes outside the theme block are untouched: not a single char of the text or
+      // script moved.
       expect(html).toContain('<div class="app">外来内容<script>go()</script></div>');
     }, foreignSeed);
   });
@@ -60,7 +63,8 @@ describe("foreign doc · /api/style", () => {
       expect(readFileSync(ctx.file, "utf8")).toContain("--hr-bg: #0a0d14");
 
       expect((await undo(ctx)).status).toBe(200);
-      // 第一次 undo 退回上一套主题的字节，第二次才回到原文。
+      // The first undo steps back to the previous theme's bytes; the second returns
+      // to the original document.
       expect(readFileSync(ctx.file, "utf8")).toContain("--hr-bg: #faf8f5");
       expect(readFileSync(ctx.file)).not.toEqual(original);
       expect((await undo(ctx)).status).toBe(200);
@@ -133,8 +137,10 @@ describe("foreign doc · /api/style", () => {
 
         expect(response.status).toBe(200);
         const html = readFileSync(ctx.file, "utf8");
-        // BOM 先于 doctype 时 `replaceTheme` 按既有口径在 prologue 后补一个合成 head；
-        // 原文件的 BOM、doctype 与块外 CRLF 仍逐字节保留（块内换行来自主题 CSS 本身）。
+        // When the BOM precedes the doctype, `replaceTheme` (per existing convention)
+        // inserts a synthesized head after the prologue; the original BOM, doctype,
+        // and out-of-block CRLFs stay byte-for-byte (in-block newlines come from
+        // the theme CSS itself).
         expect(html.startsWith("\ufeff<!doctype html>")).toBe(true);
         expect(html).toContain(
           "</style></head>\r\n<html><head><title>b</title></head>\r\n<body><p>带 BOM 的外来页</p></body></html>\r\n",
@@ -159,7 +165,7 @@ describe("foreign doc · /api/style", () => {
   });
 });
 
-describe("foreign doc · 内容写依旧全拒", () => {
+describe("foreign doc · content writes still all rejected", () => {
   it("should reject patch, fragment annotation and annotation-add with 422 and zero writes", async () => {
     await withServer(async (ctx) => {
       const before = readFileSync(ctx.file);

@@ -1,4 +1,6 @@
-// 这层管：陈旧 daemon 判定——死 pid 只删记录不阻断、活持有者仍拒绝、`isAlive` 注入的边界值不崩。
+// This layer covers stale-daemon detection — a dead pid deletes the record
+// without blocking, a live holder still refuses, and injected `isAlive`
+// boundary values do not crash.
 
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type RequestListener } from "node:http";
@@ -48,7 +50,7 @@ const listenOn = async (
   };
 };
 
-describe("staleDaemonOf · isAlive 注入的边界", () => {
+describe("staleDaemonOf · injected isAlive boundaries", () => {
   const info = (pid: number): { port: number; token: string; pid: number; workspace: string } => ({
     port: 6001,
     token: "t".repeat(32),
@@ -69,7 +71,7 @@ describe("staleDaemonOf · isAlive 注入的边界", () => {
   });
 });
 
-describe("ensureNoDaemon · 陈旧记录", () => {
+describe("ensureNoDaemon · stale record", () => {
   it("should delete a dead holder's record, log once, and start normally", async () => {
     const workspace = tmp("hr-stale-ws-");
     seedDoc(workspace);
@@ -98,12 +100,13 @@ describe("ensureNoDaemon · 陈旧记录", () => {
   });
 });
 
-describe("ensureNoDaemon · 活持有者", () => {
+describe("ensureNoDaemon · live holder", () => {
   it("should refuse with daemon_already_running when /healthz names the recorded pid", async () => {
     const workspace = tmp("hr-alive-ws-");
     seedDoc(workspace);
     const home = tmp("hr-alive-home-");
-    // 身份探测问的就是 `/healthz`：它回同一 pid，才证明“端口上确实是这份记录里的 daemon”。
+    // The identity probe asks `/healthz`: only a matching pid proves "the daemon
+    // this record describes really is on that port".
     const live = await listenOn((_req, res) => {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ pid: process.pid }));
@@ -130,13 +133,14 @@ describe("ensureNoDaemon · 活持有者", () => {
   });
 });
 
-describe("ensureNoDaemon · 端口被占但不是 daemon", () => {
+describe("ensureNoDaemon · port busy but not a daemon", () => {
   it("should report port_in_use when the port answers but not as our daemon", async () => {
     const workspace = tmp("hr-unknown-ws-");
     seedDoc(workspace);
     const home = tmp("hr-unknown-home-");
-    // 裸 TCP 监听：连得上、不应答 `/healthz`。探不到身份 ⇒ 不能断言“是我们的 daemon 还活着”，
-    // 按占用报（后手是换 `--port`），也不许删掉记录。
+    // A bare TCP listener: connectable, but never answers `/healthz`. No identity
+    // ⇒ cannot claim "our daemon is still alive"; report it as a busy port (the
+    // remedy is another `--port`), and the record must not be deleted.
     const silent = await listenOn();
 
     try {
@@ -159,12 +163,14 @@ describe("ensureNoDaemon · 端口被占但不是 daemon", () => {
   });
 });
 
-describe("ensureNoDaemon · 端口上不是我们", () => {
+describe("ensureNoDaemon · port held by something else", () => {
   it("should drop the record and start when /healthz names another pid", async () => {
     const workspace = tmp("hr-foreign-ws-");
     seedDoc(workspace);
     const home = tmp("hr-foreign-home-");
-    // 记录里的 pid 被无关进程复用了：`/healthz` 能答但不是这一个 pid ⇒ 旧记录已作废（kill -9 的残骸、别的工具写的同名文件）。
+    // The recorded pid got reused by an unrelated process: `/healthz` answers but
+    // not with this pid ⇒ the old record is void (kill -9 debris, or a same-named
+    // file written by another tool).
     const foreign = await listenOn((_req, res) => {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ pid: 1 }));
@@ -182,7 +188,8 @@ describe("ensureNoDaemon · 端口上不是我们", () => {
     );
     try {
       expect(server.port).toBeGreaterThan(0);
-      // 旧记录被删掉（新的那份由本次启动自己写，端口是新绑的那个，不是 foreign.port）。
+      // The old record is deleted (the new one is written by this very start, bound
+      // to the new port, not foreign.port).
       expect((await readDaemonOf(home, nodePatchDeps))?.port).toBe(server.port);
       expect(rows.join("")).toContain(`127.0.0.1:${String(foreign.port)} 上不是 hReader`);
     } finally {
@@ -192,7 +199,7 @@ describe("ensureNoDaemon · 端口上不是我们", () => {
   });
 });
 
-describe("ensureNoDaemon · 残骸", () => {
+describe("ensureNoDaemon · leftovers", () => {
   it("should treat an alive pid with a silent port as a crash remnant and start", async () => {
     const workspace = tmp("hr-remnant-ws-");
     seedDoc(workspace);

@@ -1,6 +1,7 @@
-// 这层管：测试用的 HTML 语料（完整文档 + 真实结构文章）；不含断言、不碰 fs。
+// This layer: the HTML corpus for tests (a full document + a realistic-structured
+// article); no assertions, no fs access.
 
-/** 完整文档：realpath/原子写/undo 都要按真实文件形态跑，片段形态另有用例覆盖。 */
+/** Full document: realpath/atomic-write/undo all run on the real file shape; the fragment shape is covered by other cases. */
 export const ARTICLE_DOC = [
   '<!DOCTYPE html><html lang="zh-CN"><head>',
   '<meta charset="utf-8">',
@@ -15,7 +16,7 @@ export const ARTICLE_DOC = [
   "</body></html>",
 ].join("\n");
 
-/** 仿真实文章：组件 div、header、多段；`readNode` 的既有夹具形态。 */
+/** Realistic article: component div, header, multiple paragraphs; the established fixture shape for `readNode`. */
 export const CORPUS_DOC = [
   '<article data-hr-id="root" class="post" data-site="hr">',
   '<header data-hr-id="head"><h1 data-hr-id="title">标题</h1></header>',
@@ -25,5 +26,5 @@ export const CORPUS_DOC = [
   "</article>",
 ].join("\n");
 
-/** 目标相对 workspace：所有 io 用例用同一个入口名，方便断言 history/锁的键。 */
+/** Target relative to workspace: all io cases use the same entry name so history/lock keys are easy to assert. */
 export const DOC_FILE = "post.html";

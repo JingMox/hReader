@@ -1,4 +1,5 @@
-// 这层管：分层门禁的可执行版——门面导出面、纯层不 import io/node:*、只有 node-fs 碰 node:fs。
+// This layer: the executable form of the layering gates — the facade export surface, the
+// pure layer importing no io/node:*, and only node-fs touching node:fs.
 
 import { join } from "node:path";
 import { readdir, readFile, stat } from "node:fs/promises";
@@ -30,10 +31,11 @@ const importsIn = async (path: string): Promise<string[]> => {
 const relevant = (specifier: string): boolean =>
   specifier.startsWith("node:") || /(^|\/)io(\/|$)/u.test(specifier) || specifier === "../io";
 
-describe("门面导出面", () => {
+describe("facade export surface", () => {
   it("should expose exactly the io orchestrator surface", () => {
-    // 同一公开面的第二处拼写在 `packages/core/tests/entry-points.test.ts`（根 barrel 的精确集）：
-    // 往 io 门面加导出时两处都要动，否则只有这一半会红。
+    // The second spelling of the same public surface is in
+    // `packages/core/tests/entry-points.test.ts` (the exact set of the root barrel):
+    // adding an export to the io facade means changing both, or only this half goes red.
     expect(Object.keys(ioFacade).sort()).toEqual([
       "DENIED",
       "META_REL",
@@ -83,7 +85,7 @@ describe("门面导出面", () => {
   });
 });
 
-describe("纯层隔离", () => {
+describe("pure-layer isolation", () => {
   it("should keep ops/patch-node free of fs and io imports", async () => {
     const files = await walk(PURE_DIR);
     const offenders: string[] = [];
@@ -105,7 +107,7 @@ describe("纯层隔离", () => {
         offenders.push(file.slice(SRC.length + 1));
       }
     }
-    // server/ 自己的 fs 访问（daemon.json）是独立层，不转道 io/node-fs。
+    // server/'s own fs access (daemon.json) is a separate layer, not routed via io/node-fs.
     expect(offenders).toEqual(["io/node-fs.ts", "server/daemon.ts"]);
   });
 });

@@ -1,5 +1,7 @@
-// 这层管：handlers 残余变异体的行为锚点——响应头契约、info 的 kind/trust 门、
-// 外来文档的归一化报错文案、managed 归一化的零副作用、托管文档换主题的回执形状。
+// This layer anchors the behaviors that kill handlers' surviving mutants — the
+// response-header contract, info's kind/trust gates, the normalize error copy
+// for foreign docs, managed normalize's zero side effects, and the receipt
+// shape of a managed doc's theme switch.
 
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -35,7 +37,7 @@ const infoOf = (port: number, token: string) =>
     headers: { cookie: cookieOf(token) },
   }).then((response) => jsonBodyOf(response) as Record<string, unknown>);
 
-describe("handlers · 响应头契约", () => {
+describe("handlers · response-header contract", () => {
   it("should answer JSON api routes with the json content-type and nosniff", async () => {
     await withServer(async (ctx) => {
       const response = await httpCall(ctx.port, {
@@ -62,7 +64,7 @@ describe("handlers · 响应头契约", () => {
   });
 });
 
-describe("doc info · kind 与陈旧 trust 的边界", () => {
+describe("doc info · kind and stale-trust boundaries", () => {
   it("should omit kind when the doc carries multiple articles", async () => {
     await withServer(async (ctx) => {
       const info = await infoOf(ctx.port, ctx.token);
@@ -77,7 +79,8 @@ describe("doc info · kind 与陈旧 trust 的边界", () => {
         level: "local",
       });
       expect(grant.status).toBe(200);
-      // 授权记录还在磁盘上，但文档已经不是外来档：info 必须读 cls 而非读旧记录。
+      // The grant record is still on disk, but the doc is no longer foreign-tier:
+      // info must read cls, not the stale record.
       writeFileSync(ctx.file, DOC, "utf8");
       const info = await infoOf(ctx.port, ctx.token);
       expect(info["cls"]).toBe("managed");
@@ -86,7 +89,7 @@ describe("doc info · kind 与陈旧 trust 的边界", () => {
   });
 });
 
-describe("doc normalize · 外来报错文案与 managed 零副作用", () => {
+describe("doc normalize · foreign error copy and managed zero-side-effects", () => {
   it("should answer invalid_document naming the missing article", async () => {
     await withServer(async (ctx) => {
       const response = await post(ctx.port, ctx.token, "/api/doc/doc.html/normalize");
@@ -112,7 +115,9 @@ describe("doc normalize · 外来报错文案与 managed 零副作用", () => {
       const response = await post(ctx.port, ctx.token, "/api/doc/doc.html/normalize");
       expect(response.status).toBe(200);
       expect(jsonBodyOf(response)).toMatchObject({ cls: "managed" });
-      // `cls === "managed"` 提前返回被拆掉的话会走 normalizeFile：文件没变但留下快照——抓的就是这个副作用。
+      // If the `cls === "managed"` early return were removed, the call would reach
+      // normalizeFile: the file is unchanged but a snapshot gets left behind —
+      // that side effect is exactly what this catches.
       const historyDir = join(ctx.workspace, ".hreader", "history");
       const snapshots = existsSync(historyDir)
         ? readdirSync(historyDir, { recursive: true }).length
@@ -122,7 +127,7 @@ describe("doc normalize · 外来报错文案与 managed 零副作用", () => {
   });
 });
 
-describe("handlers · 换主题与信任档回执", () => {
+describe("handlers · theme switch and trust-tier receipts", () => {
   it("should reply the frozen shape when styling a managed doc", async () => {
     await withServer(async (ctx) => {
       const response = await post(ctx.port, ctx.token, "/api/style", {
@@ -145,7 +150,7 @@ describe("handlers · 换主题与信任档回执", () => {
         visualId: "atelier-editorial",
       });
       expect(response.status).toBe(409);
-      // 先派生再放行：被 409 的写不能已经落盘。
+      // Derive first, then allow: a write that 409s must not have hit disk already.
       expect(readFileSync(ctx.file, "utf8")).toBe(before);
     }, seedWith(NORMALIZABLE));
   });

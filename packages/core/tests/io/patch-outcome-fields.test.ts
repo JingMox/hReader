@@ -1,7 +1,9 @@
-// 这层管：`PatchOutcome` 的两个"附加返回面"——片段解析诊断（`warnings`）与 id 变更对
-// （`replacedIds`）。它们都是"字节写成功了，但用户需要知道发生了什么"的机器可读渠道：
-// 丢掉 `warnings` = 属性悄悄少了一个；`replacedIds` 恒为空（`replace` 保 id），
-// 键仍留在返回面里，所以这里锁住"它确实是空数组、不是 undefined"。
+// This layer: `PatchOutcome`'s two "extra return surfaces" — fragment parse diagnostics
+// (`warnings`) and the id-change pairs (`replacedIds`). Both are machine-readable
+// channels for "the bytes landed, but the user needs to know what happened": dropping
+// `warnings` = an attribute silently lost; `replacedIds` is always empty (`replace`
+// keeps the id) yet the key stays on the return surface, so pin down "it really is an
+// empty array, not undefined".
 
 import { describe, expect, it } from "vitest";
 
@@ -14,7 +16,7 @@ const DOC =
 
 const patch = (request: PatchRequest): ReturnType<typeof applyPatch> => applyPatch(DOC, request);
 
-describe("applyPatch · warnings 上浮片段诊断", () => {
+describe("applyPatch · warnings float fragment diagnostics up", () => {
   it("should surface duplicate_attribute from the fragment instead of swallowing it", () => {
     const outcome = patch({
       targetId: "p1",
@@ -23,7 +25,8 @@ describe("applyPatch · warnings 上浮片段诊断", () => {
     });
 
     expect(outcome.warnings.map((warning) => warning.code)).toContain("duplicate_attribute");
-    // 诊断不能变成拒绝：属性丢了，元素还是得写进去。
+    // A diagnostic must not become a rejection: the attribute is dropped, but the element
+    // is still written.
     expect(outcome.changed).toBe(true);
     expect(outcome.html).toContain("新");
   });
@@ -35,14 +38,16 @@ describe("applyPatch · warnings 上浮片段诊断", () => {
   });
 
   it("should report no warnings when nothing is written", () => {
-    // `delete` 不解析片段：`warnings` 必须是空数组，调用方不必分叉。
+    // `delete` parses no fragment: `warnings` must be an empty array so callers need not
+    // branch.
     expect(patch({ targetId: "p1", action: "delete" }).warnings).toStrictEqual([]);
   });
 });
 
-describe("applyPatch · replacedIds 的 id 变更对", () => {
+describe("applyPatch · replacedIds id-change pairs", () => {
   it("should ignore the fragment's own id and say so in warnings", () => {
-    // 片段自带的 `data-hr-id` 一律忽略，写进文档的是继承来的目标 id。
+    // A fragment's own `data-hr-id` is always ignored; what lands is the inherited
+    // target id.
     const outcome = patch({
       targetId: "p1",
       action: "replace",
@@ -56,7 +61,7 @@ describe("applyPatch · replacedIds 的 id 变更对", () => {
   });
 
   it("should report no pair on replace because the new root inherits the target id", () => {
-    // `replace` 的新根继承目标自己的 id ⇒ `from === to`，不构成变更对。
+    // `replace`'s new root inherits the target's own id ⇒ `from === to`, not a change pair.
     const outcome = patch({ targetId: "p1", action: "replace", html: "<p>换</p>" });
 
     expect(outcome.changed).toBe(true);
@@ -71,9 +76,10 @@ describe("applyPatch · replacedIds 的 id 变更对", () => {
   });
 });
 
-describe("applyPatch · replacedIds 的预置红", () => {
+describe("applyPatch · replacedIds pre-seeded red", () => {
   it("should report the ignored fragment id as one pair whose `to` is the inherited target id", () => {
-    // RULING-1：`replacedIds` = 「片段根自带的 id 被忽略」：`from` = 片段带来的 id、`to` = 继承到的目标 id。
+    // RULING-1: `replacedIds` = "the fragment root's own id was ignored": `from` = the id
+    // the fragment carried, `to` = the inherited target id.
     const outcome = patch({
       targetId: "p1",
       action: "replace",

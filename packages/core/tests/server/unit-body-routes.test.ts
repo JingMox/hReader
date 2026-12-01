@@ -1,4 +1,5 @@
-// 这层管：`src/server/body.ts` 与 `routes.ts` 的纯函数（JSON 取字段 / 路由匹配 / 参数解码）。
+// This layer covers the pure functions of `src/server/body.ts` and
+// `routes.ts` (JSON field extraction / route matching / param decoding).
 
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -33,7 +34,7 @@ const messageOf = (body: unknown): string => {
   throw new Error("期望 invalid_request 但没有抛");
 };
 
-describe("parseBody · 字段取值与错误口径", () => {
+describe("parseBody · field extraction and error conventions", () => {
   it("should return the typed fields and ignore unknown ones", () => {
     expect(parseBody(schema, { ...GOOD, extra: 1 })).toEqual(GOOD);
     expect(parseBody(schema, { ...GOOD, o: "note" }).o).toBe("note");
@@ -52,20 +53,20 @@ describe("parseBody · 字段取值与错误口径", () => {
   });
 });
 
-describe("parseBody · 报错文案", () => {
+describe("parseBody · error copy", () => {
   it.each([
-    ["缺失", { n: 3, kind: "a" }],
-    ["空串", { ...GOOD, s: "" }],
-    ["类型不对", { ...GOOD, s: 7 }],
+    ["missing", { n: 3, kind: "a" }],
+    ["empty-string", { ...GOOD, s: "" }],
+    ["wrong-typed", { ...GOOD, s: 7 }],
   ])("should report a %s required string as missing", (_label, body) => {
     expect(messageOf(body)).toBe("缺少字符串字段 `s`");
   });
 
   it.each([
-    ["小数", 1.5],
-    ["字符串", "3"],
-    ["无穷", Number.POSITIVE_INFINITY],
-    ["缺失", undefined],
+    ["fractional", 1.5],
+    ["string", "3"],
+    ["infinite", Number.POSITIVE_INFINITY],
+    ["missing", undefined],
   ])("should report a %s integer as invalid", (_label, n) => {
     expect(messageOf({ ...GOOD, n })).toBe("字段 `n` 必须是整数");
   });
@@ -80,10 +81,12 @@ describe("parseBody · 报错文案", () => {
   });
 });
 
-describe("matchRoute · 精确分段匹配", () => {
+describe("matchRoute · exact segment matching", () => {
   it("should match the GET routes of the frozen table", () => {
     expect(matchRoute("GET", "/").kind).toBe("route");
-    // RFC 9110 §9.1：method token 区分大小写——小写 `get` 不是 `GET`（llhttp 线上先拒，路由层再兜底 405）。
+    // RFC 9110 §9.1: method tokens are case-sensitive — lowercase `get` is not
+    // `GET` (llhttp rejects it on the wire first; the route layer backstops with
+    // 405).
     expect(matchRoute("get", "/healthz").kind).toBe("method");
     expect(matchRoute("GET", "/s/doc.html")).toMatchObject({
       kind: "route",
@@ -93,7 +96,7 @@ describe("matchRoute · 精确分段匹配", () => {
   });
 });
 
-describe("matchRoute · 精确分段匹配（续）", () => {
+describe("matchRoute · exact segment matching (2)", () => {
   it("should match the POST routes and both document views", () => {
     expect(matchRoute("POST", "/api/patch")).toMatchObject({
       kind: "route",
@@ -105,7 +108,7 @@ describe("matchRoute · 精确分段匹配（续）", () => {
     expect(matchRoute("GET", "/api/doc/a/b/model").kind).toBe("none");
     expect(matchRoute("GET", "/api/doc/a.html/model").kind).toBe("route");
     expect(matchRoute("GET", "/api/doc/a.html/outline").kind).toBe("route");
-    // 两条静态入口：/assets/<任意深度路径> 与内置主题的 CSS。
+    // Two static entries: /assets/<any depth> and the built-in themes' CSS.
     expect(matchRoute("GET", "/assets/app/main.js")).toMatchObject({
       kind: "route",
       params: { path: "app/main.js" },
@@ -124,7 +127,7 @@ describe("matchRoute · 精确分段匹配（续）", () => {
   });
 });
 
-describe("matchRoute · 批注与撤销", () => {
+describe("matchRoute · annotation and undo", () => {
   it("should match the five new POST/GET routes", () => {
     expect(matchRoute("GET", "/api/doc/a.html/annotations")).toMatchObject({
       kind: "route",
@@ -217,7 +220,7 @@ describe("matchRoute · 批注与撤销", () => {
   });
 });
 
-describe("matchRoute · 方法不允许与全不匹配", () => {
+describe("matchRoute · method-not-allowed and no match at all", () => {
   it("should report the allowed methods when the path matches but the method does not", () => {
     expect(matchRoute("GET", "/api/patch")).toEqual({ kind: "method", allowed: ["POST"] });
     expect(matchRoute("POST", "/healthz")).toEqual({ kind: "method", allowed: ["GET"] });
@@ -237,7 +240,7 @@ describe("matchRoute · 方法不允许与全不匹配", () => {
   });
 });
 
-describe("decodeParams · 先解码再判", () => {
+describe("decodeParams · decode first, judge second", () => {
   it("should decode percent escapes", () => {
     expect(decodeParams({ docId: "a%20b.html" })).toEqual({
       ok: true,

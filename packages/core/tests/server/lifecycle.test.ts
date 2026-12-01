@@ -1,4 +1,5 @@
-// 这层管：进程内启停——端口释放、daemon.json 删除、fd 不泄漏。
+// This layer covers in-process start/stop — port release, daemon.json removal,
+// and no fd leaks.
 
 import { connect } from "node:net";
 import { existsSync, readdirSync } from "node:fs";
@@ -30,7 +31,7 @@ const portClosed = (port: number): Promise<boolean> =>
     });
   });
 
-describe("lifecycle · 关闭", () => {
+describe("lifecycle · shutdown", () => {
   it("should free the port and delete daemon.json on close", async () => {
     await withServer(async (ctx) => {
       const daemon = join(ctx.home, ".hreader", "daemon.json");
@@ -55,7 +56,7 @@ describe("lifecycle · 关闭", () => {
   });
 });
 
-describe("lifecycle · 关闭（续）", () => {
+describe("lifecycle · shutdown (continued)", () => {
   it("should refuse to start twice on the same home (daemon_already_running)", async () => {
     await withServer(async (ctx) => {
       await expect(

@@ -1,4 +1,5 @@
-// 这层管：两个真实子进程同时 patch 同一文件——结果只能是一胜一 locked 或串行双成功，绝不允许混合。
+// This layer: two real subprocesses patch the same file at once — the outcome can only be
+// one winner plus one locked, or two serial successes; a mix is never allowed.
 
 import { join } from "node:path";
 
@@ -65,7 +66,7 @@ const raceOf = async (
   return { first, second, codes };
 };
 
-describe("并发 · 两个子进程写同一文件", () => {
+describe("concurrency · two subprocesses write the same file", () => {
   it(
     "should end with exactly one serial result and no mixed tree",
     { timeout: 30_000 },
@@ -102,7 +103,7 @@ describe("并发 · 两个子进程写同一文件", () => {
   );
 });
 
-describe("并发 · 锁被活进程占住", () => {
+describe("concurrency · lock held by a live process", () => {
   it(
     "should report locked to a real subprocess and leave the file alone",
     { timeout: 30_000 },
@@ -132,7 +133,7 @@ describe("并发 · 锁被活进程占住", () => {
   );
 });
 
-describe("并发 · 锁被活进程占住（续）", () => {
+describe("concurrency · lock held by a live process (cont.)", () => {
   it("should still apply a normal patch when no one holds the lock", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, DOC_FILE), ARTICLE_DOC);

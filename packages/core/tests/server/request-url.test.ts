@@ -1,6 +1,8 @@
-// 这层管：`runtime.dispatch` 对"手搓请求对象"的防线——`req.url` 缺失时给 400，
-// 而不是把一个永远进不去的 `?? "/"` 默认值留在生产代码里（显式守卫）。
-// 真 `createRuntime` + 真 fs，只把 `req` 换成不含 `url` 的 `IncomingMessage`。
+// This layer covers `runtime.dispatch`'s defense against hand-built request
+// objects — a missing `req.url` gets a 400, rather than leaving an unreachable
+// `?? "/"` default in production code (an explicit guard). Real
+// `createRuntime` + real fs; only `req` is swapped for an `IncomingMessage`
+// without `url`.
 
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -40,7 +42,7 @@ const runtimeOf = (): { dispose: () => void; runtime: ReturnType<typeof createRu
   };
 };
 
-describe("runtime · 静态路由缺 req.url → 400 invalid_request", () => {
+describe("runtime · static route missing req.url → 400 invalid_request", () => {
   it.each(["home", "assets", "theme", "themes"] as const)(
     "should reject a %s route without a URL",
     async (kind) => {

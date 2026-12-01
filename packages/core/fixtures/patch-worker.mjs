@@ -1,4 +1,5 @@
-// 这层管：真实子进程的并发 patch 试验体——跑真 `patchFile`（真 fs、真锁），只把结果经 IPC 回给父进程。
+// Concurrent-patch test subject as a real subprocess — runs the real
+// `patchFile` (real fs, real lock) and only IPCs the result back to the parent.
 
 import { loadSrc } from "./load-src.mjs";
 

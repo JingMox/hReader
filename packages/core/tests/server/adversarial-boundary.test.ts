@@ -1,5 +1,6 @@
-// 这层管：协议边界缺陷——HTTP 方法大小写、`--allow-host` 与 Origin 不一致、
-// 非 UTF-8 请求体的状态码、未构建时 `/assets/*` 落到 CWD 的越权读。
+// This layer covers protocol-boundary defects: HTTP method casing,
+// `--allow-host` vs Origin mismatch, the status code for non-UTF-8 bodies, and
+// `/assets/*` falling back to CWD reads when unbuilt.
 
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
@@ -20,8 +21,8 @@ import { depsOf, fakeFs, fixedClock, recordingSleep } from "../io/harness";
 import { cookieOf, defaultSeed, rawExchange, withServer } from "./harness";
 import { rawRequest } from "./wire";
 
-describe("method · 大小写", () => {
-  // RFC 9110 §9.1：method token 区分大小写；`get` 不是 `GET`。
+describe("method · case", () => {
+  // RFC 9110 §9.1: method tokens are case-sensitive; `get` is not `GET`.
   it("should not treat a lowercase method as GET in matchRoute", () => {
     const lookup = matchRoute("get", "/healthz");
 
@@ -36,8 +37,9 @@ describe("method · 大小写", () => {
         "HTTP/1.1",
       );
 
-      // llhttp 在解析层就拒了小写方法（400 Parse Error，不进路由）；
-      // 若哪天进了路由，matchRoute 的精确匹配再兜成 405——反正不许 200。
+      // llhttp rejects lowercase methods at parse time (400 Parse Error, never
+      // routed); if one ever reached routing, matchRoute's exact match would
+      // catch it as 405 — never 200.
       expect(raw).not.toContain(" 200 ");
       expect(raw).toMatch(/HTTP\/1\.1 (400|405)/u);
     });
@@ -68,7 +70,7 @@ const freePortOf = async (): Promise<number> => {
   return port;
 };
 
-describe("origin · allow-host（走线）", () => {
+describe("origin · allow-host (wire)", () => {
   it("should serve requests whose Origin matches a custom allowHost", async () => {
     const workspace = realpathSync(mkdtempSync(join(tmpdir(), "hr-host-ws-")));
     const home = realpathSync(mkdtempSync(join(tmpdir(), "hr-host-home-")));
@@ -128,7 +130,7 @@ describe("origin · allow-host（走线）", () => {
   });
 });
 
-describe("body · 非法 UTF-8", () => {
+describe("body · invalid UTF-8", () => {
   it("should answer 400 invalid_request for a non-UTF8 request body", async () => {
     await withServer(async (ctx) => {
       const raw = await rawExchange(
@@ -144,7 +146,7 @@ describe("body · 非法 UTF-8", () => {
   });
 });
 
-describe("assets · 未构建", () => {
+describe("assets · unbuilt", () => {
   it("should 404 without touching the fs when appDir is empty", async () => {
     const fake = fakeFs({ "assets/leak.js": "pwned()" });
     const { clock } = fixedClock(1_000);

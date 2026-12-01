@@ -1,5 +1,7 @@
-// 这层管：服务端的 diff 路由 `GET /api/doc/<docId>/notes/<anId>/diff`（路由表第 17 条）。
-// 只断"服务端真的算了 diff"：chunk 能逐字重拼出 before/after，边界是"没有历史 → before 为空"。
+// This layer covers the server-side diff route `GET /api/doc/<docId>/notes/<anId>/diff`
+// (route-table entry 17). It only asserts "the server really computed a diff":
+// the chunks must re-concatenate verbatim into before/after, and the boundary is
+// "no history → before is empty".
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
@@ -39,14 +41,14 @@ const isChunk = (value: unknown): value is TextChunk => {
   );
 };
 
-/** 响应里的 chunk 数组：形状不对就在这里炸，而不是留一坨 `as` 到断言里。 */
+/** The chunk array in the response: if the shape is wrong it explodes here, not in a pile of `as` casts at the assert site. */
 const chunksOf = (body: unknown): readonly TextChunk[] => {
   const raw = fieldOf(body, "chunks");
   if (!Array.isArray(raw) || !raw.every(isChunk)) throw new Error("chunks 形状不符");
   return raw;
 };
 
-/** chunk 的重拼规则：`del` 属于 before、`ins`/`same` 属于 after，两侧都要逐字还原。 */
+/** Chunk re-concatenation rule: `del` belongs to before, `ins`/`same` to after; both sides must reproduce verbatim. */
 const rebuild = (chunks: readonly TextChunk[], side: "before" | "after"): string =>
   chunks
     .filter((chunk) => (side === "before" ? chunk.kind !== "ins" : chunk.kind !== "del"))
@@ -64,7 +66,7 @@ const addOne = async (ctx: TestServer): Promise<string> => {
   return stringFieldOf(jsonBodyOf(response), "id");
 };
 
-/** 先改一次正文（写下一份快照），好让"上一 revision"与当前真的不同。 */
+/** Patch the text once first (lands a snapshot) so "previous revision" really differs from current. */
 const patchBody = async (ctx: TestServer): Promise<void> => {
   const response = await httpCall(ctx.port, {
     method: "POST",
@@ -91,7 +93,7 @@ interface ChangedDiff {
   readonly body: unknown;
 }
 
-/** 打一次 patch 再取 diff：正常路径的用例共用这段前置。 */
+/** One patch, then fetch the diff: the happy-path cases share this setup. */
 const changedDiff = async (ctx: TestServer): Promise<ChangedDiff> => {
   const anId = await addOne(ctx);
   await patchBody(ctx);
@@ -100,7 +102,7 @@ const changedDiff = async (ctx: TestServer): Promise<ChangedDiff> => {
   return { anId, body: jsonBodyOf(response) };
 };
 
-describe("GET …/diff · 正常路径", () => {
+describe("GET …/diff · happy path", () => {
   it("should diff the current revision against the newest snapshot", async () => {
     await withServer(async (ctx) => {
       const { body } = await changedDiff(ctx);
@@ -110,9 +112,10 @@ describe("GET …/diff · 正常路径", () => {
       expect(rebuild(chunks, "before")).toBe(fieldOf(body, "before"));
       expect(String(fieldOf(body, "before"))).toContain("正文一");
       expect(String(fieldOf(body, "after"))).toContain("新正文");
-      // `replace` 保留目标 id ⇒ 按 id 直接命中，无需重识别、不降级。
+      // `replace` keeps the target id ⇒ direct hit by id, no re-identification, no
+      // degradation.
       expect(fieldOf(body, "degraded")).toBe(false);
-      // wire 不再有 reason/originNodeId；degraded 才是契约。
+      // The wire no longer carries reason/originNodeId; `degraded` is the contract.
       expect(fieldOf(body, "reason")).toBeUndefined();
       expect(fieldOf(body, "degradedReason")).toBeUndefined();
       expect(typeof fieldOf(body, "revision")).toBe("string");
@@ -127,18 +130,19 @@ describe("GET …/diff · 正常路径", () => {
       const again = await diffOf(ctx, anId);
 
       expect(again.status).toBe(200);
-      // 两次读同一份历史 → 同一份 diff；文件也没被读操作改动。
+      // Two reads of the same history → the same diff; the file is untouched by reads.
       expect(chunksOf(jsonBodyOf(again))).toEqual(chunksOf(body));
       expect(sha256Of(readFileSync(ctx.file))).toBe(beforeRead);
     });
   });
 });
 
-describe("GET …/diff · 边界与错误", () => {
+describe("GET …/diff · boundaries and errors", () => {
   it("should use an empty before when the document has no history at all", async () => {
     await withServer(async (ctx) => {
       const anId = await addOne(ctx);
-      // 把快照全删掉：`previousTextOf` 必须给出空串（而不是抛错或拿当前稿冒充历史）。
+      // Delete all snapshots: `previousTextOf` must yield an empty string (not throw,
+      // nor pass off the current draft as history).
       rmSync(join(ctx.workspace, ".hreader", "history"), { recursive: true, force: true });
       const before = sha256Of(readFileSync(ctx.file));
 
@@ -150,7 +154,8 @@ describe("GET …/diff · 边界与错误", () => {
       expect(fieldOf(body, "before")).toBe("");
       expect(rebuild(chunks, "before")).toBe("");
       expect(rebuild(chunks, "after")).toBe(fieldOf(body, "after"));
-      // 全文都算“插入”：退化也必须是 ins/same，不能出现 del。
+      // The whole doc counts as "inserted": even degraded output must be ins/same only,
+      // never del.
       expect(chunks.some((chunk) => chunk.kind === "del")).toBe(false);
       expect(sha256Of(readFileSync(ctx.file))).toBe(before);
     });
@@ -170,7 +175,7 @@ describe("GET …/diff · 边界与错误", () => {
   });
 });
 
-describe("GET …/diff · 鉴权与未知文档", () => {
+describe("GET …/diff · auth and unknown doc", () => {
   it("should reject an unauthenticated diff read", async () => {
     await withServer(async (ctx) => {
       const anId = await addOne(ctx);

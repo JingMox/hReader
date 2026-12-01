@@ -1,8 +1,11 @@
-// 这层管：DNS 预取/预连接残余通道的服务层收口——
-//   1. 所有 `/f/` 页面响应（`/s/` 302 的落点）都带 `X-DNS-Prefetch-Control: off`（托管与外来一视同仁）；
-//   2. 联网关时下发的 HTML 摘掉 `<link rel=dns-prefetch|preconnect|prefetch|prerender|modulepreload>`；
-//   3. 只改响应字节，磁盘上的文档原样；
-//   4. 联网开时 `<link>` 原文下发（联网是全包开关）。
+// This layer closes the residual DNS-prefetch/preconnect channels at the server:
+//   1. every `/f/` page response (the `/s/` 302 landing) carries
+//      `X-DNS-Prefetch-Control: off` (managed and foreign alike);
+//   2. with networking off, served HTML drops
+//      `<link rel=dns-prefetch|preconnect|prefetch|prerender|modulepreload>`;
+//   3. only the response bytes change — the document on disk is untouched;
+//   4. with networking on, `<link>` is served verbatim (the network switch is
+//      all-or-nothing).
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -95,7 +98,7 @@ describe("/f/ page responses · prefetch link stripping", () => {
       ]) {
         expect(res.body, `rel=${token_} must be stripped`).not.toContain(token_);
       }
-      // 非预取类的 <link> 不属于残余通道：canonical 照常下发。
+      // Non-prefetch <link>s are not a residual channel: canonical is served as-is.
       expect(res.body).toContain('rel="canonical"');
     }, foreignSeed(PREFETCH_DOC));
   });
