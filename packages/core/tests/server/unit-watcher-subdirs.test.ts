@@ -107,14 +107,6 @@ describe("isLibraryPath · platform and case edges", () => {
   const root = join("tmp", "ws");
   const winRoot = "C:\\lib";
 
-  // Until the path-module parameter exists, exercise win32 through a widened
-  // signature so these tests fail at runtime (assertion), not at compile time.
-  const isLibraryPathWin = isLibraryPath as unknown as (
-    rootArg: string,
-    path: string,
-    ops: typeof win32,
-  ) => boolean;
-
   it.each([
     join(".GIT", "index"),
     join("sub", ".Git", "objects", "pack"),
@@ -129,17 +121,17 @@ describe("isLibraryPath · platform and case edges", () => {
   it("should reject a cross-drive path whose relative resolution stays absolute on win32", () => {
     // win32.relative across drive letters returns the absolute target: an
     // absolute rel can never be inside the root.
-    expect(isLibraryPathWin(winRoot, "D:\\other\\f.html", win32)).toBe(false);
+    expect(isLibraryPath(winRoot, "D:\\other\\f.html", win32)).toBe(false);
   });
 
   it("should accept inside paths and the root itself under win32 rules", () => {
-    expect(isLibraryPathWin(winRoot, "C:\\lib\\doc.html", win32)).toBe(true);
-    expect(isLibraryPathWin(winRoot, winRoot, win32)).toBe(true);
+    expect(isLibraryPath(winRoot, "C:\\lib\\doc.html", win32)).toBe(true);
+    expect(isLibraryPath(winRoot, winRoot, win32)).toBe(true);
   });
 
   it("should reject internal-segment case variants under win32 rules too", () => {
     for (const rel of ["sub\\.GIT\\x.html", "Node_Modules\\pkg\\i.js", ".HReader\\meta.json"]) {
-      expect(isLibraryPathWin(winRoot, `${winRoot}\\${rel}`, win32)).toBe(false);
+      expect(isLibraryPath(winRoot, `${winRoot}\\${rel}`, win32)).toBe(false);
     }
   });
 

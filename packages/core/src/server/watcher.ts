@@ -2,6 +2,7 @@
 // Self-write echo isn't judged at this layer: a time window can't tell "our echo" from "another process's write" (MCP/CLI changes landing inside the window
 // would be swallowed whole) — byte-sha dedup happens downstream in `publishChanged`; that's the content-level judgment.
 
+import * as nodePath from "node:path";
 import { basename, join, relative, sep } from "node:path";
 
 import { watch, type MatchFunction } from "chokidar";
@@ -51,8 +52,9 @@ export type WatchFn = (
  */
 const FILE_EVENTS: ReadonlySet<string> = new Set(["add", "change", "unlink", "rename"]);
 
-/** Internal directory segment names: hitting any segment disqualifies a path as library content. `.hreader` carries history/locks/trust;
- *  `.git`/`node_modules` are common large sibling directories — both avoids broadcast noise and lets `ignored` prune whole subtrees from traversal. */
+/** Internal directory segment names, lower-cased: hitting any segment disqualifies a path as library content. `.hreader` carries
+ *  history/locks/trust; `.git`/`node_modules` are common large sibling directories — both avoids broadcast noise and lets `ignored`
+ *  prune whole subtrees from traversal. */
 const INTERNAL_SEGMENTS: ReadonlySet<string> = new Set([".hreader", ".git", "node_modules"]);
 
 /** The store root segment, the one table file and the one subdirectory that carry live
@@ -75,17 +77,39 @@ const inStoreScope = (segments: readonly string[]): boolean =>
     segments[1] === STORE_SIDECARS ||
     (segments.length === 2 && segments[1] === STORE_TABLE));
 
+/** The `node:path` surface `isLibraryPath` needs — injectable so tests can run `win32` rules (absolute cross-drive `relative` results, `\` separators) on any host. */
+interface PathOps {
+  readonly basename: (path: string) => string;
+  readonly isAbsolute: (path: string) => boolean;
+  readonly relative: (from: string, to: string) => string;
+  readonly sep: string;
+}
+
+const platformPathOps: PathOps = nodePath;
+
+/** Internal segments hit in any casing: `.GIT`, `Node_Modules`, `.HReader` are the same noise. Shared by
+ *  isLibraryPath (event-level silence) and `ignored` (descent pruning) so the two layers cannot disagree. */
+function hasInternalSegment(segments: readonly string[]): boolean {
+  return segments.some((segment) => INTERNAL_SEGMENTS.has(segment.toLowerCase()));
+}
+
 /** The "library content" path accounting: inside the watch root, not crossing an internal directory segment, leaf name not an atomic-write/editor temp name.
  *  The tmp rule looks only at the leaf — `drafts.202410/`, `backup~/` directory names look alike but their contents are still library content.
  *  `root` itself is always true: chokidar applies `ignored` to the watch root too — ignoring the root silences the whole table. */
-export const isLibraryPath = (root: string, path: string): boolean => {
-  const rel = relative(root, path);
+export const isLibraryPath = (
+  root: string,
+  path: string,
+  pathOps: PathOps = platformPathOps,
+): boolean => {
+  const rel = pathOps.relative(root, path);
   if (rel === "") return true;
-  const segments = rel.split(sep);
-  if (segments[0] === ".." || segments.some((segment) => INTERNAL_SEGMENTS.has(segment))) {
+  // Cross-drive on Windows: `relative` then returns the target unchanged — still absolute, so still outside.
+  if (pathOps.isAbsolute(rel)) return false;
+  const segments = rel.split(pathOps.sep);
+  if (segments[0] === ".." || hasInternalSegment(segments)) {
     return false;
   }
-  const name = basename(path);
+  const name = pathOps.basename(path);
   return !isTmpFileName(name) && !name.endsWith("~");
 };
 
@@ -104,7 +128,7 @@ export const isLibraryPath = (root: string, path: string): boolean => {
 const chokidarWatch: WatchFn = (dir, onEvent, options) => {
   const ignored: MatchFunction = (path, stats) => {
     const segments = relative(dir, path).split(sep);
-    if (segments.some((segment) => INTERNAL_SEGMENTS.has(segment))) {
+    if (hasInternalSegment(segments)) {
       // Store scope stays open: `.hreader` descends so meta.json and annotations/**
       // reach the event stream; every other internal segment is pruned whole.
       return !inStoreScope(segments);
