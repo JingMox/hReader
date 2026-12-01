@@ -360,7 +360,7 @@ const pdfHasImage = (pdf: Uint8Array, w: number, h: number): boolean =>
 const BASELINE_HEIGHT = 4400 + IMG.h + 120; // marker + natural img + 3 fixed slots' slack
 
 describe.skipIf(SKIP_REASON !== null)("foreign export on real Chrome", () => {
-  it("denied scripts + denied network: only the /f/ scope exists", async () => {
+  it("should expose only the /f/ scope when scripts and network are denied", async () => {
     const ext = await startExtSite();
     try {
       const { ws, home, doc } = sandboxOf(ext.url);
@@ -404,7 +404,7 @@ describe.skipIf(SKIP_REASON !== null)("foreign export on real Chrome", () => {
     }
   }, 90_000);
 
-  it("granted scripts + denied network: JS still never runs, network still closed", async () => {
+  it("should never run JS and keep the network closed when scripts are granted and network is denied", async () => {
     const ext = await startExtSite();
     try {
       const { ws, home, doc } = sandboxOf(ext.url);
@@ -425,7 +425,7 @@ describe.skipIf(SKIP_REASON !== null)("foreign export on real Chrome", () => {
     }
   }, 90_000);
 
-  it("denied scripts + granted network: external fetches pass the gate, scripts stay inert", async () => {
+  it("should pass external fetches through the gate and keep scripts inert when scripts are denied and network is granted", async () => {
     const ext = await startExtSite();
     try {
       const { ws, home, doc } = sandboxOf(ext.url);
@@ -450,7 +450,7 @@ describe.skipIf(SKIP_REASON !== null)("foreign export on real Chrome", () => {
     }
   }, 90_000);
 
-  it("granted scripts + granted network: only the network half of the grant matters", async () => {
+  it("should let only the network half of the grant matter when scripts and network are granted", async () => {
     const ext = await startExtSite();
     try {
       const { ws, home, doc } = sandboxOf(ext.url);
@@ -500,7 +500,7 @@ describe.skipIf(SKIP_REASON !== null)("foreign export · post-load navigation", 
 
   for (const [label, grant] of COMBOS) {
     for (const delay of ["0", "1"]) {
-      it(`${label}: a ${delay}s meta refresh to a same-origin path keeps the original snapshot`, async () => {
+      it(`should keep the original snapshot through a ${delay}s meta refresh to a same-origin path (${label})`, async () => {
         const { ws, home, doc } = refreshSandboxOf(delay, "style.css");
         grantOf(ws, grant);
         const { audit, pngHeight } = await pngOf(doc, ws, home);
@@ -513,7 +513,7 @@ describe.skipIf(SKIP_REASON !== null)("foreign export · post-load navigation", 
         expect(pngHeight).toBeLessThan(ORIGINAL_HEIGHT + 800);
       }, 90_000);
 
-      it(`${label}: a ${delay}s meta refresh to an external URL never reaches the listener`, async () => {
+      it(`should keep a ${delay}s meta refresh to an external URL from reaching the listener (${label})`, async () => {
         const ext = await startExtSite();
         try {
           const { ws, home, doc } = refreshSandboxOf(delay, `${ext.url}/stolen.png`);
@@ -529,7 +529,7 @@ describe.skipIf(SKIP_REASON !== null)("foreign export · post-load navigation", 
     }
   }
 
-  it("a refresh to an unservable target still snapshots the original document, not the error page", async () => {
+  it("should still snapshot the original document, not the error page, when a refresh targets an unservable URL", async () => {
     // The verifier's failure shape: the refresh lands on the uniform 404 and
     // Chrome paints its error document — the artifact must stay the original.
     const { ws, home, doc } = refreshSandboxOf("0", "missing.html");
@@ -539,7 +539,7 @@ describe.skipIf(SKIP_REASON !== null)("foreign export · post-load navigation", 
     expect(pngHeight).toBeGreaterThanOrEqual(ORIGINAL_HEIGHT - 400);
   }, 90_000);
 
-  it("repeat runs of the same refresh document produce byte-identical PNGs", async () => {
+  it("should produce byte-identical PNGs on repeat runs of the same refresh document", async () => {
     const { ws, home, doc } = refreshSandboxOf("0", "style.css");
     grantOf(ws, { scripts: true, network: true });
     const first = await pngOf(doc, ws, home);
@@ -576,7 +576,7 @@ const titleOf = (pdf: Uint8Array): string | undefined =>
  * title to the file name instead; a real <title> always wins.
  */
 describe.skipIf(SKIP_REASON !== null)("foreign export · PDF /Title", () => {
-  it("uses the raw file name — not the minted URL — when the document has no <title>", async () => {
+  it("should use the raw file name — not the minted URL — when the document has no <title>", async () => {
     // A space in the name separates the channels: a URL-derived fallback
     // would read "my%20report.html"; the leak reads "hreader-export.invalid/f/<cap>/…".
     const { ws, home, doc } = namedSandboxOf("my report.html", NAMED_HTML);
@@ -584,7 +584,7 @@ describe.skipIf(SKIP_REASON !== null)("foreign export · PDF /Title", () => {
     expect(titleOf(pdf)).toBe("my report.html");
   }, 90_000);
 
-  it("keeps the document's own <title> over the file-name fallback", async () => {
+  it("should keep the document's own <title> over the file-name fallback", async () => {
     const { ws, home, doc } = namedSandboxOf("titled.html", TITLED_HTML);
     const { pdf } = await renderOf(doc, ws, home);
     expect(titleOf(pdf)).toBe("Sheet's Own");
@@ -702,7 +702,7 @@ const commandPdfOf = async (
  * — SVG anchors, shadow roots, imagemaps — sanitize identically.
  */
 describe.skipIf(SKIP_REASON !== null)("foreign export · PDF link annotations", () => {
-  it("keeps only the allowlisted URIs across every DOM link shape", async () => {
+  it("should keep only the allowlisted URIs across every DOM link shape", async () => {
     const ext = await startExtSite();
     try {
       const { ws, home, doc } = linksSandboxOf(ext.url);
@@ -744,7 +744,7 @@ describe.skipIf(SKIP_REASON !== null)("foreign export · PDF link annotations", 
     }
   }, 90_000);
 
-  it("strips the temp-dir file: URI a normalizable doc's relative link would leave", async () => {
+  it("should strip the temp-dir file: URI a normalizable doc's relative link would leave", async () => {
     const { ws, home, doc } = sheetSandboxOf(SHEET_HTML.split("{{ID}}").join(""));
     const audit: ExportRequestRecord[] = [];
     const pdf = await commandPdfOf(doc, ws, home, audit);
@@ -760,7 +760,7 @@ describe.skipIf(SKIP_REASON !== null)("foreign export · PDF link annotations", 
     expect(uris).toEqual(["https://example.com/sheet.png"]);
   }, 90_000);
 
-  it("keeps a managed doc's benign external link through the same sanitizer", async () => {
+  it("should keep a managed doc's benign external link through the same sanitizer", async () => {
     const { ws, home, doc } = sheetSandboxOf(
       SHEET_HTML.split("{{ID}}").join(' data-hr-id="hr-doc"'),
     );

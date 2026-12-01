@@ -194,7 +194,7 @@ describe("notes-state · confirm and failure", () => {
     expect(next.noteError).toBe("409: locked");
   });
 
-  it("should clear 提交中 without inventing an error when ok=true carries no card", () => {
+  it("should clear noteBusy without inventing an error when ok=true carries no card", () => {
     const next = reduceNote(sliceOf({ noteBusy: true }), { kind: "noteSettled", ok: true });
 
     // The success path produces no error: the real card goes through reload; `noteSettled` only removes "submitting".

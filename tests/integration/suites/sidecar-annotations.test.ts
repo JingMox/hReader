@@ -46,7 +46,7 @@ describe("sidecar-annotations", () => {
     home.cleanup();
   });
 
-  test("add → list → resolve → reply → reopen → delete, with SSE observed", async () => {
+  test("should walk add → list → resolve → reply → reopen → delete with SSE observed", async () => {
     // add: 201, flat entry shape with relocation + revision.
     const added = await api.postJson(`${docApi(DOC)}/sidecar`, {
       anchor: { exact: "second", prefix: "", suffix: "", start: 15 },
@@ -103,7 +103,7 @@ describe("sidecar-annotations", () => {
     assertEq(annotationsOf(after).length, 0, "merged list after delete");
   });
 
-  test("a failed write broadcasts nothing but the next success still lands", async () => {
+  test("should broadcast nothing on a failed write but still land the next success", async () => {
     const bad = await api.post(`${docApi(DOC)}/sidecar/an-deadbeef/resolve`, {});
     assertEq(bad.status, 404, "resolve of unknown id");
 

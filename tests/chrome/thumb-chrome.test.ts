@@ -142,7 +142,7 @@ const sha256Of = (path: string): string =>
   createHash("sha256").update(readFileSync(path)).digest("hex");
 
 describe.skipIf(SKIP_REASON !== null)("thumbnails on real Chrome", () => {
-  it("renders a managed doc through the sheet source to exactly 600x400 and caches it by content hash", async () => {
+  it("should render a managed doc through the sheet source to exactly 600x400 and cache it by content hash", async () => {
     const root = rootOf("hr-thumb-m-");
     const ws = join(root, "ws");
     const home = join(root, "home");
@@ -162,7 +162,7 @@ describe.skipIf(SKIP_REASON !== null)("thumbnails on real Chrome", () => {
     expect(await render({ path: doc, hash: sha256Of(doc) })).toEqual(bytes);
   }, 90_000);
 
-  it("never runs a foreign doc's scripts: the thumbnail is pixel-identical to the unscripted twin", async () => {
+  it("should never run a foreign doc's scripts: the thumbnail is pixel-identical to the unscripted twin", async () => {
     const ext = await startExtSite();
     try {
       const root = rootOf("hr-thumb-js-");
@@ -194,7 +194,7 @@ describe.skipIf(SKIP_REASON !== null)("thumbnails on real Chrome", () => {
     }
   }, 90_000);
 
-  it("keeps a foreign doc's network closed: zero hits on the local listener", async () => {
+  it("should keep a foreign doc's network closed: zero hits on the local listener", async () => {
     const ext = await startExtSite();
     try {
       const root = rootOf("hr-thumb-net-");

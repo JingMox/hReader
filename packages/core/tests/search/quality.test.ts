@@ -71,7 +71,7 @@ const expectHighlightsIn = (hits: readonly SearchHit[], query: string): void => 
 };
 
 describe("searchLibrary quality", () => {
-  it("finds a doc by an exact Chinese word", async () => {
+  it("should find a doc by an exact Chinese word", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("摩托车维修", "摩托车 发动机 保养 指南"));
       await writeTextAt(join(dir, "b.html"), DOC("烘焙手册", "面包 发酵 温度"));
@@ -85,7 +85,7 @@ describe("searchLibrary quality", () => {
     });
   });
 
-  it("matches a latin prefix", async () => {
+  it("should match a latin prefix", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("修复手册", "the motorcycle engine guide"));
       const result = await find(dir, "motorc");
@@ -94,7 +94,7 @@ describe("searchLibrary quality", () => {
     });
   });
 
-  it("tolerates a latin typo within 0.2 edit distance", async () => {
+  it("should tolerate a latin typo within 0.2 edit distance", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("修复手册", "the motorcycle engine guide"));
       // "motocycle" is one deletion off "motorcycle" (distance 1 on 9 chars ≈ 0.11).
@@ -103,7 +103,7 @@ describe("searchLibrary quality", () => {
     });
   });
 
-  it("never applies fuzzy to CJK terms: 摩拖车 must not hit 摩托", async () => {
+  it("should never apply fuzzy to CJK terms: 摩拖车 must not hit 摩托", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("摩托车维修", "摩托车 发动机 保养 指南"));
       // "摩拖车" is one segment, one edit off the doc term "摩托" — round(3*0.2)=1 means fuzzy
@@ -113,7 +113,7 @@ describe("searchLibrary quality", () => {
     });
   });
 
-  it("never applies fuzzy to a longer CJK term either: 一氧化碳 must not hit 二氧化碳", async () => {
+  it("should never apply fuzzy to a longer CJK term either: 一氧化碳 must not hit 二氧化碳", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("化学常识", "二氧化碳 灭火器 原理"));
       // Both are single 5-code-point segments one edit apart: len*0.2 gives a fuzzy window of 1,
@@ -123,7 +123,7 @@ describe("searchLibrary quality", () => {
     });
   });
 
-  it("ranks a title hit above a body hit", async () => {
+  it("should rank a title hit above a body hit", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "titled.html"), DOC("变速器手册", "齿轮 润滑油"));
       await writeTextAt(join(dir, "body.html"), DOC("保养记录", "变速器 需要 检查"));
@@ -133,7 +133,7 @@ describe("searchLibrary quality", () => {
     });
   });
 
-  it("returns annotation hits with kind annotation and the right id", async () => {
+  it("should return annotation hits with kind annotation and the right id", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("维修记录", "换了机油"));
       const added = await addSidecarAnnotation(
@@ -158,7 +158,7 @@ describe("searchLibrary quality", () => {
     });
   });
 
-  it("annotation hits never ride a doc title match", async () => {
+  it("should never let annotation hits ride a doc title match", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("变速箱", "换了机油"));
       await addSidecarAnnotation(
@@ -179,7 +179,7 @@ describe("searchLibrary quality", () => {
     });
   });
 
-  it("indexes h1-h6 headings and snippets from the headings field", async () => {
+  it("should index h1-h6 headings and snippet from the headings field", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(
         join(dir, "a.html"),
@@ -200,7 +200,7 @@ describe("searchLibrary quality", () => {
     });
   });
 
-  it("snippets a doc hit from the title field when only the title matched", async () => {
+  it("should snippet a doc hit from the title field when only the title matched", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("稀有标题词手册", "完全无关的正文内容"));
       const result = await find(dir, "稀有标题词");
@@ -209,7 +209,7 @@ describe("searchLibrary quality", () => {
     });
   });
 
-  it("keeps every annotation id distinct so two notes on one doc both hit", async () => {
+  it("should keep every annotation id distinct so two notes on one doc both hit", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("维修记录", "换了机油 还有滤芯"));
       await addSidecarAnnotation(
@@ -242,7 +242,7 @@ describe("searchLibrary quality", () => {
     });
   });
 
-  it("indexes the annotation text as note+exact joined by a newline", async () => {
+  it("should index the annotation text as note+exact joined by a newline", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("维修记录", "换了机油"));
       await addSidecarAnnotation(
@@ -283,7 +283,7 @@ describe("search text separates element boundaries", () => {
   const PAGE = (title: string, inner: string): string =>
     `<!doctype html><html><head><title>${title}</title></head><body>${inner}</body></html>`;
 
-  it("finds table-cell terms the glued join hid: SSD1306 and M3", async () => {
+  it("should find table-cell terms the glued join hid: SSD1306 and M3", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(
         join(dir, "parts.html"),
@@ -300,7 +300,7 @@ describe("search text separates element boundaries", () => {
     });
   });
 
-  it("keeps inline boundaries unglued: <b>foo</b>bar indexes foo and bar, never foobar", async () => {
+  it("should keep inline boundaries unglued: <b>foo</b>bar indexes foo and bar, never foobar", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), PAGE("内联", "<p><b>foo</b>bar</p>"));
       const bar = await find(dir, "bar");
@@ -311,7 +311,7 @@ describe("search text separates element boundaries", () => {
     });
   });
 
-  it("splits at <br> and across list items", async () => {
+  it("should split at <br> and across list items", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "br.html"), PAGE("换行", "<p>alpha<br>beta</p>"));
       await writeTextAt(
@@ -326,7 +326,7 @@ describe("search text separates element boundaries", () => {
     });
   });
 
-  it("drops nothing the anchor domain had: every anchor token survives whole or by leading chunk", () => {
+  it("should drop nothing the anchor domain had: every anchor token survives whole or by leading chunk", () => {
     // The anchor model (bodyTextOf) can glue tokens the search model splits apart. Recall
     // safety only needs the token's leading chunk to survive — the segmented half of a
     // glued pair is the search term itself.
@@ -355,7 +355,7 @@ describe("search text separates element boundaries", () => {
 describe("query combination semantics", () => {
   const combineOf = (result: LibrarySearchResult): "and" | "or" => result.combine;
 
-  it("ANDs multi-term queries first and reports combine and", async () => {
+  it("should AND multi-term queries first and report combine and", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "both.html"), DOC("双词", "苹果 香蕉 同盘"));
       await writeTextAt(join(dir, "one.html"), DOC("单词", "苹果 单独放"));
@@ -365,7 +365,7 @@ describe("query combination semantics", () => {
     });
   });
 
-  it("falls back to OR when AND is empty and reports combine or", async () => {
+  it("should fall back to OR when AND is empty and report combine or", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("甲", "苹果 单独放"));
       await writeTextAt(join(dir, "b.html"), DOC("乙", "葡萄 架上挂"));
@@ -377,7 +377,7 @@ describe("query combination semantics", () => {
     });
   });
 
-  it("never prefix-expands a single-character term: 流 must not hit 流水-only docs", async () => {
+  it("should never prefix-expand a single-character term: 流 must not hit 流水-only docs", async () => {
     await withWorkspace(async (dir) => {
       // 流水账 segments to 流水|账 — nothing here is a standalone 流 token, so an exact
       // single-character query must miss; only the unbounded 流* prefix would have hit.
@@ -387,14 +387,14 @@ describe("query combination semantics", () => {
     });
   });
 
-  it("never prefix-expands a one-letter latin term either", async () => {
+  it("should never prefix-expand a one-letter latin term either", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("手册", "the motorcycle engine guide"));
       expect((await find(dir, "m")).results).toEqual([]);
     });
   });
 
-  it("still finds a latin typo when every term resolves under AND", async () => {
+  it("should still find a latin typo when every term resolves under AND", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("手册", "the motorcycle engine guide"));
       const result = await find(dir, "motocycle engin");

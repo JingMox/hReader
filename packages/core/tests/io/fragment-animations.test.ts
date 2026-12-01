@@ -26,7 +26,7 @@ describe("values is a semicolon-separated list and must be checked per item", ()
     expect(codeOfFragment(fragment)).toBe("forbidden_content");
   });
 
-  it("should not treat a single-value semicolon as a list separator ", () => {
+  it("should not treat a single-value semicolon as a list separator", () => {
     expect(codeOfFragment('<svg><animate attributeName="href" to="safe;../x.html"/></svg>')).toBe(
       "no_throw",
     );

@@ -500,7 +500,7 @@ describe("hostile addresses through the CLI", () => {
     "css:__proto__@abcdef12",
   ];
 
-  it.each(HOSTILE)("hr read rejects %j cleanly with bounded output", async (address) => {
+  it.each(HOSTILE)("should reject %j cleanly with bounded output on hr read", async (address) => {
     await withTempDir(async (dir) => {
       seed(dir, FOREIGN_DOC);
       const result = await runCli(["read", "page.html", "--address", address], { cwd: dir });
@@ -511,7 +511,7 @@ describe("hostile addresses through the CLI", () => {
     });
   });
 
-  it.each(HOSTILE)("hr patch rejects %j cleanly with bounded output", async (address) => {
+  it.each(HOSTILE)("should reject %j cleanly with bounded output on hr patch", async (address) => {
     await withTempDir(async (dir) => {
       seed(dir, FOREIGN_DOC);
       const result = await runCli(
@@ -540,7 +540,7 @@ describe("over-limit --address boundedness", () => {
   const PAST_LIMIT = `css:${"<".repeat(1025)}@00000000`;
 
   it.each(["read", "patch"])(
-    "hr %s bounds --json stdout on an over-limit --address",
+    "should bound --json stdout on an over-limit --address via hr %s",
     async (cmd) => {
       await withTempDir(async (dir) => {
         seed(dir, FOREIGN_DOC);
@@ -568,7 +568,7 @@ describe("over-limit --address boundedness", () => {
   );
 
   it.each(["read", "patch"])(
-    "hr %s bounds human stderr on an over-limit --address",
+    "should bound human stderr on an over-limit --address via hr %s",
     async (cmd) => {
       await withTempDir(async (dir) => {
         seed(dir, FOREIGN_DOC);
@@ -594,7 +594,7 @@ describe("over-limit --address boundedness", () => {
   );
 
   it.each(["read", "patch"])(
-    "hr %s takes an exactly-ADDRESS_LIMIT address past the length gate",
+    "should take an exactly-ADDRESS_LIMIT address past the length gate via hr %s",
     async (cmd) => {
       await withTempDir(async (dir) => {
         seed(dir, FOREIGN_DOC);
@@ -622,28 +622,31 @@ describe("over-limit --address boundedness", () => {
     },
   );
 
-  it.each(["read", "patch"])("hr %s flags the first over-limit character", async (cmd) => {
-    await withTempDir(async (dir) => {
-      seed(dir, FOREIGN_DOC);
-      const argv =
-        cmd === "read"
-          ? ["read", "page.html", "--address", PAST_LIMIT]
-          : [
-              "patch",
-              "page.html",
-              "--address",
-              PAST_LIMIT,
-              "--action",
-              "replace",
-              "--html",
-              "<p>x</p>",
-            ];
-      const result = await runCli(argv, { cwd: dir });
+  it.each(["read", "patch"])(
+    "should flag the first over-limit character via hr %s",
+    async (cmd) => {
+      await withTempDir(async (dir) => {
+        seed(dir, FOREIGN_DOC);
+        const argv =
+          cmd === "read"
+            ? ["read", "page.html", "--address", PAST_LIMIT]
+            : [
+                "patch",
+                "page.html",
+                "--address",
+                PAST_LIMIT,
+                "--action",
+                "replace",
+                "--html",
+                "<p>x</p>",
+              ];
+        const result = await runCli(argv, { cwd: dir });
 
-      expect(result.code).toBe(1);
-      expect(result.stderr).toContain("过长");
-    });
-  });
+        expect(result.code).toBe(1);
+        expect(result.stderr).toContain("过长");
+      });
+    },
+  );
 });
 
 // In-process argument parsing: the `addresses` collection in `raw.ts` and the

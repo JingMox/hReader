@@ -49,7 +49,7 @@ describe("bare-string image functions inside print style", () => {
     'background:image("https://intranet.example/x.png")',
     'background:src("https://intranet.example/x.png")',
     'background:im\\61 ge-set("https://intranet.example/x.png" 1x)',
-  ])("a bare-string external link always strips style: %s", (style) => {
+  ])("should always strip style on a bare-string external link: %s", (style) => {
     const html = `<p style="${style.replaceAll('"', "&quot;")}">x</p>`;
     expect(keptStyleOf(html)).toBeUndefined();
   });
@@ -57,13 +57,13 @@ describe("bare-string image functions inside print style", () => {
   it.each([
     "background:image-set(url(https://intranet.example/x.png) 1x)",
     "background:-webkit-image-set(url(//intranet.example/x.png) 1x)",
-  ])("nesting url( inside a function is stripped too: %s", (style) => {
+  ])("should also strip style nesting url( inside a function: %s", (style) => {
     const html = `<p style="${style.replaceAll('"', "&quot;")}">x</p>`;
     expect(keptStyleOf(html)).toBeUndefined();
   });
 
   it.each(["background:image-set('x.png' 1x, 'y.png' 2x)", "background:url(x.png)", "color:red"])(
-    "relative paths and pure attributes are not hurt: %s",
+    "should leave relative paths and pure attributes unhurt: %s",
     (style) => {
       const html = `<p style="${style.replaceAll('"', "&quot;")}">x</p>`;
       expect(keptStyleOf(html)).toBe(style);
@@ -78,7 +78,7 @@ describe("url() image-function defense pinned", () => {
     "background:u\\72 l(//intranet.example/x.png)",
     "background:URL(HTTPS://INTRANET.EXAMPLE/x.png)",
     "background:url(https://evil:80@127.0.0.1/x.png)",
-  ])("url() external links still stripped: %s", (style) => {
+  ])("should still strip url() external links: %s", (style) => {
     const html = `<p style="${style.replaceAll('"', "&quot;")}">x</p>`;
     expect(keptStyleOf(html)).toBeUndefined();
     // Confirm the input really carries style (don't misread "stripped everything" as "never written").

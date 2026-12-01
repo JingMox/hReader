@@ -161,7 +161,7 @@ const HEIGHT_LOW = 7000;
 const HEIGHT_HIGH = 7900;
 
 describe.skipIf(skip !== undefined)("export-foreign", () => {
-  test("hr pdf and hr png export a foreign page through the permission gate with no grant", async () => {
+  test("should export a foreign page through the permission gate with no grant on hr pdf and hr png", async () => {
     const c = foreignCaseOf("export-foreign-denied");
     // No trust.json at all: scripts and network both default to off.
     const pages = await pdfPagesOf(c, "page/index.html", "denied.pdf");
@@ -179,7 +179,7 @@ describe.skipIf(skip !== undefined)("export-foreign", () => {
     );
   }, 120_000);
 
-  test("a scripts+network grant does not resurrect scripts: the snapshot layout is unchanged", async () => {
+  test("should not resurrect scripts on a scripts+network grant: the snapshot layout is unchanged", async () => {
     const c = foreignCaseOf("export-foreign-granted");
     grantOf(c.ws, { scripts: true, network: true });
     const pages = await pdfPagesOf(c, "page/index.html", "granted.pdf");
@@ -191,7 +191,7 @@ describe.skipIf(skip !== undefined)("export-foreign", () => {
     );
   }, 120_000);
 
-  test("managed documents still export through the print sheet end-to-end", async () => {
+  test("should still export managed documents through the print sheet end-to-end", async () => {
     const box = sandbox("export-managed");
     writeFileSync(join(box.ws, "doc.hr.html"), MANAGED_HTML);
     const c: Case = { ws: box.ws, home: box.home, out: (f) => join(box.ws, f) };

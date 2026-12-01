@@ -69,7 +69,7 @@ const resultsOf = (result: unknown): readonly Record<string, unknown>[] => {
 };
 
 describe("hr_search", () => {
-  it("finds a doc with the bounded wire shape", async () => {
+  it("should find a doc with the bounded wire shape", async () => {
     await writeFile(join(workspace, "a.html"), DOC("维修手册", "摩托车 发动机 保养"), "utf8");
     const client = await clientOf();
     const result = await client.callTool({ name: "hr_search", arguments: { query: "摩托车" } });
@@ -88,7 +88,7 @@ describe("hr_search", () => {
     expect(textOf(result).includes(workspace)).toBe(false);
   });
 
-  it("returns annotation hits with the annotation id", async () => {
+  it("should return annotation hits with the annotation id", async () => {
     await writeFile(join(workspace, "a.html"), DOC("维修手册", "换了机油"), "utf8");
     await seedSidecar("a.html", "下次换全合成机油");
     const client = await clientOf();
@@ -99,7 +99,7 @@ describe("hr_search", () => {
     expect(hit?.["path"]).toBe("a.html");
   });
 
-  it("honors the limit argument", async () => {
+  it("should honor the limit argument", async () => {
     for (const name of ["a.html", "b.html", "c.html"]) {
       await writeFile(join(workspace, name), DOC("t", "共享词条 检索词"), "utf8");
     }
@@ -111,7 +111,7 @@ describe("hr_search", () => {
     expect(resultsOf(result).length).toBe(2);
   });
 
-  it("rejects out-of-shape arguments before core sees them", async () => {
+  it("should reject out-of-shape arguments before core sees them", async () => {
     const client = await clientOf();
     for (const args of [
       { query: "" },
@@ -125,7 +125,7 @@ describe("hr_search", () => {
     }
   });
 
-  it("folds a core failure into an error result", async () => {
+  it("should fold a core failure into an error result", async () => {
     const client = await clientOf();
     // Deleting the cwd makes `searchLibrary`'s realpath fail — the tool must answer an
     // isError receipt, not throw out of the SDK handler.
@@ -134,7 +134,7 @@ describe("hr_search", () => {
     expect(isErrorResultOf(result)).toBe(true);
   });
 
-  it("reports a clean answer for an empty workspace", async () => {
+  it("should report a clean answer for an empty workspace", async () => {
     const client = await clientOf();
     const result = await client.callTool({ name: "hr_search", arguments: { query: "摩托" } });
     expect(isRecord(payloadOf(result))).toBe(true);

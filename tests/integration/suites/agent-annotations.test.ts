@@ -58,7 +58,7 @@ describe("agent-annotations", () => {
     home.cleanup();
   });
 
-  test("HTTP sidecar add → outline/list see it → resolve → store on disk flips", async () => {
+  test("should observe an HTTP sidecar add in outline/list, resolve it, and flip the store on disk", async () => {
     // A sidecar annotation created over the HTTP wire (the same call the reader uses).
     const added = await api.postJson(`${docApi(DOC)}/sidecar`, {
       anchor: { exact: "second", prefix: "", suffix: "", start: 15 },
@@ -112,7 +112,7 @@ describe("agent-annotations", () => {
     assertEq(stored[0]?.["status"], "resolved", "on-disk record status");
   });
 
-  test("an unknown id keeps the frozen not-found wording", async () => {
+  test("should keep the frozen not-found wording for an unknown id", async () => {
     const reply = await mcp.call("hr_resolve_annotation", {
       filePath: DOC,
       annotationId: "an-deadbeef",

@@ -43,7 +43,7 @@ const data = (result: Captured): Record<string, unknown> =>
   fieldOf(parseJsonLine(result.stdout), "data") as Record<string, unknown>;
 
 describe("hr search", () => {
-  it("prints one result per line in human mode", async () => {
+  it("should print one result per line in human mode", async () => {
     await withTempDir(async (dir) => {
       writeFileSync(join(dir, "a.html"), DOC("维修", "摩托车 发动机 保养"));
       const result = await runIn(dir, ["search", "摩托车"]);
@@ -54,7 +54,7 @@ describe("hr search", () => {
     });
   });
 
-  it("marks annotation hits as 批注 with the id", async () => {
+  it("should mark annotation hits as 批注 with the id", async () => {
     await withTempDir(async (dir) => {
       writeFileSync(join(dir, "a.html"), DOC("维修", "换了机油"));
       seedSidecar(dir, "a.html", "下次换全合成机油");
@@ -65,7 +65,7 @@ describe("hr search", () => {
     });
   });
 
-  it("returns the result envelope under --json", async () => {
+  it("should return the result envelope under --json", async () => {
     await withTempDir(async (dir) => {
       writeFileSync(join(dir, "a.html"), DOC("维修", "摩托车 发动机"));
       const result = await runIn(dir, ["search", "摩托车", "--json"]);
@@ -84,7 +84,7 @@ describe("hr search", () => {
     });
   });
 
-  it("reports combine or under --json when AND found nothing", async () => {
+  it("should report combine or under --json when AND found nothing", async () => {
     await withTempDir(async (dir) => {
       writeFileSync(join(dir, "a.html"), DOC("维修", "摩托车 发动机"));
       const result = await runIn(dir, ["search", "摩托车 电瓶", "--json"]);
@@ -95,7 +95,7 @@ describe("hr search", () => {
     });
   });
 
-  it("exits 2 on a missing query and a bad --limit", async () => {
+  it("should exit 2 on a missing query and a bad --limit", async () => {
     await withTempDir(async (dir) => {
       for (const argv of [
         ["search"],
@@ -109,7 +109,7 @@ describe("hr search", () => {
     });
   });
 
-  it("honors --limit and writes rebuild diagnostics to stderr in human mode", async () => {
+  it("should honor --limit and write rebuild diagnostics to stderr in human mode", async () => {
     await withTempDir(async (dir) => {
       writeFileSync(join(dir, "a.html"), DOC("维修", "摩托车 发动机"));
       writeFileSync(join(dir, "b.html"), DOC("账本", "摩托车 支出"));
@@ -129,7 +129,7 @@ describe("hr search", () => {
     });
   });
 
-  it("exits 1 when core rejects an over-length query", async () => {
+  it("should exit 1 when core rejects an over-length query", async () => {
     await withTempDir(async (dir) => {
       const result = await runIn(dir, ["search", "检".repeat(201), "--json"]);
       expect(result.code).toBe(1);

@@ -114,7 +114,7 @@ const writtenOf = (target: Written["target"], revision: string): Written => ({
 });
 
 describe("echo dedupe · interleaving probes", () => {
-  it("(c) two queued real patches end on the disk revision, each revision announced at most once", async () => {
+  it("should let two queued real patches end on the disk revision, each revision announced at most once (c)", async () => {
     const workspace = root("hr-ic-ws-");
     const home = root("hr-ic-home-");
     const file = join(workspace, "doc.html");
@@ -147,7 +147,7 @@ describe("echo dedupe · interleaving probes", () => {
     }
   });
 
-  it("(c-inv) probe: an inverted noteWrite order leaves a stale last frame", async () => {
+  it("should leave a stale last frame on an inverted noteWrite order (c-inv probe)", async () => {
     // Hand-driven boundary probe: same-doc writes are serialized by the doc queue and
     // noteWrite order follows dispatchWrite resolution order, so this ordering should
     // be unreachable through real dispatch — but if it ever happened, the last frame
@@ -185,7 +185,7 @@ describe("echo dedupe · interleaving probes", () => {
     }
   });
 
-  it("(d) an external edit inside the window still gets its frame out", async () => {
+  it("should still get the frame out for an external edit inside the window (d)", async () => {
     const workspace = root("hr-id-ws-");
     const home = root("hr-id-home-");
     const file = join(workspace, "doc.html");
@@ -216,7 +216,7 @@ describe("echo dedupe · interleaving probes", () => {
     }
   });
 
-  it("(d2) an external edit landing before the echo read still publishes, then the write path must not erase it", async () => {
+  it("should still publish an external edit landing before the echo read, then the write path must not erase it (d2)", async () => {
     const workspace = root("hr-id2-ws-");
     const home = root("hr-id2-home-");
     const file = join(workspace, "doc.html");
@@ -249,7 +249,7 @@ describe("echo dedupe · interleaving probes", () => {
     }
   });
 
-  it("(e) a write still publishes when the active doc switched inside the window", async () => {
+  it("should still publish a write when the active doc switched inside the window (e)", async () => {
     const workspace = root("hr-ie-ws-");
     const home = root("hr-ie-home-");
     const file = join(workspace, "doc.html");

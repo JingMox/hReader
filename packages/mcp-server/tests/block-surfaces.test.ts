@@ -403,31 +403,37 @@ describe("hostile addresses", () => {
     "css:body > p@12345678 extra",
   ];
 
-  it.each(HOSTILE)("hr_read_node rejects %j cleanly with bounded output", async (address) => {
-    await docIn("page.html", FOREIGN_DOC);
-    const result = await callText("hr_read_node", { filePath: "page.html", address });
+  it.each(HOSTILE)(
+    "should reject %j cleanly with bounded output on hr_read_node",
+    async (address) => {
+      await docIn("page.html", FOREIGN_DOC);
+      const result = await callText("hr_read_node", { filePath: "page.html", address });
 
-    expect(result.isError).toBe(true);
-    expect(result.code).not.toBe("");
-    expect(result.text.length).toBeLessThan(3_000);
-    assertNoHostPaths(result.text, roots);
-  });
+      expect(result.isError).toBe(true);
+      expect(result.code).not.toBe("");
+      expect(result.text.length).toBeLessThan(3_000);
+      assertNoHostPaths(result.text, roots);
+    },
+  );
 
-  it.each(HOSTILE)("hr_patch_node rejects %j cleanly with bounded output", async (address) => {
-    await docIn("page.html", FOREIGN_DOC);
-    const result = await callText("hr_patch_node", {
-      filePath: "page.html",
-      address,
-      action: "replace",
-      htmlContent: "<p>x</p>",
-    });
+  it.each(HOSTILE)(
+    "should reject %j cleanly with bounded output on hr_patch_node",
+    async (address) => {
+      await docIn("page.html", FOREIGN_DOC);
+      const result = await callText("hr_patch_node", {
+        filePath: "page.html",
+        address,
+        action: "replace",
+        htmlContent: "<p>x</p>",
+      });
 
-    expect(result.isError).toBe(true);
-    expect(result.code).not.toBe("");
-    expect(result.text.length).toBeLessThan(3_000);
-    assertNoHostPaths(result.text, roots);
-    expect(await readFile(join(workspace, "page.html"), "utf8")).toBe(FOREIGN_DOC);
-  });
+      expect(result.isError).toBe(true);
+      expect(result.code).not.toBe("");
+      expect(result.text.length).toBeLessThan(3_000);
+      assertNoHostPaths(result.text, roots);
+      expect(await readFile(join(workspace, "page.html"), "utf8")).toBe(FOREIGN_DOC);
+    },
+  );
 });
 
 describe("exactly-one validation before file access", () => {
@@ -437,7 +443,7 @@ describe("exactly-one validation before file access", () => {
     ["hr_read_node", { filePath: "missing.html" }],
     ["hr_patch_node", { filePath: "missing.html", action: "replace", htmlContent: "<p>x</p>" }],
   ])(
-    "%s answers invalid_input when no target is given and the file is missing",
+    "should answer invalid_input on %s when no target is given and the file is missing",
     async (tool, args) => {
       const result = await callText(tool, args);
 
@@ -460,7 +466,7 @@ describe("exactly-one validation before file access", () => {
       },
     ],
   ])(
-    "%s answers invalid_input when both targets are given and the file is missing",
+    "should answer invalid_input on %s when both targets are given and the file is missing",
     async (tool, args) => {
       const result = await callText(tool, args);
 
@@ -484,34 +490,40 @@ describe("over-limit address boundedness", () => {
   it.each([
     ["hr_read_node", { filePath: "page.html" }],
     ["hr_patch_node", { filePath: "page.html", action: "replace", htmlContent: "<p>x</p>" }],
-  ])("%s keeps the error text bounded on an over-limit address", async (tool, args) => {
-    await docIn("page.html", FOREIGN_DOC);
-    const result = await callText(tool, { ...args, address: OVER_LIMIT });
+  ])(
+    "should keep the error text bounded when %s gets an over-limit address",
+    async (tool, args) => {
+      await docIn("page.html", FOREIGN_DOC);
+      const result = await callText(tool, { ...args, address: OVER_LIMIT });
 
-    expect(result.isError).toBe(true);
-    expect(result.code).toBe("invalid_selector");
-    expect(result.text.length).toBeLessThanOrEqual(TEXT_BOUND);
-    assertNoHostPaths(result.text, roots);
-  });
-
-  it.each([
-    ["hr_read_node", { filePath: "page.html" }],
-    ["hr_patch_node", { filePath: "page.html", action: "replace", htmlContent: "<p>x</p>" }],
-  ])("%s takes an exactly-ADDRESS_LIMIT address past the length gate", async (tool, args) => {
-    await docIn("page.html", FOREIGN_DOC);
-    const result = await callText(tool, { ...args, address: AT_LIMIT });
-
-    // The gate is `>`, not `>=`: exactly at the limit the verdict is the ≤1KiB
-    // verbatim echo (cannot parse), never "too long".
-    expect(result.isError).toBe(true);
-    expect(result.text).toContain("无法解析");
-    expect(result.text).not.toContain("过长");
-  });
+      expect(result.isError).toBe(true);
+      expect(result.code).toBe("invalid_selector");
+      expect(result.text.length).toBeLessThanOrEqual(TEXT_BOUND);
+      assertNoHostPaths(result.text, roots);
+    },
+  );
 
   it.each([
     ["hr_read_node", { filePath: "page.html" }],
     ["hr_patch_node", { filePath: "page.html", action: "replace", htmlContent: "<p>x</p>" }],
-  ])("%s flags the first over-limit character", async (tool, args) => {
+  ])(
+    "should take an exactly-ADDRESS_LIMIT address past the length gate on %s",
+    async (tool, args) => {
+      await docIn("page.html", FOREIGN_DOC);
+      const result = await callText(tool, { ...args, address: AT_LIMIT });
+
+      // The gate is `>`, not `>=`: exactly at the limit the verdict is the ≤1KiB
+      // verbatim echo (cannot parse), never "too long".
+      expect(result.isError).toBe(true);
+      expect(result.text).toContain("无法解析");
+      expect(result.text).not.toContain("过长");
+    },
+  );
+
+  it.each([
+    ["hr_read_node", { filePath: "page.html" }],
+    ["hr_patch_node", { filePath: "page.html", action: "replace", htmlContent: "<p>x</p>" }],
+  ])("should flag the first over-limit character on %s", async (tool, args) => {
     await docIn("page.html", FOREIGN_DOC);
     const result = await callText(tool, { ...args, address: PAST_LIMIT });
 

@@ -44,7 +44,7 @@ const docReadsOf = (seen: readonly string[], workspace: string): readonly string
   seen.filter((path) => path.startsWith(workspace) && path.endsWith(".html"));
 
 describe("search index incremental updates", () => {
-  it("re-indexes only the edited doc", async () => {
+  it("should re-index only the edited doc", async () => {
     await withWorkspace(async (dir) => {
       const workspaceReal = await nodePatchDeps.fs.realpath(dir);
       const aPath = join(dir, "a.html");
@@ -66,7 +66,7 @@ describe("search index incremental updates", () => {
     });
   });
 
-  it("drops a deleted doc — its annotation entries leave with it", async () => {
+  it("should drop a deleted doc — its annotation entries leave with it", async () => {
     await withWorkspace(async (dir) => {
       const bPath = join(dir, "b.html");
       await writeTextAt(join(dir, "a.html"), DOC("a", "苹果 种植"));
@@ -102,7 +102,7 @@ describe("search index incremental updates", () => {
     });
   });
 
-  it("an unchanged library never rewrites the index file", async () => {
+  it("should never rewrite the index file for an unchanged library", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("a", "苹果 种植"));
       await find(dir, "苹果");
@@ -113,7 +113,7 @@ describe("search index incremental updates", () => {
     });
   });
 
-  it("a corrupt index rebuilds in full with one diagnostic", async () => {
+  it("should rebuild a corrupt index in full with one diagnostic", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("a", "苹果 种植"));
       await find(dir, "苹果");
@@ -130,7 +130,7 @@ describe("search index incremental updates", () => {
     });
   });
 
-  it("an unknown-version index rebuilds the same way", async () => {
+  it("should rebuild an unknown-version index the same way", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("a", "苹果 种植"));
       await find(dir, "苹果");
@@ -179,7 +179,7 @@ const storedRecordOf = async (
 };
 
 describe("search index sidecar freshness", () => {
-  it("finds a sidecar annotation added to an unchanged doc", async () => {
+  it("should find a sidecar annotation added to an unchanged doc", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("a", "摩托 手册"));
       await writeTextAt(join(dir, "b.html"), DOC("b", "钢铁 冶炼"));
@@ -195,7 +195,7 @@ describe("search index sidecar freshness", () => {
     });
   });
 
-  it("keeps a resolved annotation searchable and persists the new sidecar fingerprint", async () => {
+  it("should keep a resolved annotation searchable and persist the new sidecar fingerprint", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("a", "摩托 手册"));
       const id = await seedSidecar(dir, "a.html", "刹车异响");
@@ -216,7 +216,7 @@ describe("search index sidecar freshness", () => {
     });
   });
 
-  it("drops a deleted sidecar annotation on the next search", async () => {
+  it("should drop a deleted sidecar annotation on the next search", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("a", "摩托 手册"));
       const id = await seedSidecar(dir, "a.html", "火花塞型号");
@@ -228,7 +228,7 @@ describe("search index sidecar freshness", () => {
     });
   });
 
-  it("does not re-read the doc when only its sidecar changed", async () => {
+  it("should not re-read the doc when only its sidecar changed", async () => {
     await withWorkspace(async (dir) => {
       const workspaceReal = await nodePatchDeps.fs.realpath(dir);
       await writeTextAt(join(dir, "a.html"), DOC("a", "摩托 手册"));
@@ -242,7 +242,7 @@ describe("search index sidecar freshness", () => {
     });
   });
 
-  it("a v1 index rebuilds once and then stays quiet", async () => {
+  it("should rebuild a v1 index once and then stay quiet", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("a", "摩托 手册"));
       await find(dir, "摩托");
@@ -262,7 +262,7 @@ describe("search index sidecar freshness", () => {
     });
   });
 
-  it("a corrupt sidecar reports a diagnostic while the doc still answers", async () => {
+  it("should report a diagnostic for a corrupt sidecar while the doc still answers", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("a", "摩托 手册"));
       await seedSidecar(dir, "a.html", "火花塞间隙");
@@ -276,7 +276,7 @@ describe("search index sidecar freshness", () => {
     });
   });
 
-  it("drops the annotation entries when the sidecar file itself is removed", async () => {
+  it("should drop the annotation entries when the sidecar file itself is removed", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("a", "摩托 手册"));
       await seedSidecar(dir, "a.html", "机油型号");
@@ -286,7 +286,7 @@ describe("search index sidecar freshness", () => {
     });
   });
 
-  it("keeps meta entries through a sidecar refresh and skips a colliding sidecar id", async () => {
+  it("should keep meta entries through a sidecar refresh and skip a colliding sidecar id", async () => {
     await withWorkspace(async (dir) => {
       const doc = [
         "<!doctype html>",
@@ -336,7 +336,7 @@ describe("search index sidecar freshness", () => {
     });
   });
 
-  it("refreshes annotations when a doc is touched and its sidecar moved together", async () => {
+  it("should refresh annotations when a doc is touched and its sidecar moved together", async () => {
     await withWorkspace(async (dir) => {
       const file = join(dir, "a.html");
       await writeTextAt(file, DOC("a", "摩托 手册"));
@@ -356,7 +356,7 @@ describe("search index sidecar freshness", () => {
     });
   });
 
-  it("a failed sidecar read keeps the old fingerprint so the next query retries", async () => {
+  it("should keep the old fingerprint on a failed sidecar read so the next query retries", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("a", "摩托 手册"));
       await find(dir, "摩托");
@@ -381,7 +381,7 @@ describe("search index sidecar freshness", () => {
     });
   });
 
-  it("a failed sidecar read on a touched doc still persists the new doc fingerprint", async () => {
+  it("should still persist the new doc fingerprint when a sidecar read fails on a touched doc", async () => {
     await withWorkspace(async (dir) => {
       const file = join(dir, "a.html");
       await writeTextAt(file, DOC("a", "摩托 手册"));
@@ -415,7 +415,7 @@ describe("search index sidecar freshness", () => {
     });
   });
 
-  it("an unstatable sidecar reports a diagnostic and the refresh still reads the store", async () => {
+  it("should report a diagnostic for an unstatable sidecar while the refresh still reads the store", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("a", "摩托 手册"));
       await seedSidecar(dir, "a.html", "变速箱油位");

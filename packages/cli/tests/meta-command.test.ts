@@ -20,7 +20,7 @@ const data = (result: { stdout: string }): Record<string, unknown> =>
   fieldOf(parseJsonLine(result.stdout), "data") as Record<string, unknown>;
 
 describe("hr meta · read", () => {
-  it("prints an empty metadata view in human mode", async () => {
+  it("should print an empty metadata view in human mode", async () => {
     await withTempDir(async (dir) => {
       seed(dir);
       const result = await runIn(dir, ["meta", "a.html"]);
@@ -34,7 +34,7 @@ describe("hr meta · read", () => {
     });
   });
 
-  it("returns the metadata envelope under --json", async () => {
+  it("should return the metadata envelope under --json", async () => {
     await withTempDir(async (dir) => {
       seed(dir);
       const result = await runIn(dir, ["meta", "a.html", "--json"]);
@@ -54,7 +54,7 @@ describe("hr meta · read", () => {
 });
 
 describe("hr meta · write", () => {
-  it("adds repeated --tag values and reads them back", async () => {
+  it("should add repeated --tag values and read them back", async () => {
     await withTempDir(async (dir) => {
       seed(dir);
       const written = await runIn(dir, ["meta", "a.html", "--tag", "园艺", "--tag=笔记"]);
@@ -71,7 +71,7 @@ describe("hr meta · write", () => {
     });
   });
 
-  it("removes --untag values case-insensitively", async () => {
+  it("should remove --untag values case-insensitively", async () => {
     await withTempDir(async (dir) => {
       seed(dir);
       await runIn(dir, ["meta", "a.html", "--tag", "Draft", "--tag", "keep"]);
@@ -83,7 +83,7 @@ describe("hr meta · write", () => {
     });
   });
 
-  it("sets --source-url and clears it with --clear-source-url", async () => {
+  it("should set --source-url and clear it with --clear-source-url", async () => {
     await withTempDir(async (dir) => {
       seed(dir);
       const set = await runIn(dir, ["meta", "a.html", "--source-url", "https://example.com/page"]);
@@ -96,7 +96,7 @@ describe("hr meta · write", () => {
     });
   });
 
-  it("reports changed:false when the same tags are written again", async () => {
+  it("should report changed:false when the same tags are written again", async () => {
     await withTempDir(async (dir) => {
       seed(dir);
       await runIn(dir, ["meta", "a.html", "--tag", "x"]);
@@ -106,7 +106,7 @@ describe("hr meta · write", () => {
     });
   });
 
-  it("mixes --tag/--untag/--source-url in one write", async () => {
+  it("should mix --tag/--untag/--source-url in one write", async () => {
     await withTempDir(async (dir) => {
       seed(dir);
       await runIn(dir, ["meta", "a.html", "--tag", "keep", "--tag", "drop"]);
@@ -128,7 +128,7 @@ describe("hr meta · write", () => {
 });
 
 describe("hr meta · paths and errors", () => {
-  it("handles a Chinese and a space-carrying file name", async () => {
+  it("should handle a Chinese and a space-carrying file name", async () => {
     await withTempDir(async (dir) => {
       seed(dir, "我的 文档.html");
       const result = await runIn(dir, ["meta", "我的 文档.html", "--tag", "读"]);
@@ -138,7 +138,7 @@ describe("hr meta · paths and errors", () => {
     });
   });
 
-  it("exits 2 on usage errors — missing file, extras, conflicting flags, unknown flag", async () => {
+  it("should exit 2 on usage errors — missing file, extras, conflicting flags, unknown flag", async () => {
     await withTempDir(async (dir) => {
       seed(dir);
       for (const argv of [
@@ -155,7 +155,7 @@ describe("hr meta · paths and errors", () => {
     });
   });
 
-  it("exits 1 when core rejects a bad source URL", async () => {
+  it("should exit 1 when core rejects a bad source URL", async () => {
     await withTempDir(async (dir) => {
       seed(dir);
       const result = await runIn(dir, ["meta", "a.html", "--source-url", "javascript:x", "--json"]);
@@ -166,7 +166,7 @@ describe("hr meta · paths and errors", () => {
     });
   });
 
-  it("warns on stderr when the table is corrupt but still answers", async () => {
+  it("should warn on stderr when the table is corrupt but still answers", async () => {
     await withTempDir(async (dir) => {
       seed(dir);
       mkdirSync(join(dir, ".hreader"), { recursive: true });
@@ -179,7 +179,7 @@ describe("hr meta · paths and errors", () => {
     });
   });
 
-  it("caps a long tag list in human mode and keeps the count", async () => {
+  it("should cap a long tag list in human mode and keep the count", async () => {
     await withTempDir(async (dir) => {
       seed(dir);
       const tags = ["一".repeat(40), "二".repeat(40), "三".repeat(40)];
@@ -190,7 +190,7 @@ describe("hr meta · paths and errors", () => {
     });
   });
 
-  it("exits 3 for a missing document — not_a_file is the IO tier", async () => {
+  it("should exit 3 for a missing document — not_a_file is the IO tier", async () => {
     await withTempDir(async (dir) => {
       const result = await runIn(dir, ["meta", "missing.html", "--json"]);
       expect(result.code).toBe(3);

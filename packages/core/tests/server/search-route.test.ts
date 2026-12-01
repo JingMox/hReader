@@ -31,14 +31,14 @@ const seedSearch = (workspace: string): void => {
 const searchPath = (query: string): string => `/api/search?q=${encodeURIComponent(query)}`;
 
 describe("GET /api/search", () => {
-  it("401 without a cookie", async () => {
+  it("should answer 401 without a cookie", async () => {
     await withServer(async (ctx) => {
       const response = await httpCall(ctx.port, { path: searchPath("摩托车") });
       expect(response.status).toBe(401);
     }, seedSearch);
   });
 
-  it("403 for `Origin: null` even with a cookie", async () => {
+  it("should answer 403 for `Origin: null` even with a cookie", async () => {
     await withServer(async (ctx) => {
       const response = await httpCall(ctx.port, {
         path: searchPath("摩托车"),
@@ -48,7 +48,7 @@ describe("GET /api/search", () => {
     }, seedSearch);
   });
 
-  it("200 with the result envelope and workspace-relative paths", async () => {
+  it("should answer 200 with the result envelope and workspace-relative paths", async () => {
     await withServer(async (ctx) => {
       const response = await httpCall(ctx.port, {
         path: searchPath("摩托车"),
@@ -69,7 +69,7 @@ describe("GET /api/search", () => {
     }, seedSearch);
   });
 
-  it("400 when q is missing, empty, over 200 code points, or limit is malformed", async () => {
+  it("should answer 400 when q is missing, empty, over 200 code points, or limit is malformed", async () => {
     await withServer(async (ctx) => {
       const cookie = cookieOf(ctx.token);
       for (const path of [
@@ -98,7 +98,7 @@ describe("GET /api/search", () => {
     }, seedSearch);
   });
 
-  it("400 with the route-level messages for a missing q and a non-integer limit", async () => {
+  it("should answer 400 with the route-level messages for a missing q and a non-integer limit", async () => {
     await withServer(async (ctx) => {
       const cookie = cookieOf(ctx.token);
       const noQ = jsonBodyOf(
@@ -127,7 +127,7 @@ describe("GET /api/search", () => {
     }, seedSearch);
   });
 
-  it("accepts the limit bounds 1 and 100", async () => {
+  it("should accept the limit bounds 1 and 100", async () => {
     await withServer(async (ctx) => {
       const cookie = cookieOf(ctx.token);
       for (const limit of [1, 100]) {
@@ -140,7 +140,7 @@ describe("GET /api/search", () => {
     }, seedSearch);
   });
 
-  it("limit shapes the result list", async () => {
+  it("should let limit shape the result list", async () => {
     await withServer(async (ctx) => {
       const cookie = cookieOf(ctx.token);
       const response = await httpCall(ctx.port, {
