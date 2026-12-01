@@ -185,6 +185,10 @@ fn find_ascii_ci(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
 /// U+10FFFF) fail — the caller then keeps the raw text, the same treatment
 /// invalid decimal references get. NUL decodes to U+FFFD as in HTML itself.
 fn parse_numeric_entity(bytes: &[u8], start: usize) -> Option<(char, usize)> {
+    // The caller only checks bytes[start] == '&'; the '#' is required here.
+    if bytes.get(start + 1) != Some(&b'#') {
+        return None;
+    }
     let mut i = start + 2;
     let radix = match bytes.get(i) {
         Some(b'x') | Some(b'X') => {
@@ -216,17 +220,43 @@ fn parse_numeric_entity(bytes: &[u8], start: usize) -> Option<(char, usize)> {
     Some((ch, i + 1))
 }
 
-/// Decode `&#…;` numeric references, leaving malformed ones in place. Runs
-/// before the named-entity pass so `&amp;#65;` stays literal, matching how
-/// HTML itself resolves `&amp;` before anything numeric.
-fn decode_numeric_entities(raw: &str) -> String {
+/// Parse `&name;` at `start` (the `&`) for the small named set the reader
+/// decodes, returning the decoded character and the index right after `;`.
+/// The `;` is required, matching the strictness numeric references get.
+fn parse_named_entity(bytes: &[u8], start: usize) -> Option<(char, usize)> {
+    const NAMED: [(&[u8], char); 6] = [
+        (b"nbsp", ' '),
+        (b"amp", '&'),
+        (b"lt", '<'),
+        (b"gt", '>'),
+        (b"quot", '"'),
+        (b"apos", '\''),
+    ];
+    for (name, ch) in NAMED {
+        let end = start + 1 + name.len();
+        if bytes.get(start + 1..end) == Some(name) && bytes.get(end) == Some(&b';') {
+            return Some((ch, end + 1));
+        }
+    }
+    None
+}
+
+/// Decode the entities a `<title>` may carry in one left-to-right pass: at
+/// each `&`, try a numeric reference, then the named set; a match emits the
+/// decoded character and scanning resumes after the `;`, so the output is
+/// never rescanned — `&#38;lt;` stays `&lt;` (HTML semantics) rather than
+/// collapsing to `<`, and `&amp;lt;` stays `&lt;` too. A reference without
+/// its `;` (`&#65`, `&amp`) or a malformed/non-scalar numeric stays literal
+/// on purpose — the same strictness the named entities have always had.
+fn decode_title_entities(raw: &str) -> String {
     let bytes = raw.as_bytes();
     let mut out = String::with_capacity(raw.len());
     let mut copied = 0;
     let mut i = 0;
-    while i + 1 < bytes.len() {
-        if bytes[i] == b'&' && bytes[i + 1] == b'#' {
-            if let Some((ch, end)) = parse_numeric_entity(bytes, i) {
+    while i < bytes.len() {
+        if bytes[i] == b'&' {
+            let parsed = parse_numeric_entity(bytes, i).or_else(|| parse_named_entity(bytes, i));
+            if let Some((ch, end)) = parsed {
                 out.push_str(&raw[copied..i]);
                 out.push(ch);
                 copied = end;
@@ -238,16 +268,6 @@ fn decode_numeric_entities(raw: &str) -> String {
     }
     out.push_str(&raw[copied..]);
     out
-}
-
-fn decode_title_entities(raw: &str) -> String {
-    decode_numeric_entities(raw)
-        .replace("&nbsp;", " ")
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&apos;", "'")
 }
 
 /// Best-effort `<title>` extraction for a folded page directory: bounded read,
@@ -1273,7 +1293,7 @@ mod tests {
     #[test]
     fn html_title_entities_do_not_decode_twice() {
         let dir = temp_ws("title-single-pass");
-        let cases: [(&str, &str, Option<&str>); 7] = [
+        let cases: [(&str, &str, Option<&str>); 8] = [
             ("num-lt", "<title>&#38;lt;</title>", Some("&lt;")),
             ("hex-amp", "<title>&#x26;amp;</title>", Some("&amp;")),
             ("num-nbsp", "<title>&#38;nbsp;</title>", Some("&nbsp;")),
@@ -1281,6 +1301,7 @@ mod tests {
             ("amp-hex", "<title>&amp;#x41;</title>", Some("&#x41;")),
             ("num-gt", "<title>&#38;gt;x</title>", Some("&gt;x")),
             ("lt-tail", "<title>&lt;&#38;lt;</title>", Some("<&lt;")),
+            ("bare-digits", "<title>&49;</title>", Some("&49;")),
         ];
         for (name, html, expected) in cases {
             let p = dir.join(format!("{name}.html"));
@@ -1358,8 +1379,8 @@ mod tests {
         }
 
         let tokens: [&str; 20] = [
-            "&", "#", "x", "X", ";", "0", "9", "4", "1", "amp", "lt", "gt", "quot", "nbsp",
-            "apos", "&#", "&#x", "&amp;", "&#38;", "é",
+            "&", "#", "x", "X", ";", "0", "9", "4", "1", "amp", "lt", "gt", "quot", "nbsp", "apos",
+            "&#", "&#x", "&amp;", "&#38;", "é",
         ];
         // Fixed-seed xorshift64: deterministic on every platform.
         let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
