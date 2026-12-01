@@ -1076,4 +1076,45 @@ mod tests {
         assert_eq!(html_page_title(&late), None);
         let _ = fs::remove_dir_all(&dir);
     }
+
+    /// Numeric character references decode in both bases: `&#x41;`/`&#X41;`
+    /// yield `A` just like `&#65;`. Malformed references and non-scalar values
+    /// (surrogates, above U+10FFFF, digit overflow) stay literal — the same
+    /// treatment invalid decimal references get; NUL maps to U+FFFD as in
+    /// HTML itself.
+    #[test]
+    fn html_title_decodes_numeric_entities() {
+        let dir = temp_ws("title-entities");
+        let cases: [(&str, &str, Option<&str>); 19] = [
+            ("dec", "<title>&#65; B</title>", Some("A B")),
+            ("dec-amp", "<title>a &#38; b</title>", Some("a & b")),
+            ("hex", "<title>&#x41; B</title>", Some("A B")),
+            ("hex-cap-x", "<title>&#X41;</title>", Some("A")),
+            ("hex-mixed", "<title>&#x6a;&#x4A;</title>", Some("jJ")),
+            ("hex-astro", "<title>&#x1F680;</title>", Some("🚀")),
+            ("hex-apos", "<title>it&#x27;s</title>", Some("it's")),
+            ("nul", "<title>a&#0;b</title>", Some("a\u{FFFD}b")),
+            ("hex-nul", "<title>a&#x0;b</title>", Some("a\u{FFFD}b")),
+            ("empty", "<title>&#;x</title>", Some("&#;x")),
+            ("hex-empty", "<title>&#x;y</title>", Some("&#x;y")),
+            ("hex-bad", "<title>&#xZZ;</title>", Some("&#xZZ;")),
+            ("surrogate", "<title>&#xD800;</title>", Some("&#xD800;")),
+            ("dec-surrogate", "<title>&#55296;</title>", Some("&#55296;")),
+            ("too-big", "<title>&#x110000;</title>", Some("&#x110000;")),
+            ("dec-too-big", "<title>&#1114112;</title>", Some("&#1114112;")),
+            ("no-semi", "<title>&#x41</title>", Some("&#x41")),
+            ("amp-then-dec", "<title>&amp;#65;</title>", Some("&#65;")),
+            (
+                "overflow",
+                "<title>&#999999999999;</title>",
+                Some("&#999999999999;"),
+            ),
+        ];
+        for (name, html, expected) in cases {
+            let p = dir.join(format!("{name}.html"));
+            fs::write(&p, html).expect("write");
+            assert_eq!(html_page_title(&p).as_deref(), expected, "{name}");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
