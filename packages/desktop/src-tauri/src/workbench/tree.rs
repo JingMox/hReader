@@ -294,6 +294,13 @@ fn scan_dir(dir: &Path, rel: &str, depth: usize, budget: &mut ScanBudget) -> Dir
         // D10 rule 2: the sole HTML file claims every other entry, provided a
         // claimed subdirectory is `clean` (no HTML of its own, fully scanned).
         let (name, path, entry_rel) = html_files.swap_remove(0);
+        // The page claims its node budget before its resources do: an asset
+        // flood truncates the listing, it must not push the document out of
+        // the tree.
+        let page_fits = budget.remaining > 0;
+        if page_fits {
+            budget.remaining -= 1;
+        }
         let mut page_assets: Vec<TreeNode> = Vec::new();
         for scan in scanned {
             match scan.node {
@@ -311,27 +318,25 @@ fn scan_dir(dir: &Path, rel: &str, depth: usize, budget: &mut ScanBudget) -> Dir
             page_assets.push(file_node(fname, frel, true, Vec::new()));
         }
         page_assets.sort_by(compare_tree_nodes);
-        if budget.remaining == 0 {
+        if !page_fits {
             complete = false;
+        } else if is_index_page(&name) && children.is_empty() {
+            // The whole directory is one page plus its resources: collapse it.
+            let page = file_node(name, entry_rel.clone(), false, Vec::new());
+            return DirScan {
+                node: Some(TreeNode {
+                    name: dir_name_of(dir, rel),
+                    path: rel.to_string(),
+                    kind: TreeEntryKind::PageFolder,
+                    children: vec![page],
+                    assets: page_assets,
+                    title: html_page_title(&path),
+                    entry: Some(entry_rel),
+                    hidden: false,
+                }),
+                clean: false,
+            };
         } else {
-            budget.remaining -= 1;
-            if is_index_page(&name) && children.is_empty() {
-                // The whole directory is one page plus its resources: collapse it.
-                let page = file_node(name, entry_rel.clone(), false, Vec::new());
-                return DirScan {
-                    node: Some(TreeNode {
-                        name: dir_name_of(dir, rel),
-                        path: rel.to_string(),
-                        kind: TreeEntryKind::PageFolder,
-                        children: vec![page],
-                        assets: page_assets,
-                        title: html_page_title(&path),
-                        entry: Some(entry_rel),
-                        hidden: false,
-                    }),
-                    clean: false,
-                };
-            }
             children.push(file_node(name, entry_rel, false, page_assets));
         }
     } else {
