@@ -232,22 +232,26 @@ describe("browserHostStatus", () => {
     const fake = fakeFs({});
     fake.state.dirs.add("/a/lib");
     fake.state.dirs.add("/b/lib");
+    fake.state.dirs.add("/ws/second");
     fake.state.dirs.add("/other");
     fake.state.links.set("/alias", "/a/lib");
     await addWorkspace(HOME, "/a/lib", fake.port);
+    await addWorkspace(HOME, "/ws/second", fake.port);
     const statusOf = (workspace?: string) =>
-      browserHostStatus(
-        { home: HOME, platform: "linux", workspace },
-        installDepsOf(fake),
-      );
+      browserHostStatus({ home: HOME, platform: "linux", workspace }, installDepsOf(fake));
     // The registered dir itself, and a symlinked alias that realpaths to it.
     expect((await statusOf("/a/lib")).workspaceRegistered).toBe(true);
     expect((await statusOf("/alias")).workspaceRegistered).toBe(true);
+    // A hit on any entry counts, not every entry.
+    expect((await statusOf("/ws/second")).workspaceRegistered).toBe(true);
     // A different folder with the same name is NOT the registered workspace.
     expect((await statusOf("/b/lib")).workspaceRegistered).toBe(false);
     expect((await statusOf("/other")).workspaceRegistered).toBe(false);
-    // An unresolvable workspace and an absent argument both mean unregistered.
-    expect((await statusOf("/missing")).workspaceRegistered).toBe(false);
+    // An unresolvable workspace and an absent argument both mean unregistered;
+    // the registry verdict itself is unaffected by a workspace that won't resolve.
+    const unresolvable = await statusOf("/missing");
+    expect(unresolvable.workspaceRegistered).toBe(false);
+    expect(unresolvable.registry).toBe("ok");
     expect((await statusOf()).workspaceRegistered).toBe(false);
   });
 
@@ -303,6 +307,18 @@ describe("browserHostStatus", () => {
       (await browserHostStatus({ home: HOME, platform: "linux" }, installDepsOf(foreign))).browsers
         .chrome,
     ).toEqual({ installed: false, launcherOk: true });
+
+    // Extra origins alongside ours do not disqualify the install — the pin is `some`, not `every`.
+    const shared = fakeFs({});
+    shared.state.files.set(
+      `${CHROME_DIR}/${MANIFEST_FILE}`,
+      bytes(manifest(LAUNCHER, [EXTENSION_ORIGIN, "chrome-extension://other/"])),
+    );
+    shared.state.files.set(LAUNCHER, bytes("#!/bin/sh\n"));
+    expect(
+      (await browserHostStatus({ home: HOME, platform: "linux" }, installDepsOf(shared))).browsers
+        .chrome,
+    ).toEqual({ installed: true, launcherOk: true });
   });
 });
 
@@ -451,9 +467,7 @@ describe("installBrowserHostCommand · --status receipt", () => {
     fake.state.dirs.add("/ws/lib");
     await addWorkspace(HOME, "/ws/lib", fake.port);
     await seedInstall(fake, ["chrome"]);
-    const text = await installBrowserHostCommand(
-      statusInput(fake, { statusWorkspace: "/ws/lib" }),
-    );
+    const text = await installBrowserHostCommand(statusInput(fake, { statusWorkspace: "/ws/lib" }));
     const envelope = parseJsonLine(text) as Record<string, unknown>;
     const data = fieldOf(envelope, "data");
     expect(keysOf(data)).toEqual([
@@ -564,7 +578,9 @@ describe("run · install-browser-host --status dispatch", () => {
       await mkdirAt(sameNamed);
       await mkdirAt(home);
       const install = ioOf(home, registered);
-      expect(await run(["install-browser-host", "--workspace", registered, "--json"], install.io)).toBe(0);
+      expect(
+        await run(["install-browser-host", "--workspace", registered, "--json"], install.io),
+      ).toBe(0);
       // Same basename, different real dir: not the registered workspace.
       const other = ioOf(home, sameNamed);
       expect(await run(["install-browser-host", "--status", "--json"], other.io)).toBe(0);
