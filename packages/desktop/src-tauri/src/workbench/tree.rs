@@ -1266,4 +1266,120 @@ mod tests {
         }
         let _ = fs::remove_dir_all(&dir);
     }
+
+    /// Decoding is a single left-to-right pass: a character produced by one
+    /// reference never starts another. `&#38;lt;` is the literal text `&lt;`
+    /// (HTML semantics), not `<`; `&amp;lt;` stays `&lt;` for the same reason.
+    #[test]
+    fn html_title_entities_do_not_decode_twice() {
+        let dir = temp_ws("title-single-pass");
+        let cases: [(&str, &str, Option<&str>); 7] = [
+            ("num-lt", "<title>&#38;lt;</title>", Some("&lt;")),
+            ("hex-amp", "<title>&#x26;amp;</title>", Some("&amp;")),
+            ("num-nbsp", "<title>&#38;nbsp;</title>", Some("&nbsp;")),
+            ("amp-lt", "<title>&amp;lt;</title>", Some("&lt;")),
+            ("amp-hex", "<title>&amp;#x41;</title>", Some("&#x41;")),
+            ("num-gt", "<title>&#38;gt;x</title>", Some("&gt;x")),
+            ("lt-tail", "<title>&lt;&#38;lt;</title>", Some("<&lt;")),
+        ];
+        for (name, html, expected) in cases {
+            let p = dir.join(format!("{name}.html"));
+            fs::write(&p, html).expect("write");
+            assert_eq!(html_page_title(&p).as_deref(), expected, "{name}");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Differential check against an independent single-pass reference
+    /// decoder (numeric reference first, then the named set; anything else
+    /// literal) over random soup heavy in entity syntax.
+    #[test]
+    fn html_title_entity_decoding_matches_reference() {
+        fn reference_decode(raw: &str) -> String {
+            const NAMED: [(&str, char); 6] = [
+                ("nbsp", ' '),
+                ("amp", '&'),
+                ("lt", '<'),
+                ("gt", '>'),
+                ("quot", '"'),
+                ("apos", '\''),
+            ];
+            let mut out = String::with_capacity(raw.len());
+            let mut rest = raw;
+            while !rest.is_empty() {
+                if let Some(tail) = rest.strip_prefix("&#") {
+                    let (radix, digit_src) = match tail.strip_prefix(['x', 'X']) {
+                        Some(hex_tail) => (16, hex_tail),
+                        None => (10, tail),
+                    };
+                    let n = digit_src
+                        .bytes()
+                        .take_while(|b| {
+                            if radix == 16 {
+                                b.is_ascii_hexdigit()
+                            } else {
+                                b.is_ascii_digit()
+                            }
+                        })
+                        .count();
+                    if n > 0 && digit_src[n..].starts_with(';') {
+                        if let Ok(value) = u32::from_str_radix(&digit_src[..n], radix) {
+                            let ch = if value == 0 {
+                                Some('\u{FFFD}')
+                            } else {
+                                char::from_u32(value)
+                            };
+                            if let Some(ch) = ch {
+                                out.push(ch);
+                                rest = &digit_src[n + 1..];
+                                continue;
+                            }
+                        }
+                    }
+                } else if let Some(body) = rest.strip_prefix('&') {
+                    let mut matched = false;
+                    for (name, ch) in NAMED {
+                        if body.starts_with(name) && body[name.len()..].starts_with(';') {
+                            out.push(ch);
+                            rest = &rest[name.len() + 2..];
+                            matched = true;
+                            break;
+                        }
+                    }
+                    if matched {
+                        continue;
+                    }
+                }
+                let ch = rest.chars().next().expect("non-empty");
+                out.push(ch);
+                rest = &rest[ch.len_utf8()..];
+            }
+            out
+        }
+
+        let tokens: [&str; 20] = [
+            "&", "#", "x", "X", ";", "0", "9", "4", "1", "amp", "lt", "gt", "quot", "nbsp",
+            "apos", "&#", "&#x", "&amp;", "&#38;", "é",
+        ];
+        // Fixed-seed xorshift64: deterministic on every platform.
+        let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for case in 0..4000 {
+            let len = (next() % 24) as usize;
+            let mut input = String::new();
+            for _ in 0..len {
+                input.push_str(tokens[(next() as usize) % tokens.len()]);
+            }
+            assert_eq!(
+                decode_title_entities(&input),
+                reference_decode(&input),
+                "case {case} input {input:?}"
+            );
+        }
+    }
 }
