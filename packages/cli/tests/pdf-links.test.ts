@@ -172,6 +172,12 @@ const URI_CASES: readonly (readonly [string, boolean])[] = [
   ["file:///tmp/x.png", false],
   [EXPORT_URL, false],
   ["https://HREADER-EXPORT.INVALID/f/cap/x", false],
+  // A single trailing dot is the same host's FQDN spelling — the verdict must
+  // not change for it, in either casing. Two trailing dots are a different
+  // name that never folds onto the export host: an ordinary external link.
+  ["http://hreader-export.invalid./f/cap/x", false],
+  ["https://HREADER-EXPORT.INVALID./f/cap/x", false],
+  ["http://hreader-export.invalid../f/cap/x", true],
 ];
 
 describe("sanitizePdfLinks · /URI allowlist", () => {
