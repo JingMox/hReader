@@ -1,5 +1,5 @@
-// 这层管：演示模式——reduce 的页码钳制、widget 的 data 属性同步、步进拦截、
-// hash 续页与全屏副作用、退出时的清理与滚动复位。
+// This layer tests: present mode — reduce's page-number clamping, the widget's data-attribute syncing, step interception,
+// hash page-restore and fullscreen side effects, cleanup and scroll reset on exit.
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -103,7 +103,7 @@ const slideAttrs = (fake: FakeHost): readonly (readonly [string, string])[] =>
 
 const stepSelector = (id: string): string => `${ROOT} [data-hr-id="${id}"] [data-hr-step]`;
 
-describe("reduce · 演示页码", () => {
+describe("reduce · present page number", () => {
   const entered = dispatch(stateOf({ pages: ["a", "b", "c"] }), { kind: "presentEntered" });
 
   it("should enter present mode at page 0", () => {
@@ -191,7 +191,7 @@ describe("reduce · 演示页码", () => {
   });
 });
 
-describe("present · 入口按钮与页码", () => {
+describe("present · entry button and page number", () => {
   const kindSelector = `${ROOT} article[data-hr-kind="slides"]`;
 
   it("should show the button only for slides documents", () => {
@@ -202,8 +202,8 @@ describe("present · 入口按钮与页码", () => {
       (call) => call.op === "attr" && call.args[0] === `${ROOT} #hr-present-btn`,
     );
     expect(hidden.at(-1)?.args[2]).toBe("");
-    // kind 读的是挂载出的 `<article>` 的 DOM 属性：主题 CSS 里就含 `data-hr-kind="slides"` 选择器文本，
-    // 对 `documentHtml` 做字符串匹配会连 note 文档都误判成 slides。
+    // kind reads the DOM attribute of the mounted `<article>`: the theme CSS itself contains the `data-hr-kind="slides"` selector text,
+    // so a string match over `documentHtml` would misjudge even note documents as slides.
     fake.all.set(kindSelector, [fakeElement("article")]);
     widget.update(stateOf({ documentHtml: SLIDES_HTML, pages: ["hr-a"] }));
     hidden = fake.calls.filter(
@@ -216,14 +216,14 @@ describe("present · 入口按钮与页码", () => {
     const fake = createFakeHost();
     const widget = mountOf(fake, shellOf().shell);
     fake.all.set(kindSelector, [fakeElement("article")]);
-    // 记账帧先到：slides 的 <article> 已渲染但页表还没回来——此刻放出按钮，
-    // 点击发的 presentEntered 会被 reduce 拒掉（pages 空），用户点的是死按钮。
+    // The bookkeeping frame arrives first: the slides `<article>` is rendered but the page table is not back — releasing the button now
+    // makes clicks emit presentEntered that reduce rejects (pages empty): a dead button.
     widget.update(stateOf({ documentHtml: SLIDES_HTML, pages: [] }));
     let hidden = fake.calls.filter(
       (call) => call.op === "attr" && call.args[0] === `${ROOT} #hr-present-btn`,
     );
     expect(hidden.at(-1)?.args[2]).toBe("");
-    // 页表随水合帧落地：按钮这才放出来。
+    // The page table lands with the hydration frame: only then is the button released.
     widget.update(stateOf({ documentHtml: SLIDES_HTML, pages: ["hr-a"] }));
     hidden = fake.calls.filter(
       (call) => call.op === "attr" && call.args[0] === `${ROOT} #hr-present-btn`,
@@ -310,7 +310,7 @@ describe("present · 入口按钮与页码", () => {
   });
 });
 
-describe("present · 页内步进", () => {
+describe("present · in-page steps", () => {
   it("should reveal steps before turning the page", () => {
     const fake = createFakeHost();
     const steps = [fakeElement("li"), fakeElement("li")];
@@ -376,7 +376,7 @@ describe("present · 页内步进", () => {
   });
 });
 
-describe("present · hash 续页与全屏退出", () => {
+describe("present · hash page-restore and fullscreen exit", () => {
   it("should jump to the hashed page on entry instead of painting the wrong one", () => {
     const fake = createFakeHost();
     const { shell, log } = shellOf({ hash: "p=3" });
@@ -384,7 +384,7 @@ describe("present · hash 续页与全屏退出", () => {
     const widget = mountOf(fake, shell, intents);
     widget.update(presenting({ present: { active: true, page: 0 } }));
     expect(intents).toEqual([{ kind: "presentMoved", page: 2 }]);
-    // 跳页意图由重入的那帧绘制，本帧不许先画错的一页。
+    // The jump intent is painted by the re-entry frame; this frame must not paint the wrong page first.
     expect(slideAttrs(fake)).toHaveLength(0);
     widget.update(presenting({ present: { active: true, page: 2 } }));
     expect(log.enters).toHaveLength(1);
@@ -395,7 +395,7 @@ describe("present · hash 续页与全屏退出", () => {
     const { shell } = shellOf({ hash: "p=2" });
     const intents: ReaderIntent[] = [];
     const widget = mountOf(fake, shell, intents);
-    // 续页要等页表：记账帧 pages 还没回来时不发意图，页表到位的那一帧才发。
+    // Restore waits for the page table: no intent while the bookkeeping frame's pages are still out; the intent fires on the frame the table lands.
     widget.update(stateOf());
     widget.update(stateOf({ pages: ["a", "b", "c"] }));
     expect(intents).toEqual([{ kind: "presentEntered", page: 1 }]);
@@ -476,7 +476,7 @@ describe("present · hash 续页与全屏退出", () => {
   });
 });
 
-describe("present · 边界", () => {
+describe("present · boundaries", () => {
   it("should paint an empty step list when the active page id is missing", () => {
     const fake = createFakeHost();
     const widget = mountOf(fake, shellOf().shell);
@@ -495,7 +495,7 @@ describe("present · 边界", () => {
   });
 });
 
-describe("present · 演讲者备注", () => {
+describe("present · speaker notes", () => {
   const styles = readFileSync(join(import.meta.dirname, "..", "static/styles.css"), "utf8");
 
   it("should hide deep-dive components while presenting", () => {
@@ -503,7 +503,7 @@ describe("present · 演讲者备注", () => {
   });
 });
 
-describe("present · boot 接线", () => {
+describe("present · boot wiring", () => {
   const modelOf = (children: readonly { id?: string; tag?: string }[]) => () =>
     Promise.resolve({ revision: "r1", model: { children } });
 

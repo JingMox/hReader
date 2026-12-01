@@ -1,5 +1,5 @@
-// 这层管：`main.ts` 划词路径的夹具——预置块/草稿/提交按钮 + 一个"真选区"。
-// 单拆出来是为了让 `main.test.ts` 每条 `it` 守住 `max-lines-per-function: 40`。
+// This layer owns: the fixture for `main.ts`'s text-selection path — preset block/draft/submit button + one "real selection".
+// Split out so each `it` in `main.test.ts` stays under `max-lines-per-function: 40`.
 
 import { vi } from "vitest";
 
@@ -8,7 +8,7 @@ import { flush, install, stubs, until } from "./main-stubs.ts";
 
 export const ROOT = "#hr-root";
 
-/** 绑定发生在启动时：块、草稿框、提交按钮都必须先于 `load()` 就位。 */
+/** Binding happens at startup: the block, draft box and submit button must all be in place before `load()`. */
 export const seedNotesSurface = (text = "正文一"): FakeElement => {
   const block = fakeElement("p");
   block.attrs.set("data-hr-id", "hr-a");
@@ -19,7 +19,7 @@ export const seedNotesSurface = (text = "正文一"): FakeElement => {
   return block;
 };
 
-/** 假 `Range`：`toString()` 就是"块头到 offset 的前缀"（与真浏览器的度量同语义）。 */
+/** Fake `Range`: `toString()` is "the prefix from block head to offset" (same semantics as the real browser measure). */
 const rangeFactoryOf = (): (() => Record<string, unknown>) => {
   const range = {
     text: "",
@@ -34,7 +34,7 @@ const rangeFactoryOf = (): (() => Record<string, unknown>) => {
   return () => ({ ...range });
 };
 
-/** `Shift+D` 的端到端夹具：真 keydown → 真 notes-wire → 服务端 `/diff`（`max-lines-per-function: 40`）。 */
+/** `Shift+D` end-to-end fixture: real keydown → real notes-wire → server `/diff` (`max-lines-per-function: 40`). */
 export const toggleDiffWithShiftD = async (input: {
   readonly respond: (url: string) => Response;
   readonly load: () => Promise<void>;
@@ -45,21 +45,21 @@ export const toggleDiffWithShiftD = async (input: {
   stubs.doc.bySelector.set(`${ROOT} #hr-diff-chunks`, chunks);
   await input.load();
 
-  // 首屏没有块；`doc.changed` 按模型重建块列表，`activeId` 才落到 `hr-a`，diff 路由才有目标。
+  // First paint has no blocks; `doc.changed` rebuilds the block list from the model, `activeId` lands on `hr-a`, and the diff route gets a target.
   const source = stubs.sources[0];
   source?.onopen?.();
   const fetches = stubs.fetched.length;
   source?.fire("doc.changed", JSON.stringify({ changedNodes: ["hr-a"] }), "7");
-  await until(() => stubs.fetched.length > fetches, "doc.changed 触发的模型重取");
+  await until(() => stubs.fetched.length > fetches, "doc.changed-triggered model refetch");
   await flush();
   const beforeDiff = stubs.fetched.length;
   stubs.keyHandlers[0]?.({ key: "d", shiftKey: true });
-  await until(() => stubs.fetched.length > beforeDiff, "Shift+D 的 diff 请求");
+  await until(() => stubs.fetched.length > beforeDiff, "Shift+D's diff request");
   await flush();
   return chunks;
 };
 
-/** 把“从启动到提交完成”整条链路挪出 `it`（`max-lines-per-function: 40`）。 */
+/** Moves the whole chain "from boot to submit-complete" out of `it` (`max-lines-per-function: 40`). */
 export const submitNoteWithSelection = async (input: {
   readonly respond: (url: string) => Response;
   readonly load: () => Promise<void>;
@@ -69,7 +69,7 @@ export const submitNoteWithSelection = async (input: {
   const block = seedNotesSurface();
   await input.load();
 
-  // 选区落地后 `noteTarget` 才有值：写草稿并点提交，才会真的 POST 一条带 anchor 的批注。
+  // `noteTarget` only has a value after the selection lands: write the draft and click submit for a real POST of an anchored annotation.
   selectInBlock(block, 0, 3, "正文一");
   stubs.mouseups[0]?.();
   await flush();

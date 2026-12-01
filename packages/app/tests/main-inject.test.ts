@@ -1,8 +1,8 @@
-// 这层管：**注入式入口**（`@internal main` / `bootWith`）的接线与守卫——
-// 接缝规则：从真实入口进、走真实路由代码，不许在中间层直接
-// `settleTheme` / `store.dispatch({kind:"themeSelected"})`。
-// 与 `main.test.ts` 分开是因为两者共用 `support/main-stubs.ts` 的全局桩会互相打架，
-// 也为了让单个 describe 的函数体保持在 lint 的行数上限内。
+// This layer tests: the wiring and guards of the **injectable entry** (`@internal main` / `bootWith`) —
+// seam rule: enter through the real entry and take the real routing code; never call
+// `settleTheme` / `store.dispatch({kind:"themeSelected"})` at a middle layer.
+// It is separate from `main.test.ts` because both share `support/main-stubs.ts`'s global stubs and would fight,
+// and to keep each describe's body under the lint line cap.
 
 import { describe, expect, it, vi } from "vitest";
 
@@ -24,7 +24,7 @@ interface ValueCarrier {
   readonly value?: string;
 }
 
-/** 事件形状守卫：DOM 事件在这里只可能被当成 "带 value 的对象" 用（同 `packages/app/src/dom.ts` 的约定）。 */
+/** Event shape guard: DOM events can only be used here as "objects with a value" (same convention as `packages/app/src/dom.ts`). */
 const isValueCarrier = (event: unknown): event is ValueCarrier =>
   typeof event === "object" && event !== null;
 
@@ -72,7 +72,7 @@ const recordingHostOf = (): RecordedHost => {
   };
 };
 
-/** 注入式 IO：按路径回放 `themes` / `model` / `outline`，主题 CSS 走 `css`；`asked` 记下取过哪些路径。 */
+/** Injectable IO: replays `themes` / `model` / `outline` by path, theme CSS via `css`; `asked` records which paths were fetched. */
 const ioOf = (css: string, asked: string[] = []): AppIo => ({
   text: (path) => {
     asked.push(path);
@@ -110,7 +110,7 @@ const ioOf = (css: string, asked: string[] = []): AppIo => ({
   },
 });
 
-/** 指定路径的主题 CSS 读取必失败，其余照常——断言"失败不改写 `<style>`"。 */
+/** Theme-CSS read for a designated path must fail while the rest works — asserts "failure does not rewrite `<style>`". */
 const failingIoOf = (broken: string): AppIo => ({
   text: (path) =>
     path === broken ? Promise.reject(new Error(`${path} → 500`)) : Promise.resolve(ARTICLE),
@@ -129,7 +129,7 @@ const failingIoOf = (broken: string): AppIo => ({
   },
 });
 
-describe("main · 注入面（@internal bootWith / main） · 入口与守卫", () => {
+describe("main · injectable surface (@internal bootWith / main) · entry and guards", () => {
   it("should explain how to open a document when the injected source has no id", async () => {
     installGlobals("doc.html", "http://x/");
     const { texts, host } = recordingHostOf();
@@ -160,7 +160,7 @@ describe("main · 注入面（@internal bootWith / main） · 入口与守卫", 
   });
 });
 
-describe("main · 注入面（@internal bootWith / main） · 主题接线", () => {
+describe("main · injectable surface (@internal bootWith / main) · theme wiring", () => {
   it("should write the picked theme's CSS into #hr-theme exactly once", async () => {
     installGlobals("doc.html", "http://x/?doc=doc.html");
     const { texts, host, fireChange } = recordingHostOf();
@@ -201,7 +201,7 @@ describe("main · 注入面（@internal bootWith / main） · 主题接线", () 
   });
 });
 
-describe("main · 守卫与兜底的剩余分支", () => {
+describe("main · remaining guard and fallback branches", () => {
   it("should reject a non-record theme list before touching its fields", async () => {
     const { isThemeList } = await import("../src/main.ts");
 
@@ -234,9 +234,9 @@ describe("main · 守卫与兜底的剩余分支", () => {
   });
 });
 
-describe("main · 端到端接线（入口 → host 事件 → dispatchIntent → widget）", () => {
-  // 接缝必须从真实入口进、走真实路由代码，不许在中间层直接调
-  // `settleTheme` / `store.dispatch({kind:"themeSelected"})`——那正是之前漏掉的东西。
+describe("main · end-to-end wiring (entry → host event → dispatchIntent → widget)", () => {
+  // The seam must enter through the real entry and take the real routing code; never call
+  // `settleTheme` / `store.dispatch({kind:"themeSelected"})` at a middle layer — that is exactly what was missed before.
   it("should write the theme CSS when the user changes the select after booting via main()", async () => {
     installGlobals("doc.html", "http://x/?doc=doc.html");
     const { texts, host, fireChange } = recordingHostOf();
@@ -247,13 +247,13 @@ describe("main · 端到端接线（入口 → host 事件 → dispatchIntent �
     await main({ host, io, docIdSource: { attr: "doc.html", href: "http://x/" } });
     await flush();
 
-    // 首屏主题与默认值相同 → 尚不该写 CSS（applyFirstTheme 走 unchanged）。
+    // First-paint theme equals the default → CSS must not be written yet (applyFirstTheme goes through unchanged).
     expect(texts.filter(([selector]) => selector === "#hr-theme")).toEqual([]);
 
     fireChange("manuscript");
     await flush();
 
-    // ① 内容来自 io（不是常量）；② 只写一次；③ 请求的是用户刚选的那一个。
+    // ① content comes from io (not a constant); ② written exactly once; ③ the request is for the one the user just picked.
     expect(asked).toContain("/api/theme/manuscript");
     expect(texts.filter(([selector]) => selector === "#hr-theme")).toEqual([["#hr-theme", CSS]]);
   });
@@ -270,7 +270,7 @@ describe("main · 端到端接线（入口 → host 事件 → dispatchIntent �
     fireChange("broken");
     await flush();
 
-    // 失败不改写 `<style>`（applyCss 没被调），页面继续用上一份 CSS。
+    // Failure does not rewrite `<style>` (applyCss never called); the page keeps the previous CSS.
     expect(texts.filter(([selector]) => selector === "#hr-theme")).toEqual([]);
   });
 });

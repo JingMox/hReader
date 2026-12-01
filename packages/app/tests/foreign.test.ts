@@ -1,5 +1,5 @@
-// 这层管：foreign widget（iframe 承载 + 信任横幅 + 底栏权限开关）的调用序列契约——
-// sandbox 档位、横幅文案、动作按钮、两个权限开关、写请求的成/败两面，全部在 `Host` 调用序列上断言。
+// This layer tests: the foreign widget (iframe hosting + trust banner + statusbar permission toggles) call-sequence contract —
+// sandbox level, banner copy, action button, the two permission toggles, success/failure of write requests — all asserted on `Host` call sequences.
 
 import { describe, expect, it } from "vitest";
 
@@ -24,10 +24,10 @@ const PERMS = `${ROOT} #hr-perms`;
 const PERM_SCRIPTS = `${ROOT} #hr-perm-scripts`;
 const PERM_NETWORK = `${ROOT} #hr-perm-network`;
 
-/** 沙箱的允许项黑名单：任何状态下出现其中任何一个，这条测试就该红。 */
+/** Blacklist of sandbox allow-tokens: if any of them appears in any state, this test should go red. */
 const FORBIDDEN = /allow-same-origin|allow-popups|allow-modals|allow-top-navigation|allow-forms/;
 
-/** 生效视图的常用夹具：两维全关、逐文档模式（开关可点）。 */
+/** Common fixture of an effective view: both dimensions off, per-doc mode (toggles clickable). */
 const permsOf = (over: Partial<DocPermissions> = {}): DocPermissions => ({
   scripts: false,
   network: false,
@@ -59,12 +59,12 @@ const depsOf = (fake: FakeHost, over: Partial<ForeignDeps> = {}): ForeignDeps =>
   ...over,
 });
 
-describe("foreign · 挂载与横幅", () => {
+describe("foreign · mount and banner", () => {
   it("should mount a fully sandboxed iframe, the plain-page banner and the two toggles", () => {
     const fake = createFakeHost();
     mountForeign(depsOf(fake));
 
-    // docId 里的空格与多字节字符必须走百分号编码——iframe src 是 URL，不是选择器。
+    // Spaces and multibyte chars in docId must be percent-encoded — iframe src is a URL, not a selector.
     expect(attrsOf(fake, FRAME, "src")).toEqual(["/s/%E5%A4%96%20%E6%96%87%E6%A1%A3.html"]);
     expect(attrsOf(fake, FRAME, "sandbox")).toEqual([""]);
     expect(attrsOf(fake, FRAME, "hidden")).toEqual(["<removed>"]);
@@ -78,7 +78,7 @@ describe("foreign · 挂载与横幅", () => {
     expect(banner).toContain(COPY.foreignScriptsOff);
     expect(lastText(fake, ACTION)).toBe(COPY.foreignAllow);
 
-    // 底栏两个开关：按生效视图画关/开态与提示。
+    // Two statusbar toggles: paint off/on state and hints per the effective view.
     expect(attrsOf(fake, PERMS, "hidden")).toEqual(["<removed>"]);
     expect(lastText(fake, PERM_SCRIPTS)).toBe("脚本：关");
     expect(lastText(fake, PERM_NETWORK)).toBe("联网：关");
@@ -110,7 +110,7 @@ describe("foreign · 挂载与横幅", () => {
 
     expect(lastText(fake, TEXT)).toContain(COPY.foreignNetworkOn);
     expect(lastText(fake, PERM_NETWORK)).toBe("联网：开");
-    // 联网不收 sandbox——沙箱只管脚本，网络是服务端 CSP 的事。
+    // Network is not governed by the sandbox — the sandbox only governs scripts; network is the server CSP's job.
     expect(attrsOf(fake, FRAME, "sandbox")).toEqual([""]);
   });
 
@@ -174,12 +174,12 @@ describe("foreign · banner wording regression", () => {
   });
 });
 
-describe("foreign · sandbox 不变量", () => {
+describe("foreign · sandbox invariants", () => {
   it("should never combine allow-scripts with the escaping flags across all states", async () => {
     const fake = createFakeHost();
     mountForeign(depsOf(fake));
 
-    // off → on → off 三个状态的 sandbox 值逐一钉住。
+    // Pin the sandbox value for the off → on → off states one by one.
     fake.fire(ACTION, "click", {});
     await flush();
     fake.fire(ACTION, "click", {});
@@ -191,7 +191,7 @@ describe("foreign · sandbox 不变量", () => {
   });
 });
 
-describe("foreign · 权限开关", () => {
+describe("foreign · permission toggles", () => {
   it("should POST the scripts patch, re-sandbox and reload the iframe", async () => {
     const fake = createFakeHost();
     const asked: PermissionPatch[] = [];
@@ -231,7 +231,7 @@ describe("foreign · 权限开关", () => {
     await flush();
 
     expect(asked).toEqual([{ network: true }]);
-    // 生效组合变了要重载（CSP 换了），但 sandbox 维度不动。
+    // An effective-combo change reloads (CSP changed) without touching the sandbox dimension.
     expect(attrsOf(fake, FRAME, "src").at(-1)).toBe("/s/%E5%A4%96%20%E6%96%87%E6%A1%A3.html?r=n1");
     expect(attrsOf(fake, FRAME, "sandbox").at(-1)).toBe("");
     expect(attrsOf(fake, PERM_NETWORK, "data-on").at(-1)).toBe("true");
@@ -239,7 +239,7 @@ describe("foreign · 权限开关", () => {
 
   it("should apply the server-confirmed effective view rather than the requested one", async () => {
     const fake = createFakeHost();
-    // 服务端把请求钳回关（例如全局模式在写入瞬间变了）：UI 必须以确认值为准。
+    // The server clamps the request back to off (e.g. global mode flipped during the write): the UI must follow the confirmed value.
     mountForeign(depsOf(fake, { setPermissions: () => Promise.resolve(permsOf()) }));
 
     fake.fire(PERM_SCRIPTS, "click", {});
@@ -298,7 +298,7 @@ describe("foreign · 权限开关", () => {
     fake.fire(PERM_SCRIPTS, "click", {});
     await flush();
 
-    // 第二次点击先把错误清空，成功后再重画：错误不会残留到成功态。
+    // The second click clears the error first and repaints on success: the error must not linger into the success state.
     const errors = fake.calls
       .filter((call) => call.op === "text" && call.args[0] === ERROR)
       .map((call) => call.args[1]);
@@ -324,7 +324,7 @@ describe("foreign · 权限开关", () => {
     fake.fire(PERM_SCRIPTS, "click", {});
     fake.fire(PERM_SCRIPTS, "click", {});
     fake.fire(PERM_NETWORK, "click", {});
-    // 横幅动作位同样串行化：写请求在途时动作点击不能再发一份。
+    // The banner action slot serializes the same way: while a write is in flight, action clicks cannot send another.
     fake.fire(ACTION, "click", {});
     expect(asked).toEqual([{ scripts: true }]);
 
@@ -355,7 +355,7 @@ describe("foreign · 权限开关", () => {
   });
 });
 
-describe("foreign · 全局模式接管", () => {
+describe("foreign · global mode takeover", () => {
   const globallyAllowed = permsOf({
     scripts: true,
     scriptsSource: "global",
@@ -370,11 +370,11 @@ describe("foreign · 全局模式接管", () => {
       }),
     );
 
-    // 开关显示的是"实际生效"（开），但不可点。
+    // The toggle shows what is "actually in effect" (on) but is not clickable.
     expect(lastText(fake, PERM_SCRIPTS)).toBe("脚本：开");
     expect(attrsOf(fake, PERM_SCRIPTS, "disabled")).toEqual([""]);
     expect(attrsOf(fake, PERM_SCRIPTS, "title")).toEqual([COPY.permControlled]);
-    // 未接管的另一维照常可点。
+    // The other, non-taken-over dimension stays clickable.
     expect(attrsOf(fake, PERM_NETWORK, "disabled")).toEqual(["<removed>"]);
     expect(attrsOf(fake, PERM_NETWORK, "title")).toEqual(["为本文档开启联网"]);
   });
@@ -392,9 +392,9 @@ describe("foreign · 全局模式接管", () => {
       }),
     );
 
-    // 置灰是表现层；逻辑层同样拦住（绕过 disabled 的合成点击不能发出写请求）。
+    // Greying out is the presentation layer; the logic layer blocks too (a synthetic click bypassing disabled must not emit a write).
     fake.fire(PERM_SCRIPTS, "click", {});
-    // 横幅动作位被隐藏但监听仍在：同样的逻辑层闸门，一样不许发写。
+    // The banner action slot is hidden but its listener lives: same logic-layer gate, also must not emit a write.
     fake.fire(ACTION, "click", {});
     await flush();
 
@@ -413,7 +413,7 @@ describe("foreign · 全局模式接管", () => {
   });
 });
 
-describe("foreign · normalize 与刷新", () => {
+describe("foreign · normalize and refresh", () => {
   it("should call normalize on the action click and surface its failure", async () => {
     const fake = createFakeHost();
     let calls = 0;
@@ -451,7 +451,7 @@ describe("foreign · normalize 与刷新", () => {
   });
 });
 
-describe("foreign · syncInfo 对账", () => {
+describe("foreign · syncInfo reconciliation", () => {
   it("should reload the iframe when the effective network flag changes too", () => {
     const fake = createFakeHost();
     const handle = mountForeign(depsOf(fake));
@@ -462,7 +462,7 @@ describe("foreign · syncInfo 对账", () => {
       permissions: permsOf({ network: true }),
     });
 
-    // sandbox 没变但 CSP 变了：生效组合变化就要重载。
+    // sandbox unchanged but CSP changed: an effective-combo change reloads.
     expect(attrsOf(fake, FRAME, "src").at(-1)).toBe("/s/%E5%A4%96%20%E6%96%87%E6%A1%A3.html?r=n1");
     expect(lastText(fake, TEXT)).toContain(COPY.foreignNetworkOn);
   });
@@ -471,7 +471,7 @@ describe("foreign · syncInfo 对账", () => {
     const fake = createFakeHost();
     const handle = mountForeign(depsOf(fake));
 
-    // 同一生效组合再报一次（比如 modes 重述）：不白白重载 iframe。
+    // The same effective combo reported again (e.g. modes re-stated): do not reload the iframe for nothing.
     handle.syncInfo({ cls: "foreign", scripts: true, permissions: permsOf() });
 
     expect(attrsOf(fake, FRAME, "src")).toEqual(["/s/%E5%A4%96%20%E6%96%87%E6%A1%A3.html"]);
@@ -492,7 +492,7 @@ describe("foreign · syncInfo 对账", () => {
 
     expect(attrsOf(fake, PERM_SCRIPTS, "disabled").at(-1)).toBe("");
     expect(attrsOf(fake, PERM_SCRIPTS, "title").at(-1)).toBe(COPY.permControlled);
-    // 全局 deny 下脚本不生效，开关文本也报关。
+    // Scripts do not run under global deny, and the toggle text reports off too.
     expect(lastText(fake, PERM_SCRIPTS)).toBe("脚本：关");
   });
 });
@@ -631,7 +631,7 @@ describe("foreign · destroy", () => {
     expect(attrsOf(fake, BANNER, "hidden").at(-1)).toBe("");
     expect(attrsOf(fake, PERMS, "hidden").at(-1)).toBe("");
     expect(attrsOf(fake, FRAME, "hidden").at(-1)).toBe("");
-    // allow-scripts 档的脚本只有换源才停：撤 src 比摘 iframe 更彻底。
+    // Scripts under allow-scripts only stop when the source changes: pulling src is more thorough than detaching the iframe.
     expect(attrsOf(fake, FRAME, "src").at(-1)).toBe("about:blank");
   });
 
@@ -650,7 +650,7 @@ describe("foreign · destroy", () => {
     fake.fire(PERM_SCRIPTS, "click", {});
     handle.destroy();
 
-    // 用户点了开关又立刻切走：promise 落地时外壳已归还，开关与横幅不能复活、src 不能回写。
+    // User toggles then immediately switches away: by the time the promise lands the shell is returned — the toggle and banner must not resurrect, src must not be written back.
     release(permsOf({ scripts: true }));
     await flush();
 
@@ -679,7 +679,7 @@ describe("foreign · destroy", () => {
     reject(new Error("迟到失败"));
     await flush();
 
-    // 迟到的错误同样不许复活横幅——否则 managed 文档的壳上挂着外来横幅。
+    // A late error must not resurrect the banner either — otherwise a managed document's shell carries a foreign banner.
     expect(attrsOf(fake, BANNER, "hidden").at(-1)).toBe("");
     expect(lastText(fake, ERROR)).toBe("");
   });
@@ -713,7 +713,7 @@ describe("foreign · destroy", () => {
     handle.destroy();
     handle.refresh("late");
 
-    // 销毁后的事件（close 前挤进来的 doc.changed）不许回写 src。
+    // An event arriving after destroy (a doc.changed squeezed in before close) must not write back src.
     expect(attrsOf(fake, FRAME, "src").at(-1)).toBe("about:blank");
   });
 
@@ -728,7 +728,7 @@ describe("foreign · destroy", () => {
       permissions: permsOf({ scripts: true }),
     });
 
-    // 销毁后到的 info 重拉（同步竞态里慢一拍的服务端应答）不许复活横幅或换沙箱档。
+    // An info re-fetch landing after destroy (a slow server reply in a sync race) must not resurrect the banner or change the sandbox level.
     expect(attrsOf(fake, BANNER, "hidden").at(-1)).toBe("");
     expect(attrsOf(fake, FRAME, "src").at(-1)).toBe("about:blank");
   });
@@ -755,7 +755,7 @@ describe("foreign · destroy", () => {
     release();
     await flush();
 
-    // 换主题写到一半就切走：落地后不许再 reload iframe。
+    // Switch away mid theme-write: once it lands, it must not reload the iframe again.
     expect(attrsOf(fake, FRAME, "src").at(-1)).toBe("about:blank");
   });
 
@@ -781,18 +781,18 @@ describe("foreign · destroy", () => {
     reject(new Error("迟到写失败"));
     await flush();
 
-    // 迟到的失败不许回滚 select、不许把错误刷到 managed 壳的错误槽。
+    // A late failure must not roll back the select nor push the error into the managed shell's error slot.
     expect(lastText(fake, ERROR)).toBe("");
   });
 });
 
-describe("foreign · 自导航拦截", () => {
+describe("foreign · self-navigation interception", () => {
   it("should reset the frame to /s/ and flag the banner on an unmarked load with network off", () => {
     const fake = createFakeHost();
     mountForeign(depsOf(fake));
     const docSrc = "/s/%E5%A4%96%20%E6%96%87%E6%A1%A3.html";
 
-    // 首个 load 核销挂载时那次导航；再到的 load 就是文档自导航（meta refresh / target=_self / location=）。
+    // The first load cancels the mount-time navigation; a later load is the document navigating itself (meta refresh / target=_self / location=).
     fake.fire(FRAME, "load", {});
     fake.fire(FRAME, "load", {});
 
@@ -811,7 +811,7 @@ describe("foreign · 自导航拦截", () => {
     fake.fire(FRAME, "load", {});
     fake.fire(FRAME, "load", {});
 
-    // 复位写出的 src 也是自写导航：第二个 load 拦一次、第三个 load 核销复位、第四个再拦。
+    // The src written for the reset is also a self-write navigation: second load blocks once, third cancels the reset, fourth blocks again.
     expect(attrsOf(fake, FRAME, "src")).toEqual([docSrc, docSrc, docSrc]);
   });
 
@@ -826,7 +826,7 @@ describe("foreign · 自导航拦截", () => {
     fake.fire(FRAME, "load", {});
     fake.fire(FRAME, "load", {});
 
-    // 联网是全包：框架内导航是授权语义的一部分，不回写 src、不报错。
+    // Network is all-in: in-frame navigation is part of the granted semantics — no src rewrite, no error.
     expect(attrsOf(fake, FRAME, "src")).toEqual(["/s/%E5%A4%96%20%E6%96%87%E6%A1%A3.html"]);
     expect(lastText(fake, ERROR)).toBeUndefined();
   });
@@ -840,7 +840,7 @@ describe("foreign · 自导航拦截", () => {
     handle.refresh("rev9");
     fake.fire(FRAME, "load", {});
 
-    // refresh 的 load 是自己发起的：核销后无复位、无提示。
+    // refresh's load is self-initiated: after canceling, no reset and no notice.
     expect(attrsOf(fake, FRAME, "src")).toEqual([docSrc, `${docSrc}?r=rev9`]);
     expect(lastText(fake, ERROR)).toBeUndefined();
   });
@@ -857,7 +857,7 @@ describe("foreign · 自导航拦截", () => {
   });
 });
 
-describe("foreign · 壳层门栏上报", () => {
+describe("foreign · shell gate reporting", () => {
   it("should report the foreign gate with the effective network state on mount", () => {
     const fake = createFakeHost();
     const gates: DocGate[] = [];
@@ -890,7 +890,7 @@ describe("foreign · 壳层门栏上报", () => {
     const fake = createFakeHost();
     const handle = mountForeign(depsOf(fake));
 
-    // 无 reportGate 依赖：浏览器里这段代码不能炸。
+    // No reportGate dep: this code path must not blow up in a browser.
     handle.syncInfo({ cls: "foreign", scripts: true, permissions: permsOf({ network: true }) });
     handle.destroy();
   });

@@ -1,5 +1,6 @@
-// 这层管：批注与 diff 的状态迁移（纯函数，同引用表示无变化）；由 `state.ts` 按 intent 分派。
-// 拆成独立文件是为了让 `state.ts` 守住 `max-lines: 300` 与 `complexity: 10`。
+// This layer owns: state transitions for annotations and diff (pure functions; same reference
+// means unchanged); dispatched by intent from `state.ts`.
+// Split into its own file so `state.ts` can hold `max-lines: 300` and `complexity: 10`.
 
 import {
   closedDiff,
@@ -36,7 +37,7 @@ export type NoteIntent =
   | { readonly kind: "annotateButton" }
   | { readonly kind: "annotateCancel" }
   | { readonly kind: "noteChanged"; readonly text: string }
-  /** 用户可见的批注提示（跨块选区等"不能批注但要说清楚"的情况）；不是提交失败。 */
+  /** A user-visible annotation notice (e.g. a cross-block selection — "cannot annotate but must say so"); not a submit failure. */
   | { readonly kind: "noteError"; readonly message: string }
   | { readonly kind: "noteSubmitted"; readonly card: AnnotationCard }
   | {
@@ -79,7 +80,7 @@ export const isNoteIntent = (intent: { readonly kind: string }): intent is NoteI
 export const isDiffIntent = (intent: { readonly kind: string }): intent is DiffIntent =>
   DIFF_KINDS.includes(intent.kind);
 
-/** 已加载的批注 + `lost` 的 id 列表 → 标灰的卡片（只标不改数据）。 */
+/** Loaded annotations + a `lost` id list → greyed-out cards (marks only; data is not changed). */
 export const withLost = (
   cards: readonly AnnotationCard[],
   lostIds: readonly string[],
@@ -88,12 +89,13 @@ export const withLost = (
     lostIds.includes(card.id) && card.lost === undefined ? { ...card, lost: "anchor_lost" } : card,
   );
 
-/** 乐观卡认领服务端卡的键：POST 只回 `revision`（不返回 id），只能用“同块同文”认领。 */
+/** The key by which an optimistic card claims a server card: POST returns only `revision` (no id), so claiming works by "same block, same text". */
 const keyOf = (card: AnnotationCard): string => `${card.nodeId}\u0000${card.note}`;
 
 /**
- * 整表落地时：服务端卡优先（乐观卡让位），还没有对应物的乐观卡必须留住
- * —— POST resolve 前它只存在于本地，不能被首屏清单覆盖。
+ * When the full list lands: server cards win (optimistic cards yield), but an optimistic card
+ * with no counterpart yet must be kept — before the POST resolves it exists only locally and
+ * must not be overwritten by the first-screen list.
  */
 const pendingOf = (
   state: NoteSlice,
@@ -142,8 +144,10 @@ const settledOf = (
   intent: Extract<NoteIntent, { kind: "noteSettled" }>,
 ): NoteSlice => {
   if (intent.ok) {
-    // 成功只结束“提交中”：乐观卡**不**在这里转正——真卡由随后的 `reload` 落地。
-    // 先转正再 reload 失败的话，那张 `tmp-*` 卡既删不掉（已不属未确认），点它还必然 404。
+    // Success only ends "submitting": the optimistic card is **not** confirmed here — the real
+    // card lands via the `reload` that follows.
+    // If it were confirmed first and the reload then failed, that `tmp-*` card could never be
+    // deleted (no longer unconfirmed) and clicking it would 404 for sure.
     return state.noteBusy ? { ...state, noteBusy: false, noteError: undefined } : state;
   }
   return {
@@ -171,14 +175,14 @@ const panelOf = (state: NoteSlice, intent: NoteIntent): NoteSlice => {
       };
 };
 
-/** 草稿 / 可见提示（同值返回同引用）。 */
+/** Draft / visible notice (same value returns the same reference). */
 const draftOf = (state: NoteSlice, text: string): NoteSlice =>
   state.noteDraft === text ? state : { ...state, noteDraft: text };
 
 const noticeOf = (state: NoteSlice, message: string): NoteSlice =>
   state.noteError === message ? state : { ...state, noteError: message };
 
-/** 提交的乐观落态与收尾（成功/失败）。参数与返回都是 `NoteSlice`：`reduceNote` 已经把其余 kind 都提前返回掉，这里不可能"不处理"。 */
+/** The optimistic landing and settlement of a submit (success/failure). Both parameter and return are `NoteSlice`: `reduceNote` has already early-returned every other kind, so "unhandled" is impossible here. */
 const outcomeOf = (
   state: NoteSlice,
   intent: Extract<
@@ -206,7 +210,7 @@ export const reduceNote = (state: NoteSlice, intent: NoteIntent): NoteSlice => {
   if (intent.kind === "annotationOpened") return state;
   if (intent.kind === "noteChanged") return draftOf(state, intent.text);
   if (intent.kind === "noteError") return noticeOf(state, intent.message);
-  // 到此 intent 只剩两种 kind（上面的提前返回就是穷尽性证明）：多一种 kind 会在这里编译错。
+  // Only two kinds remain at this point (the early returns above are the exhaustiveness proof): one more kind would be a compile error here.
   return intent.kind === "annotationsLoaded"
     ? listOf(state, intent.list)
     : outcomeOf(state, intent);
@@ -216,7 +220,7 @@ export interface DiffSlice {
   readonly diff: DiffState;
 }
 
-/** `diffToggled` 由 `notes-wire.ts` 的 `afterOf` 取回服务端结果后再发 `diffShown`；这里只负责开/关的落态（同引用=无变化）。 */
+/** `diffToggled` is followed by `notes-wire.ts`'s `afterOf`, which dispatches `diffShown` once the server result arrives; here only the open/close state lands (same reference = unchanged). */
 export const reduceDiff = (state: DiffSlice, intent: DiffIntent): DiffSlice => {
   if (intent.kind === "diffShown") {
     return {

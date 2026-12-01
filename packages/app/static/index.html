@@ -10,8 +10,8 @@
   <body>
     <style id="hr-theme"></style>
     <div id="hr-root">
-      <!-- 沉浸模式的兜底出口：iframe 拿焦会吃掉 Esc/i，壳收不到 keydown。
-           平时是顶边 8px 透明热区，悬停/聚焦长成顶栏按钮；只画在沉浸态。 -->
+      <!-- Fallback exit for immersive mode: when the iframe holds focus it swallows Esc/i and the shell never sees keydown.
+           Normally an 8px transparent hot zone along the top edge; on hover/focus it grows into a top-bar button; only painted in immersive state. -->
       <button id="hr-immersive-exit" type="button"></button>
       <aside id="hr-library" class="library">
         <h2 id="hr-lib-title"></h2>
@@ -28,12 +28,12 @@
           <label id="hr-theme-label" for="hr-theme-select"></label>
           <select id="hr-theme-select"></select>
           <span id="hr-focus-label"></span>
-          <!-- 与 `#hr-note-btn` 同一兜底：无 JS 首帧先藏着，widget 按文档形态摘/挂 `hidden`。 -->
+          <!-- Same fallback as `#hr-note-btn`: hidden on the no-JS first frame; the widget removes/attaches `hidden` per document form. -->
           <button id="hr-present-btn" type="button" hidden></button>
         </div>
         <article id="hr-doc" class="doc"></article>
-        <!-- 外来/未规范化文档的横幅与 iframe：默认 `hidden`，由 foreign widget 按 cls 摘/挂。
-             iframe 只接 `src`——外来 HTML 绝不进本页 DOM；sandbox 档位由 widget 写。 -->
+        <!-- Banner and iframe for foreign/unnormalized documents: `hidden` by default, removed/attached by the foreign widget per cls.
+             The iframe only takes `src` — foreign HTML never enters this page's DOM; sandbox level is written by the widget. -->
         <div id="hr-foreign" class="foreign-banner" hidden>
           <span id="hr-foreign-text"></span>
           <button id="hr-foreign-action" type="button" hidden></button>
@@ -71,7 +71,7 @@
       <aside id="hr-notes" class="sidenotes">
         <h3 id="hr-notes-title"></h3>
         <div id="hr-notes-actions" class="notes-actions">
-          <!-- `hidden` 只是无 JS 时的首帧兜底：`boot.ts` 的 `syncView` 会在有选区时摘除、失选区时带回。 -->
+          <!-- `hidden` is only the no-JS first-frame fallback: boot.ts's `syncView` removes it with a selection and restores it without. -->
           <button id="hr-note-btn" type="button" class="note-btn" hidden>批注选区</button>
         </div>
         <div id="hr-note-editor" class="note-editor">
@@ -82,7 +82,7 @@
             <button id="hr-note-cancel" type="button">取消</button>
           </div>
         </div>
-        <!-- 错误/提示放在编辑器外：跨块选区等提示在编辑器关着时也必须看得见。 -->
+        <!-- Errors/notices live outside the editor: notices like cross-block selection must be visible even while the editor is closed. -->
         <p id="hr-note-error" class="note-error" role="alert"></p>
         <section class="notes-group" aria-labelledby="hr-notes-pending-title">
           <h4 id="hr-notes-pending-title">未处理</h4>
@@ -99,8 +99,8 @@
           <div id="hr-diff-chunks"></div>
         </section>
       </aside>
-      <!-- 外来文档批注面板（D55）：只在批注模式可见（`#hr-root[data-hr-annotate]`）；
-           卡片文字全部由 ann-panel widget 走 textContent 写入，绝不进 innerHTML。 -->
+      <!-- Foreign-document annotation panel (D55): only visible in annotate mode (`#hr-root[data-hr-annotate]`);
+           all card text is written by the ann-panel widget via textContent, never innerHTML. -->
       <aside id="hr-ann-panel" class="ann-panel" hidden>
         <h3 id="hr-ann-title"></h3>
         <p id="hr-ann-error" class="ann-error" role="alert"></p>
@@ -190,7 +190,7 @@
       <footer id="hr-statusbar" class="statusbar">
         <span id="hr-conn"></span>
         <span id="hr-version"></span>
-        <!-- 外来文档的单文档权限开关：`hidden` 兜底，foreign widget 按 cls/permissions 摘挂。 -->
+        <!-- Per-document permission toggles for foreign documents: `hidden` is the fallback; the foreign widget removes/attaches per cls/permissions. -->
         <span id="hr-perms" hidden>
           <button id="hr-perm-scripts" type="button" class="perm-toggle"></button>
           <button id="hr-perm-network" type="button" class="perm-toggle"></button>

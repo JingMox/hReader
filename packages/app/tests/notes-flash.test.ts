@@ -1,5 +1,5 @@
-// 这层管：`flashChanged`（`packages/app/src/flash.ts`）的类时长与取消——注入式调度器，不真等 2s。
-// 从 `notes-widgets.test.ts` 拆出来是为了守住单文件 300 行的上限。
+// This layer tests: `flashChanged` (`packages/app/src/flash.ts`) class duration and cancel — an injected scheduler, no real 2s wait.
+// Split out of `notes-widgets.test.ts` to stay under the 300-line single-file cap.
 
 import { describe, expect, it, vi } from "vitest";
 

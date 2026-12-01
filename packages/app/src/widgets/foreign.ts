@@ -1,18 +1,20 @@
-// 这层管：外来 / 未规范化文档的 iframe 承载、信任横幅与底栏权限开关。
-// 外来内容只走 `<iframe src="/s/<docId>">`——绝不进 innerHTML：正文不落在阅读器 DOM 里，
-// 块级 diff、批注、演示模式也就天然够不到它。
+// This layer owns: iframe hosting, the trust banner, and the statusbar permission toggles for
+// foreign / not-normalized documents.
+// Foreign content only ever goes through `<iframe src="/s/<docId>">` — never innerHTML: the body
+// does not land in the reader DOM, so block diff, annotations, and present mode naturally cannot
+// reach it.
 
 import type { Host } from "../dom.ts";
 import { mountAnnotate, type AnnPanelIo, type AnnotateEnv, type AnnotateIo } from "./annotate.ts";
 import { COPY } from "./copy.ts";
 
-/** 服务端 `trust` 字段的旧式档位（兼容字段）：off = 脚本不生效；local = 脚本生效。 */
+/** Legacy levels of the server's `trust` field (compatibility field): off = scripts do not run; local = scripts run. */
 export type TrustLevel = "off" | "local";
 
-/** 全局权限模式：allow/deny 时单文档记录被忽略（开关置灰），per-doc 时逐文档生效。 */
+/** Global permission mode: with allow/deny the per-doc record is ignored (toggles greyed out); with per-doc each document applies its own. */
 export type PermissionMode = "allow" | "deny" | "per-doc";
 
-/** 生效值来源：doc = 单文档记录；global = 全局设置统一控制。 */
+/** Where an effective value comes from: doc = the per-document record; global = the global setting controls all. */
 export type PermissionSource = "doc" | "global";
 
 export interface DocPermissionModes {
@@ -20,7 +22,7 @@ export interface DocPermissionModes {
   readonly network: PermissionMode;
 }
 
-/** `info.permissions` 与 `POST /permissions` 应答共用的生效视图（两维独立）。 */
+/** Effective view shared by `info.permissions` and the `POST /permissions` reply (the two dimensions are independent). */
 export interface DocPermissions {
   readonly scripts: boolean;
   readonly network: boolean;
@@ -29,7 +31,7 @@ export interface DocPermissions {
   readonly modes: DocPermissionModes;
 }
 
-/** `POST /api/doc/:docId/permissions` 请求体：两维独立，允许只写一维。 */
+/** `POST /api/doc/:docId/permissions` request body: the two dimensions are independent; writing only one is allowed. */
 export interface PermissionPatch {
   readonly scripts?: boolean;
   readonly network?: boolean;
@@ -37,9 +39,9 @@ export interface PermissionPatch {
 
 export interface ForeignInput {
   readonly cls: "foreign" | "normalizable";
-  /** 文档是否含可执行内容（横幅文案提示用）；生效与否看 `permissions.scripts`。 */
+  /** Whether the document contains executable content (for the banner copy); whether it actually runs is governed by `permissions.scripts`. */
   readonly scripts: boolean;
-  /** 外来文档的生效权限视图；normalizable 没有（权限对它无意义）。 */
+  /** Effective permission view for foreign documents; absent for normalizable (permissions are meaningless there). */
   readonly permissions?: DocPermissions;
   /**
    * `/f/<cap>/<file>` frame entry minted by the server (multi-file pages);
@@ -48,22 +50,22 @@ export interface ForeignInput {
   readonly frameUrl?: string;
 }
 
-/** 外来壳的主题下拉：`POST /api/style` 把 `<style id="hr-theme">` 写进外来文件本身。 */
+/** Theme dropdown of the foreign shell: `POST /api/style` writes `<style id="hr-theme">` into the foreign file itself. */
 export interface ForeignTheme {
-  /** `GET /api/theme` 的清单，选项按服务端顺序画。 */
+  /** List from `GET /api/theme`; options are painted in server order. */
   readonly themes: readonly string[];
-  /** 初始选中项：服务端默认名（文件里实际生效的主题服务端不回传，与 managed 的口径一致）。 */
+  /** Initial selection: the server default name (the theme actually in effect inside the file is not reported back — same convention as managed). */
   readonly current: string;
-  /** 写盘封装；resolve 即服务端 200（写路径失败必须 reject，UI 才回滚）。 */
+  /** Write-to-disk wrapper; resolve means server 200 (write-path failures must reject so the UI rolls back). */
   readonly apply: (id: string) => Promise<void>;
 }
 
-/** 上报给嵌入壳（桌面端）的导航门栏状态：外来 iframe 的外部导航按它决定放行/拒绝。 */
+/** Navigation-gate state reported to the embedding shell (desktop): external navigation from the foreign iframe is allowed/denied by it. */
 export interface DocGate {
   readonly docId: string;
-  /** false = 当前不是外来壳（managed/空工作台）：壳恢复外链交系统浏览器的默认行为。 */
+  /** false = the current shell is not foreign (managed/empty workbench): the shell restores its default of handing external links to the system browser. */
   readonly foreign: boolean;
-  /** 生效的联网维；仅在 foreign 为 true 时有意义。 */
+  /** Effective network dimension; only meaningful when foreign is true. */
   readonly network: boolean;
 }
 
@@ -72,13 +74,13 @@ export interface ForeignDeps {
   readonly parent: string;
   readonly docId: string;
   readonly info: ForeignInput;
-  /** `POST /permissions` 的封装；resolve 的值为服务端确认的生效视图（写路径失败必须 reject）。 */
+  /** Wrapper for `POST /permissions`; the resolved value is the server-confirmed effective view (write-path failures must reject). */
   readonly setPermissions: (patch: PermissionPatch) => Promise<DocPermissions>;
-  /** `POST /normalize` + 成功后的重进 managed；失败必须 reject（widget 只负责把错误挂上横幅）。 */
+  /** `POST /normalize` + re-enter managed on success; failures must reject (the widget only pins the error onto the banner). */
   readonly normalize: () => Promise<void>;
-  /** 主题下拉的接线；undefined = 控制条的主题位不接线（清单为空时也一样）。 */
+  /** Theme-dropdown wiring; undefined = the control-bar theme slot is not wired (same when the list is empty). */
   readonly theme: ForeignTheme | undefined;
-  /** 存在时把导航门栏状态上报给嵌入壳（桌面端）；浏览器里不接。 */
+  /** When present, reports the navigation-gate state to the embedding shell (desktop); not wired in browsers. */
   readonly reportGate?: (gate: DocGate) => void;
   /** Annotate mode: `POST /annotate` + `…/sidecar` wrappers and the message env; absent = no annotate button. */
   readonly annotate?:
@@ -92,11 +94,11 @@ export interface ForeignDeps {
 }
 
 export interface ForeignHandle {
-  /** `doc.changed` 到达时重载 iframe（src 换参数，不做 diff——外来文档没有块）。 */
+  /** Reload the iframe when `doc.changed` arrives (swap the src parameter, no diff — foreign documents have no blocks). */
   readonly refresh: (revision?: string) => void;
   /**
-   * 权限/分类可能在外部变了（写盘、全局设置变更）：以服务端 info 为准重画
-   * 横幅、开关与 sandbox；sandbox/CSP 只在导航提交时采样，生效组合变了必须重载 iframe。
+   * Permissions/classification may change elsewhere (disk write, global-settings change): repaint the
+   * banner, toggles and sandbox from the server info; sandbox/CSP are only sampled at navigation commit, so an effective-combo change must reload the iframe.
    */
   readonly syncInfo: (next: ForeignInput) => void;
   /** `doc.annotations` (SSE, this doc): repaint highlights in annotate mode; a no-op otherwise. */
@@ -108,7 +110,7 @@ export interface ForeignHandle {
 
 export const mountForeign = (deps: ForeignDeps): ForeignHandle => {
   const { host, parent } = deps;
-  // 大写选择器名：静态接线测试只认字面量/全大写常量，小写局部变量会被判成"无写点"。
+  // Uppercase selector names: the static wiring test only recognizes literals/ALL-CAPS constants; lowercase locals get flagged as "no write point".
   const BANNER = `${parent} #hr-foreign`;
   const TEXT = `${parent} #hr-foreign-text`;
   const ACTION = `${parent} #hr-foreign-action`;
@@ -120,15 +122,15 @@ export const mountForeign = (deps: ForeignDeps): ForeignHandle => {
   const PERM_SCRIPTS = `${parent} #hr-perm-scripts`;
   const PERM_NETWORK = `${parent} #hr-perm-network`;
 
-  // info 可变：`doc.changed`/`permissions.changed` 后 syncInfo 用服务端最新值整体换掉。
+  // info is mutable: after `doc.changed`/`permissions.changed`, syncInfo replaces it wholesale with the latest server value.
   let info = deps.info;
   let perms = info.permissions;
   let loads = 0;
-  /** 自触发导航计数：每次由我们写 `src` 先记一笔，`load` 事件核销；核销不上 = 文档自导航。 */
+  /** Count of self-initiated navigations: each of our `src` writes records one, and the `load` event cancels it; a load that cannot be cancelled = the document navigating itself. */
   let expectedLoads = 0;
-  /** 写请求在途时动作位/开关不再接受点击：normalize/permissions 串行化。 */
+  /** While a write request is in flight the action slot/toggles ignore further clicks: normalize/permissions are serialized. */
   let pending = false;
-  /** destroy 后落地的写请求续跑一律丢弃：横幅已归还，复活它会污染下一个文档的壳。 */
+  /** Any write that lands after destroy is discarded: the banner has been returned, resurrecting it would pollute the next document's shell. */
   let dead = false;
 
   const srcOf = (tag: string | undefined): string => {
@@ -139,7 +141,7 @@ export const mountForeign = (deps: ForeignDeps): ForeignHandle => {
     return tag === undefined ? base : `${base}?r=${encodeURIComponent(tag)}`;
   };
 
-  /** 我们自己发起的 frame 导航：写 `src` 前先记账，随后的 load 事件核销得上。 */
+  /** A frame navigation we initiate ourselves: record it before writing `src` so the following load event cancels correctly. */
   const frameNavigate = (src: string): void => {
     expectedLoads += 1;
     host.attr(FRAME, "src", src);
@@ -152,11 +154,11 @@ export const mountForeign = (deps: ForeignDeps): ForeignHandle => {
   };
 
   /**
-   * 安全不变量（勿放宽）：
-   * - `allow-scripts` 与 `allow-same-origin` 永远互斥——两者同给，外来文档就能读同源
-   *   cookie/存储并借我们的源发请求，沙箱形同虚设；
-   * - 永不出现 `allow-popups` / `allow-modals` / `allow-top-navigation` / `allow-forms`。
-   * 联网维度不进 sandbox：网络收口是服务端 CSP 的事，沙箱只管脚本能不能跑。
+   * Security invariants (do not loosen):
+   * - `allow-scripts` and `allow-same-origin` are always mutually exclusive — grant both and the
+   *   foreign document can read same-origin cookies/storage and issue requests under our origin, voiding the sandbox;
+   * - `allow-popups` / `allow-modals` / `allow-top-navigation` / `allow-forms` never appear.
+   * The network dimension does not enter the sandbox: network closing is the server CSP's job; the sandbox only governs whether scripts run.
    */
   const sandboxOf = (): string => (perms?.scripts === true ? "allow-scripts" : "");
 
@@ -193,7 +195,7 @@ export const mountForeign = (deps: ForeignDeps): ForeignHandle => {
     return parts.join(" · ");
   };
 
-  /** 只有一个动作位：normalizable 给"规范化"；foreign 的"允许脚本"在全局接管时让位给开关的置灰提示。 */
+  /** Only one action slot: normalizable gets "normalize"; foreign's "allow scripts" yields to the toggle's greyed-out hint when the global mode takes over. */
   const actionLabelOf = (): string | undefined => {
     if (info.cls === "normalizable") return COPY.normalizableAction;
     if (!info.scripts || perms?.modes.scripts !== "per-doc") {
@@ -228,7 +230,7 @@ export const mountForeign = (deps: ForeignDeps): ForeignHandle => {
     host.attr(ACTION, "hidden", label === undefined ? "" : undefined);
     if (label !== undefined) host.text(ACTION, label);
     host.attr(FRAME, "sandbox", frameSandbox());
-    // 底栏开关只对外来文档存在：normalizable/managed 没有可授权的维度。
+    // The statusbar toggles exist only for foreign documents: normalizable/managed have no authorizable dimension.
     const granted = info.cls === "foreign" && perms !== undefined;
     host.attr(PERMS, "hidden", granted ? undefined : "");
     if (granted && perms !== undefined) {
@@ -245,15 +247,15 @@ export const mountForeign = (deps: ForeignDeps): ForeignHandle => {
       annotate.refresh();
       return;
     }
-    // 事件带 revision 就用它做 cache-bust；没带才动用本地计数（计数只为兜底，不掺进正常路径）。
+    // Use the event's revision for cache-bust when present; only then fall back to the local counter (a backstop that stays out of the normal path).
     const tag = revision ?? `n${String((loads += 1))}`;
     frameNavigate(srcOf(tag));
   };
 
   /**
-   * 不是我们发起的 load：meta refresh / target=_self / location= 把文档页带离了 /s/。
-   * 「联网」是全包语义——开档时框架内导航照放；关档时拉回 /s/ 并在横幅上提示已阻止。
-   * 这里不需要 dead 检查：destroy 先解绑这个 load 监听，卸载后它不会被再派发。
+   * A load we did not initiate: meta refresh / target=_self / location= took the document page away from /s/.
+   * "Network" is all-in semantics — with it on, in-frame navigation proceeds; with it off, we pull back to /s/ and note the block on the banner.
+   * No dead check is needed here: destroy unbinds this load listener first, so it cannot be dispatched after teardown.
    */
   const onFrameLoad = (): void => {
     if (expectedLoads > 0) {
@@ -270,11 +272,11 @@ export const mountForeign = (deps: ForeignDeps): ForeignHandle => {
     frameNavigate(srcOf(undefined));
   };
 
-  /** 生效组合变化判定：sandbox 与 CSP 都只在导航时采样，生效值变了不重载等于没变。 */
+  /** Effective-combo change detection: sandbox and CSP are both sampled only at navigation, so an effective change without a reload changes nothing. */
   const effectiveOf = (p: DocPermissions | undefined): string =>
     `${p?.scripts === true ? "1" : "0"}${p?.network === true ? "1" : "0"}`;
 
-  /** 把当前外来壳的门栏状态推给嵌入壳（桌面端按它裁决外来 iframe 的外部导航）。 */
+  /** Push the current foreign shell's gate state to the embedding shell (the desktop arbitrates external navigation of the foreign iframe by it). */
   const reportGate = (): void => {
     deps.reportGate?.({
       docId: deps.docId,
@@ -330,22 +332,22 @@ export const mountForeign = (deps: ForeignDeps): ForeignHandle => {
   };
 
   const onToggle = (dim: "scripts" | "network") => (): void => {
-    // disabled 是表现层；这里是逻辑层的同一道闸（置灰的来源可能被绕过，判断不能省）。
+    // disabled is the presentation layer; this is the same gate at the logic layer (the greyed-out source can be bypassed, so the check cannot be dropped).
     if (pending || info.cls !== "foreign" || perms === undefined) return;
     if (perms.modes[dim] !== "per-doc") return;
     writePerms(dim === "scripts" ? { scripts: !perms.scripts } : { network: !perms.network });
   };
 
-  // `data-hr-doc` 是模式的唯一开关：侧栏/演示壳的隐藏与 iframe 撑满全在样式层。
+  // `data-hr-doc` is the sole mode switch: hiding the sidebar/present shell and the full-bleed iframe all live in the style layer.
   host.attr(parent, "data-hr-doc", "framed");
   host.attr(FRAME, "title", COPY.foreignFrameTitle);
-  // 外来页面拿不到引用来源：referrer 会泄露内网路径/会话参数给被嵌文档。
+  // The foreign page gets no referrer: a referrer would leak intranet paths/session params to the embedded document.
   host.attr(FRAME, "referrerpolicy", "no-referrer");
-  // 外来页面自己调的 Fullscreen API：只放大 iframe 自身，与沙箱正交，不放宽任何 allow-*。
+  // Fullscreen API called by the foreign page itself: only enlarges the iframe, orthogonal to the sandbox, loosens no allow-*.
   host.attr(FRAME, "allow", "fullscreen");
 
-  // 主题下拉：外来文档的"换主题"是把 `<style id="hr-theme">` 写进文件，
-  // 写完重载 iframe 让新主题进文档；写盘失败把显示值回滚并把错误挂上横幅。
+  // Theme dropdown: "changing theme" for a foreign document writes `<style id="hr-theme">` into the file,
+  // then reloads the iframe to bring the new theme in; a failed write rolls back the displayed value and pins the error on the banner.
   const theme = deps.theme;
   let selected = theme?.current ?? "";
   const settleWrite = (): void => {
@@ -377,8 +379,8 @@ export const mountForeign = (deps: ForeignDeps): ForeignHandle => {
     );
   };
 
-  // sandbox 必须先于第一次 src：导航提交时采样的就是这一刻的沙箱标志，
-  // 先 src 后 sandbox 在 bfcache/元素复用路径上会把首轮变成无沙箱加载。
+  // sandbox must precede the first src: navigation commits sample the sandbox flags at that moment,
+  // and src-before-sandbox turns the first load into an unsandboxed one on bfcache/element-reuse paths.
   paint();
   if (theme !== undefined) {
     host.text(THEME_LABEL, COPY.controlsTheme);
@@ -386,8 +388,8 @@ export const mountForeign = (deps: ForeignDeps): ForeignHandle => {
       THEME_SELECT,
       theme.themes.map((id) => ({
         tag: "option",
-        // `selected` 内容属性才是真首选项：select 没有 value 内容属性，
-        // 之后 attr("value") 只作假 host 可断言的同步写（与 managed 的 canvas 同约定）。
+        // The `selected` content attribute is the real first choice: select has no value content attribute,
+        // so later attr("value") is only a synchronous write a fake host can assert (same convention as managed's canvas).
         attrs: { value: id, ...(id === selected ? { selected: "" } : {}) },
         text: id,
       })),
@@ -435,9 +437,9 @@ export const mountForeign = (deps: ForeignDeps): ForeignHandle => {
       host.attr(BANNER, "hidden", "");
       host.attr(PERMS, "hidden", "");
       host.attr(FRAME, "hidden", "");
-      // about:blank 而不是摘掉 src：allow-scripts 档里的脚本只换源才真停。
+      // about:blank rather than removing src: scripts under allow-scripts only truly stop when the source changes.
       host.attr(FRAME, "src", "about:blank");
-      // 外来壳离场（切文档/normalize 重进 managed）：归还门栏，让外链回到交系统浏览器的默认行为。
+      // Foreign shell leaving (doc switch / normalize re-entering managed): hand back the gate so external links return to the system-browser default.
       deps.reportGate?.({ docId: deps.docId, foreign: false, network: false });
     },
   };

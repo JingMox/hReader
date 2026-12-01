@@ -1,5 +1,5 @@
-// 批注接线的另一半：划词/浮动按钮、右栏卡片点击、`doc.changed` 闪烁。
-// 夹具在 `support/notes-harness.ts`；这里同样只从 `boot()` 真入口进。
+// The other half of annotation wiring: text selection/floating button, side-rail card clicks, `doc.changed` flashing.
+// The fixture lives in `support/notes-harness.ts`; here too we only enter through the real `boot()` entry.
 
 import { describe, expect, it, vi } from "vitest";
 
@@ -17,7 +17,7 @@ import {
   TEXT,
 } from "./support/notes-harness.ts";
 
-describe("批注接线 · 划词", () => {
+describe("annotation wiring · text selection", () => {
   it("should record the selection anchor without opening the editor", () => {
     const h = bootedWith();
     selectOf(h, SELECTION);
@@ -45,7 +45,7 @@ describe("批注接线 · 划词", () => {
   });
 });
 
-describe("批注接线 · 浮动按钮", () => {
+describe("annotation wiring · floating button", () => {
   it("should open the editor through the floating button", () => {
     const h = bootedWith();
     selectOf(h, SELECTION);
@@ -77,7 +77,7 @@ describe("批注接线 · 浮动按钮", () => {
   });
 });
 
-describe("批注接线 · 提交请求", () => {
+describe("annotation wiring · submit request", () => {
   it("should POST the drafted note and append the confirmed card", async () => {
     const h = bootedWith();
     selectOf(h, SELECTION);
@@ -95,7 +95,7 @@ describe("批注接线 · 提交请求", () => {
   });
 });
 
-/** `foundNodeOf` 走 `host.has`；假 Host 默认不实现，所以这里显式给一个"节点在不在"。 */
+/** `foundNodeOf` goes through `host.has`; the fake Host does not implement it by default, so we explicitly give a "node exists or not". */
 const clickable = (has: (selector: string) => boolean) => {
   const h = harnessOf(true);
   const spy = notesOf();
@@ -103,7 +103,7 @@ const clickable = (has: (selector: string) => boolean) => {
   return { ...h, ...spy, booted };
 };
 
-describe("批注接线 · 卡片点击", () => {
+describe("annotation wiring · card click", () => {
   it("should scroll to and highlight the card's block", async () => {
     const h = clickable(() => true);
     await flush();
@@ -131,7 +131,7 @@ describe("批注接线 · 卡片点击", () => {
 
   it("should swallow a host.has that throws", async () => {
     const h = clickable((selector) => {
-      if (selector.includes("data-hr-id")) throw new Error("selector 不合法");
+      if (selector.includes("data-hr-id")) throw new Error("illegal selector");
       return true;
     });
     await flush();
@@ -142,7 +142,7 @@ describe("批注接线 · 卡片点击", () => {
   });
 });
 
-describe("批注接线 · 卡片点击的落空", () => {
+describe("annotation wiring · card click that finds nothing", () => {
   it("should not scroll for a card whose anchor is already lost", async () => {
     const h = clickable(() => true);
     await flush();
@@ -166,7 +166,7 @@ describe("批注接线 · 卡片点击的落空", () => {
   });
 });
 
-describe("doc.changed · 改动块闪烁（默认 schedule）", () => {
+describe("doc.changed · changed-block flash (default schedule)", () => {
   it("should flash a changed block and clear it after 2000ms", () => {
     vi.useFakeTimers();
     try {
@@ -187,7 +187,7 @@ describe("doc.changed · 改动块闪烁（默认 schedule）", () => {
   });
 });
 
-describe("批注接线 · 草稿输入", () => {
+describe("annotation wiring · draft input", () => {
   it("should mirror the draft field into the store", () => {
     const h = bootedWith();
     h.fake.fire(`${ROOT} #hr-note-draft`, "input", { value: "草稿" });
@@ -198,7 +198,7 @@ describe("批注接线 · 草稿输入", () => {
 
   it("should treat an input event without a value as an empty draft", () => {
     const h = bootedWith();
-    // `TargetLike.value` 是可选的：没有这个成员时 `event.value ?? ""` 取右边的分支。
+    // `TargetLike.value` is optional: without that member `event.value ?? ""` takes the right-hand branch.
     h.fake.fire(`${ROOT} #hr-note-draft`, "input", {});
 
     expect(h.store.get().noteDraft).toBe("");

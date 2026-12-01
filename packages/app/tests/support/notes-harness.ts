@@ -1,5 +1,5 @@
-// 批注 UI 接线的共用夹具：真 `boot()` + 假 Host + 记录型 IO。
-// 断言只读 `fake.calls` / `store.get()` / `posted`，不在中间层调私有函数。
+// Shared fixture for annotation-UI wiring: real `boot()` + fake Host + recording IO.
+// Assertions only read `fake.calls` / `store.get()` / `posted`; no private functions called at middle layers.
 
 import { vi } from "vitest";
 
@@ -18,7 +18,7 @@ export interface Posted {
   readonly path: string;
 }
 
-/** 一个挂着的 POST：测试自己决定何时成功/失败，用来断言"未 resolve 期间"的行为。 */
+/** A hanging POST: the test decides when it succeeds/fails, used to assert behavior "while unresolved". */
 export interface PendingPost {
   readonly settle: () => void;
   readonly fail: () => void;
@@ -30,7 +30,7 @@ const ioOf = (
   pending: PendingPost[],
 ): AppIo => ({
   text: () => Promise.resolve("<p>一</p>"),
-  json: (path) => Promise.reject(new Error(`${path} 不该被读`)),
+  json: (path) => Promise.reject(new Error(`${path} must not be read`)),
   post: (path: string, body: Readonly<Record<string, unknown>>, guard) => {
     posted.push({ path, body });
     const settled = () => guardedOf({ revision: path.endsWith("/undo") ? "r9" : "r2" }, guard);
@@ -49,7 +49,7 @@ const ioOf = (
   },
 });
 
-/** 与服务端契约同形（`guard.isDiffResponse`）：假件不得比真实响应更宽松。 */
+/** Same shape as the server contract (`guard.isDiffResponse`): the fake must not be laxer than the real reply. */
 const DIFF_WIRE = {
   nodeId: "hr-a",
   before: "服务端已有",
@@ -68,7 +68,7 @@ export const notesOf = (
     readonly lost?: readonly string[];
     readonly diagnostics?: readonly string[];
     readonly pendingPost?: boolean;
-    /** diff 回包带上降级声明（三档里的"按位置重识别"）：面板要把它原样显示给用户。 */
+    /** The diff reply carries a degradation declaration (of the three levels: "re-identified by position"): the panel must show it to the user verbatim. */
     readonly diffReason?: string;
   } = {},
 ) => {
@@ -118,7 +118,7 @@ export const shiftD = { key: "D", shiftKey: true };
 
 export const selectOf = (h: Booted, raw: RawSelection): void => {
   const select = h.booted.selection;
-  if (select === undefined) throw new Error("boot().selection 未接线");
+  if (select === undefined) throw new Error("boot().selection is not wired");
   select(raw);
 };
 
@@ -127,7 +127,7 @@ export const pendingWrites = (h: Booted): readonly string[] =>
     .filter((call) => call.op === "children" && call.args[0] === `${ROOT} #hr-notes-pending`)
     .map((call) => call.args[1] ?? "");
 
-/** 一段真实选区（`boot().selection` 的入参形态）。 */
+/** A real selection (the input shape of `boot().selection`). */
 export const SELECTION = {
   nodeId: "hr-a",
   blockText: TEXT,
@@ -136,7 +136,7 @@ export const SELECTION = {
   crossBlock: false,
 } as const;
 
-/** 右栏卡片点击事件的 DOM 子集（`event.target.closest` 链）。 */
+/** The DOM subset of a side-rail card click event (the `event.target.closest` chain). */
 export const CARD_EVENT = {
   closest: () => ({ getAttribute: () => "an-1111aaaa" }),
 };
@@ -146,7 +146,7 @@ export const flashCalls = (h: Booted): readonly (readonly string[])[] =>
     .filter((call) => call.op === "cls" && call.args[1] === "hr-flash")
     .map((call) => call.args);
 
-/** 点提交/取消：入口是模板里的真按钮选择器（不直接调 `wireSubmit` 的私有函数）。 */
+/** Click submit/cancel: the entry is the real button selectors in the template (no private `wireSubmit` calls). */
 export const submitOf = (h: Booted): void => {
   h.fake.fire(`${ROOT} #hr-note-submit`, "click", {});
 };
@@ -155,13 +155,13 @@ export const cancelOf = (h: Booted): void => {
   h.fake.fire(`${ROOT} #hr-note-cancel`, "click", {});
 };
 
-/** 某类元素上最后一次写文本的值（没有写点就是 `undefined`）。 */
+/** The last text value written to a class of elements (`undefined` when there is no write point). */
 export const lastTextOf = (h: Booted, selectorPart: string): string | undefined =>
   h.fake.calls
     .filter((call) => call.op === "text" && call.args[0]?.includes(selectorPart) === true)
     .at(-1)?.args[1];
 
-/** 用户可见的提示：错误元素 / 提示元素 / 状态栏三处，任一非空即算"提示到了"。 */
+/** User-visible notices: error element / notice element / statusbar — any non-empty counts as "the notice reached". */
 export const hintsOf = (h: Booted): readonly string[] =>
   h.fake.calls
     .filter(
@@ -174,7 +174,7 @@ export const hintsOf = (h: Booted): readonly string[] =>
     )
     .map((call) => call.args[1] ?? "");
 
-/** 任何写点（text/children）里包含这段文案的次数：诊断信息落在右栏还是状态栏都算"说给用户了"。 */
+/** Number of times this copy appears in any write point (text/children): diagnostics landing in the side rail or the statusbar both count as "told the user". */
 export const writesContaining = (h: Booted, needle: string): number =>
   h.fake.calls.filter(
     (call) =>

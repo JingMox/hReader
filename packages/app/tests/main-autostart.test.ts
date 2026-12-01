@@ -1,17 +1,17 @@
-// 这层管：模块级自动起跑 `void main().catch(...)` 的兜底——没有浏览器面时
-// catch 自己不许再炸出一个未处理拒绝（乱序下"不装桩的 import"可能抢在装桩用例前）。
+// This layer tests: the fallback for the module-level auto-start `void main().catch(...)` — with no browser surface
+// the catch itself must not throw another unhandled rejection (under reordering, an "import without stubs" can run before the stubbed cases).
 
 import { describe, expect, it, vi } from "vitest";
 
 import { captureUnhandled } from "./support/fake-host.ts";
 import { flush } from "./support/main-stubs.ts";
 
-describe("main · 无浏览器面的自动起跑", () => {
+describe("main · auto-start with no browser surface", () => {
   it("should not leak a second rejection from the entry catch when document is absent", async () => {
     const caught = captureUnhandled();
     try {
-      // document/window 刻意不装：main() 在 defaultHost() 就拒了，catch 里再造
-      // host 曾把"没有 document"再抛一次——那才是真正漏出来的未处理拒绝。
+      // document/window deliberately not stubbed: main() already rejects at defaultHost(); the catch used to
+      // throw "no document" again when rebuilding a host — that was the unhandled rejection that actually leaked.
       vi.unstubAllGlobals();
       vi.resetModules();
       await import("../src/main.ts");

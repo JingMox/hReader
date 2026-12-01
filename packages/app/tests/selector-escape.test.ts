@@ -1,6 +1,6 @@
-// 这层管：所有把 `data-hr-id` / `data-toc-id` 拼进 CSS 选择器的写点都必须过 `escapeAttr`。
-// 恶意/损坏的 id（`"`、`]`、`\`）不能闭合选择器——未转义会让 `querySelector` 抛
-// SyntaxError，更糟的是 `doc.changed` 事件的整条重载管线被那一次异常掐断。
+// This layer tests: every write point that splices `data-hr-id` / `data-toc-id` into a CSS selector must go through `escapeAttr`.
+// A malicious/corrupt id (`"`, `]`, `\`) must not close the selector — unescaped it would make `querySelector` throw
+// SyntaxError; worse, the whole `doc.changed` reload pipeline gets cut by that one exception.
 
 import { describe, expect, it } from "vitest";
 
@@ -14,12 +14,12 @@ import { createFakeHost, stateOf } from "./support/fake-host.ts";
 
 const ROOT = "#hr-root";
 
-/** 三个方向的攻击字符：闭合引号、闭合方括号、吃掉下一个字符的反斜杠。 */
+/** Attack chars in three directions: the closing quote, the closing bracket, the backslash that eats the next char. */
 const HOSTILE = 'a"b]c\\d';
 
 const escaped = (id: string): string => `[data-hr-id="${escapeAttr(id)}"]`;
 
-describe("selector 转义 · 拼进选择器的 id 必须过 escapeAttr", () => {
+describe("selector escaping · ids spliced into selectors must go through escapeAttr", () => {
   it("should escape ids coming from the SSE changedNodes payload", () => {
     const fake = createFakeHost();
     flashChanged(fake.host, [HOSTILE], () => () => undefined);
@@ -61,7 +61,7 @@ describe("selector 转义 · 拼进选择器的 id 必须过 escapeAttr", () => 
   });
 });
 
-describe("selector 转义 · dom host 的按 id 寻址", () => {
+describe("selector escaping · dom host's by-id addressing", () => {
   const docWith = (selector: string) => {
     const doc = createFakeDocument();
     const element = fakeElement("p");

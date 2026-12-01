@@ -1,5 +1,5 @@
-// 撤销（`w`）之后面板必须关、状态必须落，否则连按 `w` 会连撤——
-// 第二下撤掉的是用户自己刚做的 patch（实测的损失路径）。
+// After undo (`w`) the panel must close and state must settle — otherwise pressing `w` repeatedly keeps undoing:
+// the second press undoes the patch the user just made (the loss path observed in practice).
 
 import { describe, expect, it } from "vitest";
 
@@ -10,13 +10,13 @@ const undoPosts = (h: ReturnType<typeof bootedWith>): readonly string[] =>
   h.posted.filter((post) => post.path.endsWith("/undo")).map((post) => post.path);
 
 const openDiff = async (h: ReturnType<typeof bootedWith>): Promise<void> => {
-  // 先等首屏批注落地：`diffFlow` 要按 activeId 找到对应批注才发请求。
+  // Wait for the first-paint annotations to land: `diffFlow` must find the annotation by activeId before sending the request.
   await flush();
   h.keyHandlers[0]?.(shiftD);
   await flush();
 };
 
-describe("撤销 · 面板关闭与单次请求", () => {
+describe("undo · panel close and single request", () => {
   it("should close the diff panel after a revert", async () => {
     const h = bootedWith();
     await openDiff(h);

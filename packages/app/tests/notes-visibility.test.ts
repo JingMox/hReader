@@ -1,13 +1,13 @@
-// `#hr-note-btn` 在模板里写死 `hidden`（audit：`static/index.html:30`），
-// 必须由状态把它摘掉/挂回。直接 `fire("click")` 只能证明"处理器在"，
-// 证明不了"用户在浏览器里点得到"——这里断的是属性本身。
+// `#hr-note-btn` is hardcoded `hidden` in the template (audit: `static/index.html:30`) —
+// state must remove/restore it. A direct `fire("click")` only proves "a handler exists",
+// not "a user can actually click it in the browser" — here we assert the attribute itself.
 
 import { describe, expect, it } from "vitest";
 
 import { hiddenOf } from "./support/hidden.ts";
 import { bootedWith, cancelOf, SELECTION, selectOf } from "./support/notes-harness.ts";
 
-describe("浮动按钮 · 真实可见性", () => {
+describe("floating button · real visibility", () => {
   it("should start hidden in the template and become visible after a selection", () => {
     const h = bootedWith();
     expect(hiddenOf(h.fake, "hr-note-btn")).toBe(true);

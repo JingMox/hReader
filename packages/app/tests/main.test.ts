@@ -1,5 +1,5 @@
-// 这层管：浏览器入口 `main.ts` 的行为面——文档定位、首屏、失败文案、键盘适配。
-// 浏览器桩集中在 `support/main-stubs.ts`（必须在 import `main.ts` 前装好）。
+// This layer tests: the behavior surface of the browser entry `main.ts` — document locating, first paint, failure copy, key adaptation.
+// Browser stubs live in `support/main-stubs.ts` (must be installed before importing `main.ts`).
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -22,7 +22,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("main · 文档定位与首屏", () => {
+describe("main · document locating and first paint", () => {
   it("should boot from body[data-doc-id]: themes, html, annotations, model and outline", async () => {
     install("doc.html", "http://x/?doc=other", happy);
     await load();
@@ -44,7 +44,7 @@ describe("main · 文档定位与首屏", () => {
     source?.fire("doc.changed", JSON.stringify({ changedNodes: ["hr-a"] }), "7");
     await until(
       () => stubs.fetched.filter((url) => url.endsWith("/model")).length === 2,
-      "doc.changed 触发的 /model 重取",
+      "doc.changed triggers a /model refetch",
     );
     expect(stubs.fetched.filter((url) => url.endsWith("/model"))).toHaveLength(2);
   });
@@ -60,7 +60,7 @@ describe("main · 文档定位与首屏", () => {
   });
 });
 
-describe("main · 文档定位与首屏（续）", () => {
+describe("main · document locating and first paint (cont.)", () => {
   it("should destroy the reader on pagehide", async () => {
     install("doc.html", "http://x/", happy);
     await load();
@@ -91,7 +91,7 @@ describe("main · 文档定位与首屏（续）", () => {
   });
 });
 
-describe("main · 失败面（写一条可读文案，不白屏）", () => {
+describe("main · failure surface (write one readable line, no white screen)", () => {
   it("should report the path and status when /api/theme is not OK", async () => {
     await expect(
       noticeOf((url) => (url === "/api/theme" ? failOf(500) : happy(url))),
@@ -119,7 +119,7 @@ describe("main · 失败面（写一条可读文案，不白屏）", () => {
   });
 });
 
-describe("main · 键盘与主题适配", () => {
+describe("main · keyboard and theme adaptation", () => {
   it("should translate window keydown events into the KeyLike shape", async () => {
     install("doc.html", "http://x/", happy);
     await load();
@@ -140,7 +140,7 @@ describe("main · 键盘与主题适配", () => {
   });
 });
 
-describe("main · 演示环境", () => {
+describe("main · present environment", () => {
   it("should degrade every shell member when the globals are missing", async () => {
     install("doc.html", "http://x/", happy);
     await load();
@@ -149,7 +149,7 @@ describe("main · 演示环境", () => {
     expect(shell.fullscreen).toBeUndefined();
     expect(shell.isFullscreen?.()).toBe(false);
     expect(shell.hash?.read()).toBe("");
-    // history 缺省 → 写 hash 是 no-op（不抛）；addEventListener 缺省 → 绑定是 no-op。
+    // history absent → writing hash is a no-op (no throw); addEventListener absent → binding is a no-op.
     shell.hash?.write("p=2");
     const off = shell.onFullscreenChange?.(() => undefined);
     expect(off).toBeTypeOf("function");
@@ -224,7 +224,7 @@ describe("main · 演示环境", () => {
       host: fake.host,
       present: {},
     });
-    // 泵里的水合 fetch 要在用例内跑完：afterEach 拆了 fetch 桩之后，晚到的泵任务会打到真 undici。
+    // The hydration fetch queued on the pump must finish inside the case: after afterEach removes the fetch stub, a late pump task would hit real undici.
     await flush();
     await flush();
     booted.destroy();
@@ -234,7 +234,7 @@ describe("main · 演示环境", () => {
   });
 });
 
-describe("main · 形状守卫与重连回调", () => {
+describe("main · shape guards and reconnect callback", () => {
   it("should reject model/outline payloads that miss their fields", async () => {
     install("doc.html", "http://x/", happy);
     await load();
@@ -252,7 +252,7 @@ describe("main · 形状守卫与重连回调", () => {
     source?.onopen?.();
     source?.onerror?.();
     await flush(5);
-    // 重连交给 `schedule`（真定时器）——这里只断言适配层把 onerror 接到监听上。
+    // Reconnect is handed to `schedule` (the real timer) — here we only assert the adapter wires onerror to the listener.
     expect(source?.onerror).not.toBeNull();
   });
 
@@ -266,7 +266,7 @@ describe("main · 形状守卫与重连回调", () => {
   });
 });
 
-describe("main · 写请求与划词监听", () => {
+describe("main · write requests and selection listener", () => {
   it("should POST JSON with same-origin credentials and enforce the guard", async () => {
     install("doc.html", "http://x/", (url) =>
       url.startsWith("/api/doc/") ? jsonOf({ revision: "r1" }) : happy(url),
@@ -294,7 +294,7 @@ describe("main · 写请求与划词监听", () => {
   });
 });
 
-describe("main · POST 失败状态", () => {
+describe("main · POST failure states", () => {
   it("should surface a non-ok status from POST", async () => {
     install("doc.html", "http://x/", (url) =>
       url.startsWith("/api/doc/") ? failOf(409) : happy(url),
@@ -311,7 +311,7 @@ describe("main · POST 失败状态", () => {
   });
 });
 
-describe("main · 划词监听", () => {
+describe("main · selection listener", () => {
   it("should install a mouseup listener that survives a null selection", async () => {
     install("doc.html", "http://x/", happy);
     await load();
@@ -333,19 +333,19 @@ describe("main · 划词监听", () => {
   });
 
   it("should survive a mouseup when the surface has no getSelection at all", async () => {
-    // 主端写的是 `window.getSelection?.() ?? null`：没有这个方法时那个**可选调用臂**必须安静退化。
+    // The main side writes `window.getSelection?.() ?? null`: without that method the **optional-call arm** must quietly degrade.
     install("doc.html", "http://x/", happy, { withGetSelection: false });
     await load();
 
     expect(stubs.mouseups).toHaveLength(1);
     const before = stubs.fetched.length;
     expect(() => stubs.mouseups[0]?.()).not.toThrow();
-    // 没有选区就不可能产生批注目标：鼠标抬起后不能多发一个请求（证伪“把 undefined 当空选区往下传”）。
+    // No selection means no annotation target: mouse-up must not send an extra request (disproves "passing undefined down as an empty selection").
     expect(stubs.fetched.length).toBe(before);
   });
 });
 
-describe("main · 文档定位（续）", () => {
+describe("main · document locating (cont.)", () => {
   it("should read the docId from location.href when the body attribute is missing", async () => {
     install(null, "http://x/?doc=from-href", happy);
     await load();
@@ -358,7 +358,7 @@ describe("main · 文档定位（续）", () => {
   });
 });
 
-describe("main · Shift+D 的 diff 端到端", () => {
+describe("main · Shift+D diff end-to-end", () => {
   const diffRequests = (): string[] =>
     stubs.fetched.filter((url) => url.endsWith("/notes/an-1a2b3c4d/diff"));
 
@@ -366,7 +366,7 @@ describe("main · Shift+D 的 diff 端到端", () => {
     const respond = (url: string): Response =>
       url.endsWith("/notes/an-1a2b3c4d/diff")
         ? jsonOf({
-            // 与服务端契约同形（`guard.isDiffResponse` 要求 `nodeId`）：假件不得比真实响应更宽松。
+            // Same shape as the server contract (`guard.isDiffResponse` requires `nodeId`): the fake must not be laxer than the real reply.
             nodeId: "hr-a",
             before: "正文",
             after: "正文一",
@@ -383,8 +383,8 @@ describe("main · Shift+D 的 diff 端到端", () => {
     expect(stubs.fetched).toContain("/api/doc/doc.html/notes/an-1a2b3c4d/diff");
     expect(chunks.children.map((node) => node.textContent)).toEqual(["正文", "一"]);
 
-    // 反向：同一个真实 keydown 入口再按一次**不带** shift 的 d。`diffToggled` 会先关面板、`notes-wire`
-    // 再取一次，所以 `shiftKey` 的判定一旦放宽（恒真 / `!== false`），这里就会多出第 2 次请求。
+    // Reverse: press d **without** shift through the same real keydown entry. `diffToggled` would close the panel first and `notes-wire`
+    // fetches again, so once the `shiftKey` check is loosened (always-true / `!== false`), a second request appears here.
     stubs.keyHandlers[0]?.({ key: "d" });
     await flush(5);
     expect(diffRequests()).toHaveLength(1);

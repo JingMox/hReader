@@ -1,7 +1,7 @@
-// 这层管：`syncView` 的 class 写入契约——"右栏是否张开"由**两个字段共同决定**
-// （`panel === "sidenote" || diff.open`，`wiring.ts:84`），而不是由 widget 自己判。
-// 这条表达式曾经只覆盖 `panel`（`sidenotes--open` 的写者在 widget 里），迁到 `wiring.ts` 后
-// 单看 panel 会漏掉"diff 开着、panel 关着"这一半，所以三条状态都要钉住。
+// This layer tests: `syncView`'s class-write contract — "is the side rail open" is decided by **two fields together**
+// (`panel === "sidenote" || diff.open`, `wiring.ts:84`), not by the widget itself.
+// This expression used to cover only `panel` (the `sidenotes--open` writer lived in the widget); after moving to `wiring.ts`,
+// looking at panel alone would miss the "diff open, panel closed" half — so all three states are pinned.
 
 import { describe, expect, it } from "vitest";
 
@@ -13,7 +13,7 @@ import { createFakeHost, stateOf } from "./support/fake-host.ts";
 
 const ROOT = "#hr-root";
 
-/** 只取 `#hr-notes` 上的 `sidenotes--open` 写入（`1` = 加类，`0` = 摘类）。 */
+/** Only the `sidenotes--open` writes on `#hr-notes` (`1` = class added, `0` = removed). */
 const openWrites = (fake: ReturnType<typeof createFakeHost>): string[] =>
   fake.calls
     .filter(
@@ -24,7 +24,7 @@ const openWrites = (fake: ReturnType<typeof createFakeHost>): string[] =>
     )
     .map((call) => call.args[2] ?? "");
 
-describe("syncView · 面板开合类", () => {
+describe("syncView · panel open/close classes", () => {
   it("should open the right pane when the sidenote panel is showing", () => {
     const fake = createFakeHost();
     const sync = syncView({ host: fake.host, widgets: [] });
@@ -38,7 +38,7 @@ describe("syncView · 面板开合类", () => {
     const fake = createFakeHost();
     const sync = syncView({ host: fake.host, widgets: [] });
 
-    // 这一半就是"只写 panel"会漏掉的：`diff.open` 为真时右栏必须仍然张开。
+    // This half is what "panel only" would miss: while `diff.open` is true the side rail must still be open.
     sync(stateOf({ panel: "closed", sidenoteId: undefined, diff: { ...closedDiff, open: true } }));
 
     expect(openWrites(fake)).toEqual(["1"]);
@@ -58,7 +58,7 @@ describe("syncView · 面板开合类", () => {
   it("should sweep every stale hr-note-target outline once the selection is gone", () => {
     const fake = createFakeHost();
     const sync = syncView({ host: fake.host, widgets: [] });
-    // 先后划过两个块 → 两处描边都挂着；`cls` 只改第一个命中，清扫必须逐块点名。
+    // Dragging across two blocks in turn → both outlines stay attached; `cls` only changed the first hit, so the sweep must name each block.
     const marked = (id: string): ElementLike => {
       const element = fakeElement("p");
       element.setAttribute("data-hr-id", id);

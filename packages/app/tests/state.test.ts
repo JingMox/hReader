@@ -1,4 +1,4 @@
-// 这层管：`reduce` 的引用语义（"没变就返回同一引用"）与各 intent 的分支——store 不通知订阅者全靠它。
+// This layer tests: `reduce`'s reference semantics ("unchanged → same reference back") and each intent's branches — the store's not-notifying relies on it.
 
 import { describe, expect, it } from "vitest";
 
@@ -7,7 +7,7 @@ import { outlineOf, stateOf } from "./support/fake-host.ts";
 
 const base = (): ReaderState => stateOf({ activeId: "hr-a" });
 
-describe("reduce · 引用语义（没变就返回原对象）", () => {
+describe("reduce · reference semantics (unchanged returns the same object)", () => {
   it("should return the same reference for a no-op block list and outline", () => {
     const state = stateOf();
     expect(
@@ -31,7 +31,7 @@ describe("reduce · 引用语义（没变就返回原对象）", () => {
   });
 });
 
-describe("reduce · 引用语义（intent 级别的空操作）", () => {
+describe("reduce · reference semantics (intent-level no-ops)", () => {
   it("should return the same reference when the connection state is unchanged", () => {
     const state = stateOf({ conn: "live" });
     expect(reduce(state, { kind: "conn", conn: "live" })).toBe(state);
@@ -53,7 +53,7 @@ describe("reduce · 引用语义（intent 级别的空操作）", () => {
   });
 });
 
-describe("reduce · 引用语义（intent 级别的空操作·续）", () => {
+describe("reduce · reference semantics (intent-level no-ops, cont.)", () => {
   it("should return the same reference when a theme is already pending", () => {
     const state = stateOf({ themePending: true });
     expect(reduce(state, { kind: "themeSelected", theme: "manuscript" })).toBe(state);
@@ -75,14 +75,14 @@ describe("reduce · 引用语义（intent 级别的空操作·续）", () => {
   });
 });
 
-describe("reduce · 移动（首块之前）", () => {
+describe("reduce · move (before first block)", () => {
   it("should land on the first block when nothing is active yet", () => {
     const state = stateOf({ activeId: undefined });
     expect(reduce(state, { kind: "move", delta: -1 }).activeId).toBe("hr-a");
   });
 });
 
-describe("reduce · 移动与边界", () => {
+describe("reduce · move and boundaries", () => {
   it("should step forward and backward by one block", () => {
     const state = base();
     const next = reduce(state, { kind: "move", delta: 1 });
@@ -104,7 +104,7 @@ describe("reduce · 移动与边界", () => {
   });
 });
 
-describe("reduce · 文档与大纲", () => {
+describe("reduce · document and outline", () => {
   it("should keep the active block across a document change when it still exists", () => {
     const state = base();
     const next = reduce(state, {
@@ -130,7 +130,7 @@ describe("reduce · 文档与大纲", () => {
   });
 });
 
-describe("reduce · outlineLoaded 的引用短路", () => {
+describe("reduce · outlineLoaded reference short-circuit", () => {
   it("should return the same reference when the outline array is unchanged", () => {
     const outline = outlineOf();
     const state = stateOf({ outline });
@@ -144,7 +144,7 @@ describe("reduce · outlineLoaded 的引用短路", () => {
   });
 });
 
-describe("reduce · blocksLoaded 的边界", () => {
+describe("reduce · blocksLoaded boundaries", () => {
   it("should adopt the first block and the html on the first blocksLoaded", () => {
     const state = initialState("doc.html", "atelier-editorial");
     const next = reduce(state, {
@@ -180,7 +180,7 @@ describe("reduce · blocksLoaded 的边界", () => {
   });
 });
 
-describe("reduce · 面板 / 连接 / 主题", () => {
+describe("reduce · panel / connection / theme", () => {
   it("should open a sidenote and mark its block active", () => {
     const next = reduce(stateOf(), { kind: "openSidenote", id: "hr-b" });
     expect(next.panel).toBe("sidenote");
@@ -213,7 +213,7 @@ describe("reduce · 面板 / 连接 / 主题", () => {
   });
 });
 
-describe("reduce · 主题失败回退", () => {
+describe("reduce · theme failure fallback", () => {
   it("should roll the select back to the theme that is really applied", () => {
     const pending = reduce(stateOf({ theme: "a", themeRequested: "a" }), {
       kind: "themeSelected",
@@ -239,7 +239,7 @@ describe("reduce · 主题失败回退", () => {
   });
 });
 
-describe("reduce · 沉浸模式", () => {
+describe("reduce · immersive mode", () => {
   it("should toggle immersive on and back off", () => {
     const on = reduce(stateOf(), { kind: "immersiveToggled" });
     expect(on.immersive).toBe(true);
@@ -256,7 +256,7 @@ describe("reduce · 沉浸模式", () => {
     });
     const next = reduce(base, { kind: "immersiveToggled" });
 
-    // 沉浸只翻自己这一位：演示态、面板、活动块原样保留（叠态的组合行为在 keys 层钉过）。
+    // Immersive flips only its own bit: present state, panel, active block stay untouched (the combined stacked behavior is pinned in the keys layer).
     expect(next.immersive).toBe(true);
     expect(next.present).toEqual(base.present);
     expect(next.panel).toBe("sidenote");

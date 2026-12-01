@@ -1,5 +1,5 @@
-// 这层管：`rawSelectionOf`/`selectionIntentOf`（`packages/app/src/widgets/selection.ts`）——
-// 选区 → 描述 → 意图的纯函数。两条路都要测：注入了 `measure`（真字符偏移）与没注入（退回 anchor/focus 偏移）。
+// This layer tests: `rawSelectionOf`/`selectionIntentOf` (`packages/app/src/widgets/selection.ts`) —
+// pure functions of selection → description → intent. Both paths are tested: injected `measure` (real char offsets) and not injected (anchor/focus offsets fallback).
 import { describe, expect, it } from "vitest";
 
 import { annotationIntentOf } from "../src/wiring.ts";
@@ -37,13 +37,13 @@ const measureOf = (offsets: { start: number; end: number }, cross: boolean): Mea
   crossBlock: () => cross,
 });
 
-describe("rawSelectionOf · 没有 measure 时退回 anchor/focus 偏移", () => {
+describe("rawSelectionOf · falls back to anchor/focus offsets without measure", () => {
   it("should use the raw offsets and compare the two ends by identity", () => {
     const anchorNode = { parentElement: { closest: blockOf("hr-a").closest } };
     const raw = rawSelectionOf({
       anchorNode,
       anchorOffset: 1,
-      // 同一个节点对象 ⇒ 不跨块；偏移直接取 anchorOffset/focusOffset（旧调用方的语义）。
+      // Same node object ⇒ not cross-block; offsets come straight from anchorOffset/focusOffset (the old callers' semantics).
       focusNode: anchorNode,
       focusOffset: 3,
     });
@@ -66,7 +66,7 @@ describe("rawSelectionOf · 没有 measure 时退回 anchor/focus 偏移", () =>
   });
 });
 
-describe("rawSelectionOf · 注入 measure 时用它的结果", () => {
+describe("rawSelectionOf · uses the injected measure's result", () => {
   it("should take the measured offsets and the measured crossBlock flag", () => {
     const raw = rawSelectionOf(selectionOf(blockOf("hr-a")), measureOf({ start: 7, end: 9 }, true));
 
@@ -76,9 +76,9 @@ describe("rawSelectionOf · 注入 measure 时用它的结果", () => {
   });
 });
 
-describe("rawSelectionOf · 缺字段一律 undefined", () => {
+describe("rawSelectionOf · missing fields give undefined across the board", () => {
   it("should return undefined when the closest() call finds no block", () => {
-    // `[data-hr-id]` 祖先查不到：不是“空 id 的块”，而是根本无从归属。
+    // No `[data-hr-id]` ancestor found: not "a block with an empty id" — there is simply nothing to attribute to.
     expect(rawSelectionOf(selectionOf(blockOf(null)))).toBeUndefined();
   });
 
@@ -102,7 +102,7 @@ describe("rawSelectionOf · 缺字段一律 undefined", () => {
   });
 });
 
-describe("rawSelectionOf · 块在但取不到 data-hr-id", () => {
+describe("rawSelectionOf · block exists but data-hr-id is unreadable", () => {
   it("should fall back to an empty nodeId instead of undefined", () => {
     const anonymous = {
       textContent: "正文",
@@ -116,12 +116,12 @@ describe("rawSelectionOf · 块在但取不到 data-hr-id", () => {
       focusOffset: 2,
     });
 
-    // `?? ""` 的意义：nodeId 是 string，不能把 null 漏下去（下游 `nodeId === annotation.nodeId` 会静默失配）。
+    // The meaning of `?? ""`: nodeId is a string — null must not leak through (downstream `nodeId === annotation.nodeId` would silently mismatch).
     expect(raw?.nodeId).toBe("");
   });
 });
 
-describe("selectionIntentOf · 选区 → 意图", () => {
+describe("selectionIntentOf · selection → intent", () => {
   it("should build an anchor with the context around the exact text", () => {
     const intent = selectionIntentOf({
       nodeId: "hr-a",
@@ -151,7 +151,7 @@ describe("selectionIntentOf · 选区 → 意图", () => {
   });
 });
 
-describe("selectionIntentOf · 夹取与空选区", () => {
+describe("selectionIntentOf · clamping and empty selection", () => {
   it("should be empty for a whitespace-only selection", () => {
     const intent = selectionIntentOf({
       nodeId: "hr-a",
@@ -177,7 +177,7 @@ describe("selectionIntentOf · 夹取与空选区", () => {
   });
 
   it("should clamp a reversed range to an empty selection", () => {
-    // end < start：end 被夹到 start，exact 为空 ⇒ empty（不是把两个偏移直接喂给 slice）。
+    // end < start: end is clamped to start, exact is empty ⇒ empty (not feeding both offsets to slice verbatim).
     const intent = selectionIntentOf({
       nodeId: "hr-a",
       blockText: "abc",
@@ -190,7 +190,7 @@ describe("selectionIntentOf · 夹取与空选区", () => {
   });
 });
 
-describe("annotationIntentOf · wiring 的转发", () => {
+describe("annotationIntentOf · wiring's forwarding", () => {
   it("should refuse a cross-block selection", () => {
     const intent = annotationIntentOf({
       nodeId: "hr-a",

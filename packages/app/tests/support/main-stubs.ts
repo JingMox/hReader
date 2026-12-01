@@ -1,5 +1,5 @@
-// 这层管：`main.ts` 的浏览器桩与响应工厂——`main.test.ts` 与 `main-guards.test.ts` 共用。
-// 桩必须在 import `main.ts` **之前**装好（入口末尾立刻跑 `main()`）。
+// This layer owns: browser stubs and reply factories for `main.ts` — shared by `main.test.ts` and `main-guards.test.ts`.
+// Stubs must be installed **before** importing `main.ts` (the entry runs `main()` immediately).
 
 import { vi } from "vitest";
 
@@ -10,7 +10,7 @@ export interface KeyboardLike {
   readonly metaKey?: boolean;
   readonly ctrlKey?: boolean;
   readonly altKey?: boolean;
-  /** 真 `KeyboardEvent` 必带；`Shift+D` 的 diff 路由靠它（`keys.ts` 读 `shiftKey === true`）。 */
+  /** A real `KeyboardEvent` is required; the Shift+D diff route depends on it (`keys.ts` reads `shiftKey === true`). */
   readonly shiftKey?: boolean;
   readonly target?: unknown;
   readonly preventDefault?: () => void;
@@ -32,7 +32,7 @@ export interface BrowserStubs {
     body: unknown;
     headers: Readonly<Record<string, unknown>>;
   }[];
-  /** `window.getSelection()` 的返回值（默认 null；用例可换成真选区）。 */
+  /** Return value of `window.getSelection()` (default null; cases may swap in a real selection). */
   selection: unknown;
   closed: number;
   removed: number;
@@ -121,7 +121,7 @@ export const installGlobals = (
           listener({ key: "" });
         });
     },
-    // `withGetSelection: false` 用来测 `window.getSelection?.()` 的**缺失臂**（主端只做可选调用）。
+    // `withGetSelection: false` tests the **absent arm** of `window.getSelection?.()` (the main side only makes the optional call).
     ...(options.withGetSelection === false ? {} : { getSelection: () => stubs.selection }),
     removeEventListener: () => {
       stubs.removed += 1;
@@ -167,7 +167,7 @@ const installEventSource = (): void => {
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null;
 
-/** `fetch` 的 init 只看 method/body；类型收窄在这里，避免把 `any` 漏进用例。 */
+/** `fetch`'s init only reads method/body; type narrowing lives here so `any` does not leak into cases. */
 const methodOf = (init: unknown): string => {
   if (!isRecord(init)) return "GET";
   const method = init["method"];
@@ -201,7 +201,7 @@ export const install = (
 export const themes = { themes: ["atelier-editorial", "manuscript"], default: "atelier-editorial" };
 export const model = { revision: "r1", model: { children: [{ id: "hr-a" }] } };
 export const outline = { outline: { nodes: [{ id: "hr-a", level: 1, text: "一" }] } };
-/** `GET /info` 的分流桩：默认 managed（旧行为），外来/未规范化用例自己叠 `info` 应答。 */
+/** `GET /info` routing stub: managed by default (old behavior); foreign/unnormalized cases overlay their own `info` reply. */
 export const info = { revision: "r1", cls: "managed" };
 export const ARTICLE = "<article data-hr-id='hr-a'><p>一</p></article>";
 export const CSS = ":root{--ink:#111}";
@@ -226,7 +226,7 @@ export const happy = (url: string): Response => {
       ],
       lost: [],
     });
-  // 与服务端契约同形（`guard.isDiffResponse`）：假件不得比真实响应更宽松。
+  // Same shape as the server contract (`guard.isDiffResponse`): the fake must not be laxer than the real reply.
   if (url.endsWith("/diff"))
     return jsonOf({
       nodeId: "hr-a",
@@ -242,13 +242,13 @@ export const flush = async (ms = 0): Promise<void> => {
   await new Promise((resolve) => setTimeout(resolve, ms));
 };
 
-/** 有界条件等待：桩的副作用（fetched/calls/bySelector 写入）同步可见，等它出现而不是睡固定毫秒。 */
+/** Bounded conditional wait: stub side effects (fetched/calls/bySelector writes) are synchronously visible — wait for them to appear instead of sleeping fixed ms. */
 export const until = async (ready: () => boolean, what: string): Promise<void> => {
   const deadline = Date.now() + 3_000;
   while (!ready() && Date.now() < deadline) {
     await flush();
   }
-  if (!ready()) throw new Error(`等「${what}」超时`);
+  if (!ready()) throw new Error(`timed out waiting for "${what}"`);
 };
 
 export const load = async (): Promise<void> => {

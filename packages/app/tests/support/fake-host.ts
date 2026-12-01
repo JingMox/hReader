@@ -1,5 +1,5 @@
-// 这层管：`Host` 的假实现——记录**调用序列**（不是最终 DOM），"只写变化"
-// 必须靠序列证明：整篇重载与按块更新在最终 DOM 上可能一样，在调用序列上不一样。
+// This layer owns: a fake `Host` implementation — records the **call sequence** (not the final DOM);
+// "write only changes" can only be proven on the sequence: a full reload and a per-block update may look the same in the final DOM but differ in the call sequence.
 
 import type { ElementLike, Host, NodeSpec, TargetLike } from "../../src/dom.ts";
 import {
@@ -18,13 +18,13 @@ export interface HostCall {
 export interface FakeHost {
   readonly host: Host;
   readonly calls: readonly HostCall[];
-  /** 测试按选择器登记的 `all` 命中（默认空）。 */
+  /** `all` hits registered per selector by tests (empty by default). */
   readonly all: Map<string, readonly ElementLike[]>;
-  /** 只取操作名，断言"某操作没发生"时比逐条比参数更好读。 */
+  /** Operation names only — easier to read than diffing args line by line when asserting "an op did not happen". */
   readonly ops: () => readonly string[];
-  /** 触发某个 `on` 注册的处理器（模拟点击/change）。 */
+  /** Fire a handler registered by `on` (simulate click/change). */
   readonly fire: (selector: string, type: string, target: TargetLike) => void;
-  /** 某个 selector 上注册过的事件类型。 */
+  /** Event types registered on a selector. */
   readonly listeners: () => readonly string[];
 }
 
@@ -94,7 +94,7 @@ const shapeOpsOf = (
   };
 };
 
-// 与 `createDomHost` 的适配器同形：把 `closest` 预解析成 `tocId`（widget 只读 tocId）。
+// Same shape as `createDomHost`'s adapter: pre-resolves `closest` into `tocId` (widgets only read tocId).
 const eventsOpsOf = (
   calls: HostCall[],
   handlers: Map<string, (target: TargetLike) => void>,
@@ -162,7 +162,7 @@ export const stateOf = (over: Partial<ReaderState> = {}): ReaderState => ({
 
 export const targetOf = (value: string): TargetLike => ({ value });
 
-/** 捕获 `unhandledRejection`：`boot` 的泵没有 `catch`，刷新失败会漏到全局（已知 src 缺陷）。 */
+/** Captures `unhandledRejection`: `boot`'s pump has no `catch`, so refresh failures leak to the global (known src defect). */
 export const captureUnhandled = (): { readonly seen: unknown[]; readonly stop: () => void } => {
   const seen: unknown[] = [];
   const listener = (reason: unknown): void => {
@@ -177,7 +177,7 @@ export const captureUnhandled = (): { readonly seen: unknown[]; readonly stop: (
   };
 };
 
-/** 记录 dispatch 过的 intent，转发给真 store（用于断言"泵跑完了第二轮"）。 */
+/** Records dispatched intents, forwards to the real store (used to assert "the pump ran the second round"). */
 export const recordingStore = (inner: Store, intents: ReaderIntent[]): Store => ({
   ...inner,
   dispatch: (intent) => {

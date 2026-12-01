@@ -1,4 +1,5 @@
-// 这层管：诊断出口（`console.error` 的唯一落点）。`no-console` 是硬规则，所以只在此文件出现一次。
+// This layer owns: the diagnostic outlet (the only place `console.error` lands). `no-console`
+// is a hard rule, so it appears exactly once, in this file.
 
 declare const globalThis: { readonly console?: { readonly error: (message: string) => void } };
 

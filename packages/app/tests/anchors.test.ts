@@ -1,5 +1,5 @@
-// 这层测：模板锚点自检（回归保护）——`boot` 挂载后逐条核对 `REQUIRED_ANCHORS`，
-// 缺一个就必须**可见地失败**（`#hr-statusbar` + logger），绝不静默跳过。
+// This layer tests: template-anchor self-check (regression guard) — after `boot` mounts it verifies each `REQUIRED_ANCHORS` entry,
+// and a missing one must **visibly fail** (`#hr-statusbar` + logger), never silently skipped.
 import { describe, expect, it, vi } from "vitest";
 
 import { boot } from "../src/boot.ts";
@@ -29,7 +29,7 @@ describe("missingAnchorsOf", () => {
   });
 
   it("should treat a throwing probe as unknown instead of missing", () => {
-    // 假 host 的选择器引擎可能对某些串抛错（例如非法 CSS）：那不是"模板缺锚点"。
+    // The fake host's selector engine may throw on some strings (e.g. invalid CSS): that is not "template missing anchor".
     const missing = missingAnchorsOf(
       hostWith((selector) => {
         if (selector === "#hr-notes-body") throw new Error("bad selector");
@@ -60,7 +60,7 @@ describe("reportMissingAnchors", () => {
     expect(logger.mock.calls).toEqual([]);
   });
 
-  it("should write the status bar and the log 一次，并对同一组缺失去重", () => {
+  it("should write the status bar and the log once, and dedupe the same missing set", () => {
     const text = vi.fn();
     const logger = vi.fn();
 
@@ -85,7 +85,7 @@ describe("reportMissingAnchors", () => {
   });
 });
 
-describe("boot · 缺锚点时用户看得见", () => {
+describe("boot · missing anchors are user-visible", () => {
   it("should put the missing-anchor message in #hr-statusbar from the real boot entry", async () => {
     const h = harnessOf(true);
     const logger = vi.fn();

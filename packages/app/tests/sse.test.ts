@@ -1,4 +1,4 @@
-// 这层管：SSE 生命周期——退避序列/抖动/上限、连上后重置、关闭后不再重连、旧 revision 丢弃。
+// This layer tests: the SSE lifecycle — backoff sequence/jitter/cap, reset on connect, no reconnect after close, stale-revision drop.
 
 import { describe, expect, it } from "vitest";
 
@@ -113,7 +113,7 @@ const harness = (random = 0.5): Harness => {
   };
 };
 
-describe("createSse · 连接与事件", () => {
+describe("createSse · connect and events", () => {
   it("should report connecting, open the source and switch to live", () => {
     const h = harness();
     h.sse.start();
@@ -152,9 +152,9 @@ describe("createSse · 连接与事件", () => {
   });
 });
 
-describe("createSse · 退避与重连", () => {
+describe("createSse · backoff and reconnect", () => {
   it("should back off 1s, 2s, 4s … capped at 30s with ±20% jitter", () => {
-    const h = harness(0.5); // 抖动命中中位 → 1000/2000/4000/…/30000
+    const h = harness(0.5); // jitter hits the midpoint → 1000/2000/4000/…/30000
     h.sse.start();
     for (let attempt = 0; attempt < 7; attempt += 1) {
       h.fail();
@@ -166,7 +166,7 @@ describe("createSse · 退避与重连", () => {
   });
 });
 
-describe("createSse · 抖动与重置", () => {
+describe("createSse · jitter and reset", () => {
   it("should clamp the jitter into [0.8×, 1.2×] for both random extremes", () => {
     const low = harness(0);
     low.sse.start();
@@ -184,8 +184,8 @@ describe("createSse · 抖动与重置", () => {
     h.sse.start();
     h.fail(); // attempt 1 → 1000
     h.runTimer();
-    h.open(); // 连上 → attempt 归零
-    h.fail(); // 应重新从 1000 开始
+    h.open(); // connected → attempt resets to zero
+    h.fail(); // should start over from 1000
     h.runTimer();
 
     expect(h.delays).toEqual([1000, 1000]);
@@ -201,7 +201,7 @@ describe("createSse · 抖动与重置", () => {
   });
 });
 
-describe("createSse · 关闭清理", () => {
+describe("createSse · close cleanup", () => {
   it("should go offline, close the source and cancel the pending timer", () => {
     const h = harness();
     h.sse.start();
@@ -216,23 +216,23 @@ describe("createSse · 关闭清理", () => {
   it("should not reconnect when an error arrives after close", () => {
     const h = harness();
     h.sse.start();
-    h.fail(); // 先挂一个待触发的定时器
+    h.fail(); // first leave a pending timer hanging
     h.sse.close();
     const delaysBefore = h.delays.length;
-    h.fail(); // 关闭后的 error：只 close，不再 schedule
+    h.fail(); // error after close: only close, no more schedule
 
     expect(h.delays.length).toBe(delaysBefore);
-    expect(h.cancelled()).toBe(1); // close 只取消了那一个挂起的定时器
+    expect(h.cancelled()).toBe(1); // close cancelled only that one pending timer
   });
 });
 
-describe("createSse · 关闭之后的边界", () => {
+describe("createSse · boundaries after close", () => {
   it("should not reopen a timer that fires after close", () => {
     const h = harness();
     h.sse.start();
     h.fail();
     h.sse.close();
-    h.runTimer(); // 定时器已取消，但即便它真跑了也不能再连
+    h.runTimer(); // the timer is cancelled, but even if it really ran it must not reconnect
 
     expect(h.opens()).toBe(1);
   });
@@ -248,7 +248,7 @@ describe("createSse · 关闭之后的边界", () => {
   });
 });
 
-describe("sse · 帧头 id 为空或非数字", () => {
+describe("sse · empty or non-numeric frame-head id", () => {
   it("should drop a frame whose id is empty", () => {
     const h = harness(0.5);
     h.sse.start();
@@ -258,7 +258,7 @@ describe("sse · 帧头 id 为空或非数字", () => {
     h.sse.close();
   });
 
-  // 已知缺陷：`1e3` 走 `Number()` 被当成 1000，之后真帧 `12` 反而被判 stale 丢弃。
+  // Known defect: `1e3` through `Number()` reads as 1000, so a real frame `12` is then judged stale and dropped.
   it("should currently coerce a scientific-notation id through Number()", () => {
     const h = harness(0.5);
     h.sse.start();
@@ -305,7 +305,7 @@ const namedSourceOf = (): { source: SourceLike; fire: (event: MessageEventLike) 
   };
 };
 
-describe("sse · 具名帧走事件名而不是 data.type", () => {
+describe("sse · named frames go by event name, not data.type", () => {
   it("should use the event name when it is not `message`", () => {
     const events: string[] = [];
     const fake = namedSourceOf();
@@ -321,7 +321,7 @@ describe("sse · 具名帧走事件名而不是 data.type", () => {
   });
 });
 
-describe("sse · message 帧缺 type 时退回约定的 message", () => {
+describe("sse · message frames without type fall back to the message convention", () => {
   it("should fall back to `message` when a message frame has no type field", () => {
     const events: string[] = [];
     const listeners = new Map<string, (event: MessageEventLike) => void>();

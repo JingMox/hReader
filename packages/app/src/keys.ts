@@ -1,5 +1,7 @@
-// 这层管：键盘 → Intent 的纯映射（不读 `document`/`window`）。`KeyLike` 只带单键判定需要的东西，
-// 因此「焦点在输入框里不触发单键快捷键」这一条也能被纯函数测到（`target` 的标签名由调用方给）。
+// This layer owns: a pure keyboard → Intent mapping (no `document`/`window` reads). `KeyLike`
+// carries only what single-key judgment needs, so "single-key shortcuts do not fire while focus
+// is in an input" can also be tested as a pure function (the `target`'s tag name comes from the
+// caller).
 
 import type { ReaderIntent, ReaderState } from "./state.ts";
 
@@ -15,13 +17,13 @@ export interface KeyLike {
   readonly altKey?: boolean;
   readonly shiftKey?: boolean;
   readonly target?: KeyTargetLike | null;
-  /** 事件被消费时由 `boot` 调一次：方向键/空格/F5 不拦，浏览器会先翻页或刷新。 */
+  /** Called once by `boot` when the event was consumed: arrow keys/space/F5 must be blocked or the browser pages or refreshes first. */
   readonly preventDefault?: () => void;
 }
 
 const EDITABLE_TAGS: readonly string[] = ["INPUT", "TEXTAREA", "SELECT"];
 
-/** 有修饰键就不是单键命令：⌘J / Ctrl+K 留给浏览器与未来的面板搜索。 */
+/** A modifier key means it is not a single-key command: ⌘J / Ctrl+K are reserved for the browser and a future panel search. */
 const modified = (event: KeyLike): boolean =>
   event.metaKey === true || event.ctrlKey === true || event.altKey === true;
 
@@ -34,7 +36,7 @@ const isEditableTarget = (target: KeyTargetLike | null | undefined): boolean =>
 const diffShortcutOf = (event: KeyLike): ReaderIntent | undefined => {
   if (event.shiftKey === true && (event.key === "D" || event.key === "d"))
     return { kind: "diffToggled" };
-  // `w` 是 Revert（撤销上一 revision），不是"接受"——kind 名与语义必须一致。
+  // `w` is Revert (undo the previous revision), not "accept" — the kind name must match the semantics.
   return event.key === "w" ? { kind: "revert" } : undefined;
 };
 
@@ -50,7 +52,7 @@ const isPrintableShortcut = (event: KeyLike, state: ReaderState): ReaderIntent |
   return undefined;
 };
 
-/** 演示态键盘只认翻页/退出：其余键整片吞掉，`j`/`w` 这类读写键绝不能漏到阅读态。 */
+/** In present mode the keyboard only accepts paging/exit: every other key is swallowed wholesale — read-write keys like `j`/`w` must never leak into reader state. */
 const presentIntentOf = (event: KeyLike, state: ReaderState): ReaderIntent | undefined => {
   switch (event.key) {
     case "ArrowRight":
@@ -78,11 +80,14 @@ const presentIntentOf = (event: KeyLike, state: ReaderState): ReaderIntent | und
 export const intentOf = (event: KeyLike, state: ReaderState): ReaderIntent | undefined => {
   if (modified(event) || isEditableTarget(event.target)) return undefined;
   if (state.present.active) {
-    // 演示态把 Shift 也算修饰键：它没有 Shift+D 这类命令要放行，Shift+方向键翻页就是误触发。
-    // 沉浸快捷键（i）在演示中不响应——演示壳自己有退出键，两态不叠快捷键。
+    // In present mode Shift counts as a modifier too: there is no Shift+D-style command to let
+    // through, and Shift+arrow paging would be a misfire.
+    // The immersive shortcut (i) does not respond during present — the present shell has its own
+    // exit key; the two states don't stack shortcuts.
     return event.shiftKey === true ? undefined : presentIntentOf(event, state);
   }
-  // Esc 先退沉浸再关面板：沉浸是更外层的壳，且沉浸里侧栏根本不可见，"关面板"无意义。
+  // Esc exits immersive before closing a panel: immersive is the outer shell, and the sidebar is
+  // invisible inside it, so "close panel" is meaningless there.
   if (event.key === "Escape")
     return state.immersive ? { kind: "immersiveToggled" } : { kind: "panelClosed" };
   if (event.key === "i") return { kind: "immersiveToggled" };

@@ -1,9 +1,9 @@
-// 这层管：`dom.ts` 需要的最小假 `document`——按选择器查元素、记属性/文本/监听器。
-// 不够格当浏览器用，够格断言"哪个 API 被调用了几次"（"只写变化"的序列断言在 fake-host）。
+// This layer owns: the minimal fake `document` `dom.ts` needs — element lookup by selector, recording attrs/text/listeners.
+// Not good enough to act as a browser; good enough to assert "which API was called how many times" (the "write only changes" sequence assertions live in fake-host).
 
 import type { ElementLike, TargetLike } from "../../src/dom.ts";
 
-/** 参数类型故意写成 `ElementLike`（与接口一致），因此本类型结构上就是 `ElementLike`。 */
+/** Parameter type deliberately written as `ElementLike` (matching the interface), so this type is structurally `ElementLike`. */
 export interface FakeElement {
   tag: string;
   tagName: string;
@@ -45,7 +45,7 @@ export interface FakeDocument {
   readonly body: FakeElement;
   readonly created: FakeElement[];
   readonly bySelector: Map<string, FakeElement>;
-  /** `querySelectorAll` 的命中表（`Host.all` 的输入）。 */
+  /** Hit table of `querySelectorAll` (input for `Host.all`). */
   readonly bySelectorAll: Map<string, readonly FakeElement[]>;
   /** Minimal `document.activeElement`: starts on body, `element().focus()` moves it, `blur()` returns it to body. */
   readonly activeElement: FakeElement;
@@ -226,7 +226,7 @@ export const createFakeDocument = (): FakeDocument => {
   return doc;
 };
 
-/** `Host.blocks` 输入：给容器塞块（`querySelectorAll("[data-hr-id]:not(...)")` 返回它们）。 */
+/** `Host.blocks` input: stuffs blocks into the container (`querySelectorAll("[data-hr-id]:not(...)")` returns them). */
 export const withBlocks = (container: FakeElement, blocks: readonly FakeElement[]): void => {
   container.querySelectorAll = (selector) => (selector.includes("[data-hr-id]") ? blocks : []);
   for (const block of blocks) container.appendChild(block);

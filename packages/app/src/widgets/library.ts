@@ -1,5 +1,6 @@
-// 这层管：左栏（书库 + TOC 树）。只造 `NodeSpec`、调 `Host`，不碰 `document`；
-// `update` 只在 **outline 换了引用**时重建列表，其余时候只切 `toc__item--on`（不重建子树）。
+// This layer owns: the left column (library + TOC tree). It only builds `NodeSpec` and calls
+// `Host` — never touches `document`; `update` rebuilds the list only when the **outline reference
+// changed**, otherwise it just toggles `toc__item--on` (subtrees are not rebuilt).
 
 import type { Host, NodeSpec } from "../dom.ts";
 import type { OutlineNode, ReaderIntent, ReaderState } from "../state.ts";
@@ -31,8 +32,9 @@ export const mountLibrary = (
   host.children(`${parent} #hr-toc`, tocSpecs(state.outline));
   host.on(`${parent} #hr-toc`, "click", (target) => {
     if (target.tocId === undefined) return;
-    // 滚动的拥有者是左栏自己（它知道 TOC 与正文的选择器），intent 只负责状态：
-    // 若把 scroll 再挂在 `boot.dispatchIntent` 上，同一个意图就有两个出口。
+    // The left column owns scrolling itself (it knows the TOC and body selectors); the intent
+    // only carries state: if scroll were also hung on `boot.dispatchIntent`, one intent would
+    // have two exits.
     host.scrollTo(`${parent} [data-hr-id="${escapeAttr(target.tocId)}"]`);
     onIntent({ kind: "scrollTo", id: target.tocId });
   });

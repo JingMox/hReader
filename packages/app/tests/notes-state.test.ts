@@ -1,5 +1,5 @@
-// 这层管：`notes-state.ts` 的状态迁移表——每个 intent 的落态 + "同引用=无变化"的约定。
-// 全纯函数，不需要 DOM/Host；`boot` 的接线另在 `notes-boot.test.ts`。
+// This layer tests: `notes-state.ts`'s state-transition table — the landing state of each intent + the "same reference = no change" convention.
+// All pure functions, no DOM/Host needed; `boot`'s wiring lives separately in `notes-boot.test.ts`.
 
 import { describe, expect, it } from "vitest";
 
@@ -35,11 +35,11 @@ const sliceOf = (patch: Partial<NoteSlice> = {}): NoteSlice => ({
 
 const target = { nodeId: "hr-b", anchor: ANCHOR };
 
-/** 成功收尾：`noteSettled` 没有 `card` 字段（真卡由随后的 `annotationsLoaded` 落地）。 */
+/** Success wrap-up: `noteSettled` has no `card` field (the real card lands via the following `annotationsLoaded`). */
 const confirming = (state: NoteSlice): NoteSlice =>
   reduceNote(state, { kind: "noteSettled", ok: true });
 
-describe("notes-state · 类型守卫", () => {
+describe("notes-state · type guards", () => {
   it("should recognise every note kind and reject a diff kind", () => {
     for (const kind of [
       "annotateStart",
@@ -82,7 +82,7 @@ describe("notes-state · withLost", () => {
   });
 });
 
-describe("notes-state · 选区与编辑框", () => {
+describe("notes-state · selection and editor", () => {
   it("should open the editor on annotateStart and clear a foreign draft", () => {
     const state = sliceOf({ noteDraft: "旧草稿", noteError: "旧错误" });
     const next = reduceNote(state, { kind: "annotateStart", ...target });
@@ -98,7 +98,7 @@ describe("notes-state · 选区与编辑框", () => {
   });
 });
 
-describe("notes-state · 选区与面板", () => {
+describe("notes-state · selection and panel", () => {
   it("should record a selection without opening the editor", () => {
     const next = reduceNote(initialNoteSlice, { kind: "selectionMade", ...target });
 
@@ -133,7 +133,7 @@ describe("notes-state · 选区与面板", () => {
   });
 });
 
-describe("notes-state · 草稿", () => {
+describe("notes-state · draft", () => {
   it("should ignore a noteChanged with the same text", () => {
     const typed = reduceNote(initialNoteSlice, { kind: "noteChanged", text: "a" });
 
@@ -142,7 +142,7 @@ describe("notes-state · 草稿", () => {
   });
 });
 
-describe("notes-state · 提交与回滚", () => {
+describe("notes-state · submit and rollback", () => {
   it("should append an optimistic card, bump the seq and close the editor", () => {
     const state = sliceOf({ noteTarget: target, noteDraft: "好", noteEditorOpen: true });
     const card = optimisticCardOf(target, "好", 0);
@@ -159,9 +159,9 @@ describe("notes-state · 提交与回滚", () => {
   });
 });
 
-// 乐观卡的生命周期和"失败回滚"分开一个 `describe`：成功路径**不**转正、失败路径**删**卡，
-// 两件事混在一起容易让 `max-lines-per-function` 顶到上限，也容易读错。
-describe("notes-state · 乐观卡与 reload", () => {
+// The optimistic card's lifecycle and "failure rollback" get a separate `describe`: the success path does **not** promote the card, the failure path **deletes** it —
+// mixing the two easily hits the `max-lines-per-function` cap and is easy to misread.
+describe("notes-state · optimistic card and reload", () => {
   it("should keep the optimistic card until reload brings the real one", () => {
     const submitted = reduceNote(sliceOf({ noteTarget: target }), {
       kind: "noteSubmitted",
@@ -169,8 +169,8 @@ describe("notes-state · 乐观卡与 reload", () => {
     });
     const settled = confirming(submitted);
 
-    // 成功只结束“提交中”：真卡由随后的 reload 落地。先转正的话，那张 `tmp-*` 卡既删不掉
-    // （已不属未确认），点它还必然 404 —— 所以这里断言它**仍在**，且 reload 后被真卡顶掉。
+    // Success only ends "submitting": the real card lands via the following reload. Promoting it early would leave the `tmp-*` card
+    // undeletable (no longer unconfirmed) and clicking it would 404 — so here we assert it **stays** and is replaced by the real card after reload.
     expect(settled.noteBusy).toBe(false);
     expect(settled.noteError).toBeUndefined();
     expect(settled.annotations.map((card) => card.id)).toEqual(["tmp-0"]);
@@ -181,7 +181,7 @@ describe("notes-state · 乐观卡与 reload", () => {
   });
 });
 
-describe("notes-state · 确认与失败", () => {
+describe("notes-state · confirm and failure", () => {
   it("should roll back only the optimistic card and keep the message", () => {
     const submitted = reduceNote(sliceOf({ annotations: [CARD], noteTarget: target }), {
       kind: "noteSubmitted",
@@ -197,14 +197,14 @@ describe("notes-state · 确认与失败", () => {
   it("should clear 提交中 without inventing an error when ok=true carries no card", () => {
     const next = reduceNote(sliceOf({ noteBusy: true }), { kind: "noteSettled", ok: true });
 
-    // 成功路径不产生错误：真卡走 reload，`noteSettled` 只负责摘掉“提交中”。
+    // The success path produces no error: the real card goes through reload; `noteSettled` only removes "submitting".
     expect(next.noteError).toBeUndefined();
     expect(next.noteBusy).toBe(false);
   });
 
   it("should keep the same slice when the same message is reported twice", () => {
-    // 同一条提示重复上报（例如连续两次划到同一个跨块选区）不该触发一次重渲染：
-    // 引用相等是 `state.ts` 与订阅方约定的“无变化”。
+    // The same notice reported twice (e.g. dragging over the same cross-block selection twice) must not trigger a re-render:
+    // reference equality is the "no change" convention between `state.ts` and subscribers.
     const first = reduceNote(initialNoteSlice, { kind: "noteError", message: "跨块选区不支持" });
     const second = reduceNote(first, { kind: "noteError", message: "跨块选区不支持" });
     const other = reduceNote(second, { kind: "noteError", message: "换一句话" });
@@ -220,7 +220,7 @@ describe("notes-state · 确认与失败", () => {
   });
 });
 
-describe("notes-state · 列表加载", () => {
+describe("notes-state · list loading", () => {
   it("should adopt a fresh list and ignore the identical one", () => {
     const list: readonly AnnotationCard[] = [CARD];
     const loaded = reduceNote(initialNoteSlice, { kind: "annotationsLoaded", list });
@@ -230,7 +230,7 @@ describe("notes-state · 列表加载", () => {
   });
 });
 
-describe("notes-state · diff 切片", () => {
+describe("notes-state · diff slice", () => {
   it("should open the panel with the computed chunks", () => {
     const next = reduceDiff(
       { diff: closedDiff },
@@ -246,7 +246,7 @@ describe("notes-state · diff 切片", () => {
   });
 
   it("should carry the server's degraded reason into the slice", () => {
-    // `reason` 是给用户看的那句话（`diffStatusOf` 直接显示它）；丢了就只剩默认的“内容较长”。
+    // `reason` is the sentence shown to the user (`diffStatusOf` displays it verbatim); losing it leaves only the default "content too long".
     const next = reduceDiff(
       { diff: closedDiff },
       {
@@ -263,7 +263,7 @@ describe("notes-state · diff 切片", () => {
   });
 });
 
-describe("notes-state · diff 切片的开关", () => {
+describe("notes-state · diff slice open/close", () => {
   it("should close on toggle only while open", () => {
     const open = reduceDiff(
       { diff: closedDiff },

@@ -1,16 +1,16 @@
-// 这层管：划词 → 选区描述 → Intent；**不写文件、不碰 DOM 事件**。
-// 跨块选区只取起点块并给出提示——跨块锚定是下一版的事。
+// This layer owns: text selection → selection description → Intent; **it writes no files and touches no DOM events**.
+// Cross-block selections keep only the anchor block and produce a notice — cross-block anchoring is a next-version matter.
 
 import type { AnchorSpec } from "../dom.ts";
 
 export interface RawSelection {
-  /** 起点所在的 `data-hr-id`；选区跨块时也只有这一个。 */
+  /** The `data-hr-id` of the anchor block; still the only one when the selection spans blocks. */
   readonly nodeId: string;
-  /** 起点块内的纯文本（不是整篇）。 */
+  /** Plain text inside the anchor block (not the whole document). */
   readonly blockText: string;
   readonly start: number;
   readonly end: number;
-  /** 选区是否跨了多个块（由事件层比对起止块得出）。 */
+  /** Whether the selection spans multiple blocks (the event layer compares start/end blocks). */
   readonly crossBlock: boolean;
 }
 
@@ -19,7 +19,7 @@ export type SelectionIntent =
   | { readonly kind: "crossBlock" }
   | { readonly kind: "empty" };
 
-/** 前缀/后缀各取 32 字符就够消歧；再长只会把 meta 撑大（协议上限 64 字符也够）。 */
+/** 32 chars each of prefix/suffix suffice to disambiguate; longer only bloats meta (the protocol cap of 64 chars also suffices). */
 const CONTEXT_CHARS = 32;
 
 const clamped = (value: number, min: number, max: number): number =>
@@ -43,7 +43,7 @@ export const selectionIntentOf = (selection: RawSelection): SelectionIntent => {
   };
 };
 
-/** 只带 `closest` + 文本读取的元素（`Element`/`HTMLElement` 的子集，便于纯测）。 */
+/** Element exposing only `closest` + text read (a subset of `Element`/`HTMLElement`, easy to fake in tests). */
 export interface BlockElementLike {
   readonly getAttribute: (name: string) => string | null;
   readonly textContent: string | null;
@@ -53,12 +53,12 @@ export interface BlockElementLike {
   } | null;
 }
 
-/** `window.getSelection()` 的最小子集（不引入 DOM 类型，node 环境也能构造）。 */
+/** Minimal subset of `window.getSelection()` (no DOM types, so it can be constructed under node). */
 export interface SelectionLike {
   readonly anchorNode: {
     readonly parentElement: { readonly closest: BlockElementLike["closest"] } | null;
   } | null;
-  /** 焦点侧；`crossBlock` 用它比对**最近的块祖先**，而不是比节点身份。 */
+  /** The focus side; `crossBlock` compares the **nearest block ancestors** of anchor/focus, not node identity. */
   readonly focusNodeParent?: { readonly closest: BlockElementLike["closest"] } | null;
   readonly anchorOffset: number;
   readonly focusNode: {
@@ -67,7 +67,7 @@ export interface SelectionLike {
   readonly focusOffset: number;
 }
 
-/** 选区 → 描述：没有块祖先就返回 `undefined`，其余判定交给 `selectionIntentOf`。 */
+/** Selection → description: `undefined` when there is no block ancestor; other decisions go to `selectionIntentOf`. */
 interface BlockLike {
   readonly textContent: string | null;
   readonly getAttribute: (name: string) => string | null;
@@ -88,15 +88,15 @@ const anchorBlockOf = (selection: SelectionLike | null): BlockLike | undefined =
   return element.closest("[data-hr-id]") ?? undefined;
 };
 
-/** 块内**字符**偏移的度量器（真实实现用 `Range.toString()` 的前后长度差）。 */
+/** Measurer of **character** offsets within the block (the real implementation uses the length delta of `Range.toString()`). */
 export interface MeasureLike {
   readonly offsets: (selection: SelectionLike) => { readonly start: number; readonly end: number };
   readonly crossBlock: (selection: SelectionLike) => boolean;
 }
 
 /**
- * 选区 → 描述。给了 `measure` 就用 Range 的字符偏移（支持反向拖拽）；
- * 没给就退回 anchor/focus 偏移（纯测/旧调用方仍可用）。
+ * Selection → description. Given `measure`, uses Range character offsets (supports backwards drags);
+ * otherwise falls back to anchor/focus offsets (still usable by pure tests/old callers).
  */
 export const rawSelectionOf = (
   selection: SelectionLike | null,

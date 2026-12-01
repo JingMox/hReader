@@ -1,6 +1,6 @@
-// 这层管：演示模式（一节一屏 + 页内步进）。状态全部落成 data 属性——
-// `data-hr-present`（根）、`data-hr-slide-state`（每页）、`data-hr-step-state`（页内元素），
-// 出现动画与皮肤归主题 CSS，这里不画任何过渡；全屏 / hash / 滚动复位是仅有的副作用，全走注入的 shell。
+// This layer owns: present mode (one section per screen + in-page steps). All state lands in data attributes —
+// `data-hr-present` (root), `data-hr-slide-state` (per page), `data-hr-step-state` (in-page elements);
+// entrance animation and skinning belong to theme CSS — no transitions are painted here; fullscreen / hash / scroll reset are the only side effects, all via the injected shell.
 
 import type { ElementLike, Host } from "../dom.ts";
 import { escapeAttr } from "../escape-attr.ts";
@@ -8,7 +8,7 @@ import type { ReaderIntent, ReaderState } from "../state.ts";
 import { COPY } from "./copy.ts";
 import type { Widget } from "./library.ts";
 
-/** 演示需要的浏览器环境：全屏、地址栏 hash。每项都可缺席——缺席的那一项退化为 no-op。 */
+/** Browser environment present mode needs: fullscreen, address-bar hash. Either may be absent — the absent one degrades to a no-op. */
 export interface PresentShell {
   readonly fullscreen?:
     | {
@@ -17,9 +17,9 @@ export interface PresentShell {
       }
     | undefined;
   readonly isFullscreen?: (() => boolean) | undefined;
-  /** 原生全屏被 Esc 退掉而 `keydown` 没送达时，靠它退出演示（否则会卡在演示态）。 */
+  /** Exits present mode when native fullscreen was dismissed by Esc and `keydown` never reached us (otherwise we'd be stuck in present state). */
   readonly onFullscreenChange?: ((handler: () => void) => () => void) | undefined;
-  /** `read()` 返回 `#` 之后的内容；`write("")` 清掉 hash。 */
+  /** `read()` returns the content after `#`; `write("")` clears the hash. */
   readonly hash?:
     | {
         readonly read: () => string;
@@ -35,15 +35,15 @@ interface PresentDeps {
   readonly onIntent: (intent: ReaderIntent) => void;
 }
 
-/** `update` 之外的第二个出口：dispatch **前**拦 `presentAdvanced`——页内还有步进就先放步进，不翻页。 */
+/** The second exit besides `update`: intercepts `presentAdvanced` **before** dispatch — if the page still has steps, play a step instead of turning the page. */
 export interface PresentWidget extends Widget {
   readonly before: (intent: ReaderIntent) => boolean;
 }
 
-/** hash 页码参数：`#p=3` 表示第 3 页（1 基，给人看的）。 */
+/** Hash page-number parameter: `#p=3` means page 3 (1-based, for humans). */
 const PAGE_HASH = "p=";
 
-/** @internal 属性测试要直接打：任意字符串 → `undefined | 非负整数`，不许 NaN/负数。 */
+/** @internal property tests call this directly: any string → `undefined | non-negative integer`, never NaN/negative. */
 export const pageOfHash = (hash: string): number | undefined => {
   for (const part of hash.split("&")) {
     if (!part.startsWith(PAGE_HASH)) continue;
@@ -53,8 +53,8 @@ export const pageOfHash = (hash: string): number | undefined => {
   return undefined;
 };
 
-/** 只重写 `p=` 这一段，其余 hash 参数原样保留（不跟现有/未来的 hash 用法打架）。
- *  @internal 属性测试要直接打：与 `pageOfHash` 的往返一致性。 */
+/** Rewrites only the `p=` segment; other hash params are kept verbatim (no fighting with existing/future hash uses).
+ *  @internal property tests call this directly: round-trip consistency with `pageOfHash`. */
 export const hashOfPage = (hash: string, page: number | undefined): string => {
   const parts = hash.split("&").filter((part) => part !== "" && !part.startsWith(PAGE_HASH));
   if (page !== undefined) parts.unshift(`${PAGE_HASH}${String(page + 1)}`);
@@ -64,7 +64,7 @@ export const hashOfPage = (hash: string, page: number | undefined): string => {
 const slideStateOf = (index: number, page: number): string =>
   index < page ? "past" : index === page ? "current" : "future";
 
-/** 最后一条已出现的是 `current`（主题只动画它），更早的是 `past`，未出现的是 `future`。 */
+/** The last already-revealed element is `current` (only it gets animated by the theme), earlier ones are `past`, unrevealed ones are `future`. */
 const stepStateOf = (index: number, revealed: number): string =>
   index >= revealed ? "future" : index === revealed - 1 ? "current" : "past";
 
@@ -77,8 +77,8 @@ const applySteps = (steps: readonly ElementLike[], revealed: number): void => {
   });
 };
 
-/** 根属性值 = 挂载出的 `<article>` 的 kind：读 DOM 不读原始 HTML——主题 CSS 选择器文本里
- *  就含 `data-hr-kind="slides"`，对整篇源码做字符串匹配会全员误判成 slides。 */
+/** Root attribute value = the kind of the mounted `<article>`: reads the DOM, not the raw HTML — the theme CSS selector text
+ *  itself contains `data-hr-kind="slides"`, so a string match over the whole source would misjudge everything as slides. */
 const kindOf = (host: Host, parent: string): "slides" | "document" =>
   host.all(`${parent} article[data-hr-kind="slides"]`).length > 0 ? "slides" : "document";
 
@@ -98,19 +98,19 @@ export const mountPresent = (deps: PresentDeps): PresentWidget => {
     shell.hash?.write(hashOfPage(readHash(), page));
   };
 
-  // 以下全是"上一次渲染时"的镜像：`before` 在 dispatch 之前读它们，读到的恰好是当前状态。
+  // Everything below is a "last render" mirror: `before` reads them before dispatch, which is exactly the current state.
   let active = false;
   let lastPage = 0;
   let lastPages: readonly string[] = [];
   let currentSteps: readonly ElementLike[] = [];
   let lastHtml = "";
   let inFullscreen = false;
-  /** hash 续页只试一次：退出后残留/手改的 hash 不该再把用户弹回演示态。 */
+  /** Hash page-restore is tried only once: leftover/hand-edited hash must not bounce the user back into present mode. */
   let resumed = false;
   let buttonShown: boolean | undefined;
-  /** 每页已放出的步进条数（页码 → 条数）；回到旧页恢复它的进度。 */
+  /** Steps already revealed per page (page → count); returning to an old page restores its progress. */
   const stepsByPage = new Map<number, number>();
-  /** 演示态碰过的全部步进元素（不止当前页）：退出时按这份清单清属性，不留跨页残迹。 */
+  /** Every step element touched in present mode (not just the current page): on exit, attributes are cleared by this list, leaving no cross-page residue. */
   const touchedSteps = new Set<ElementLike>();
 
   shell.onFullscreenChange?.(() => {
@@ -152,14 +152,14 @@ export const mountPresent = (deps: PresentDeps): PresentWidget => {
       inFullscreen = false;
       shell.fullscreen?.exit();
     }
-    // 回到阅读态时落在刚讲完的那一页——attr 已摘掉，滚动的是普通文档。
+    // On returning to reading we land on the page just presented — attrs are gone, scrolling the normal document.
     const id = lastPages[lastPage];
     if (id !== undefined) host.scrollTo(slideSelector(parent, id));
   };
 
   const update = (next: ReaderState): void => {
-    // 页表没到不放按钮：此刻点击发的 presentEntered 会被 reduce 拒掉（pages 空），
-    // 按钮等于死键——与 hash 续页等 `next.pages.length > 0` 是同一个闸。
+    // No button until the page table arrives: a click now would emit presentEntered and be rejected by reduce (pages empty),
+    // a dead key — the same gate as hash-restore waiting for `next.pages.length > 0`.
     const canPresent = kindOf(host, parent) === "slides" && next.pages.length > 0;
     if (canPresent !== buttonShown) {
       buttonShown = canPresent;
@@ -175,11 +175,11 @@ export const mountPresent = (deps: PresentDeps): PresentWidget => {
       } else if (!resumed) {
         const page = pageOfHash(readHash());
         if (page === undefined) {
-          // hash 里没有合法页码：续页机会用掉，此后不再试。
+          // No valid page number in the hash: the restore chance is spent, never tried again.
           resumed = true;
         } else if (next.pages.length > 0) {
-          // 页表到位才发意图：记账帧（pages 还没回来）先到是常态，
-          // 那时发 `presentEntered` 只会被 reduce 拒掉，续页机会还被白白烧掉。
+          // Emit the intent only once the page table is in place: bookkeeping frames (pages not back yet) commonly arrive first,
+          // and `presentEntered` emitted then is just rejected by reduce while the restore chance burns for nothing.
           resumed = true;
           onIntent({ kind: "presentEntered", page });
           return;
@@ -189,7 +189,7 @@ export const mountPresent = (deps: PresentDeps): PresentWidget => {
       return;
     }
     if (!active) {
-      // 进入帧：hash 记的页跟将要画的页不一致就先跳页——重入的那帧负责绘制，避免闪一页错的。
+      // Entry frame: if the hash's page differs from the page about to be painted, jump first — the re-entry frame does the painting, avoiding a flash of the wrong page.
       const page = pageOfHash(readHash());
       if (page !== undefined && page !== next.present.page) {
         onIntent({ kind: "presentMoved", page });

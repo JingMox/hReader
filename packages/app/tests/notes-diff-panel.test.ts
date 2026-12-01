@@ -1,6 +1,6 @@
-// diff 面板的最后一环：必须能标出"这是哪一块"的 diff。
-// 断言落在 `#hr-diff-chunks` 的有序 `NodeSpec` 上：每个 chunk 元素都带 `data-hr-node="<activeId>"`，
-// 且所有 chunk 指向同一个块——全篇 diff（或漏传 nodeId）会让这条红。
+// The diff panel's last link: it must be able to label "which block this is".
+// Assertions land on `#hr-diff-chunks`'s ordered `NodeSpec`: every chunk element carries `data-hr-node="<activeId>"`,
+// and all chunks point at the same block — a whole-document diff (or a missing nodeId) turns this red.
 
 import { describe, expect, it } from "vitest";
 
@@ -14,16 +14,16 @@ interface Spec {
 
 const isSpec = (value: unknown): value is Spec => typeof value === "object" && value !== null;
 
-/** 右栏最后一次 `#hr-diff-chunks` 的 spec（假 Host 把它们记成 JSON 字符串）。 */
+/** The last `#hr-diff-chunks` spec of the side rail (the fake Host records them as JSON strings). */
 const diffSpecsOf = (h: Booted): readonly Spec[] => {
   const raw = h.fake.calls
     .filter(
       (call) => call.op === "children" && (call.args[0]?.endsWith("#hr-diff-chunks") ?? false),
     )
     .at(-1)?.args[1];
-  if (raw === undefined) throw new Error("没有往 #hr-diff-chunks 写过 spec");
+  if (raw === undefined) throw new Error("no spec ever written to #hr-diff-chunks");
   const parsed: unknown = JSON.parse(raw);
-  if (!Array.isArray(parsed)) throw new Error("spec 不是数组");
+  if (!Array.isArray(parsed)) throw new Error("spec is not an array");
   return parsed.filter(isSpec);
 };
 
@@ -33,16 +33,16 @@ const openDiff = async (h: Booted): Promise<void> => {
   await flush();
 };
 
-/** 右栏 "已写入的状态行"：直接取 `#hr-diff-status` 的 text 调用参数。 */
+/** The side rail's "status line as written": take the text-call argument of `#hr-diff-status` verbatim. */
 const statusTextsOf = (h: Booted): readonly string[] =>
   h.fake.calls
     .filter((call) => call.op === "text" && (call.args[0]?.endsWith("#hr-diff-status") ?? false))
     .map((call) => call.args[1] ?? "");
 
-describe("diff 面板 · 降级原因", () => {
+describe("diff panel · degradation reasons", () => {
   it("should show the server's block_reidentified reason verbatim", async () => {
-    // 三档里“重识别成功”必须自己声明：用户看到的不能是默认的“内容较长”，
-    // 因为那不是真的——块是换了 id，不是超了格子闸。
+    // Of the three levels, "re-identified" must be declared by itself: what the user sees cannot be the default "content too long",
+    // because that is not true — the block got a new id, it did not exceed the cell gate.
     const reason = "该块 ID 已随内容变化重建，按位置重新识别";
     const h = bootedWith({ diffReason: reason });
     await openDiff(h);
@@ -53,12 +53,12 @@ describe("diff 面板 · 降级原因", () => {
   });
 });
 
-describe("diff 面板 · 标块", () => {
+describe("diff panel · block labeling", () => {
   it("should mark every diff chunk with the annotation's own block id", async () => {
     const h = bootedWith();
     await openDiff(h);
 
-    // 目标块 id 从"真的服务端卡片"来，不在断言里写死：否则假件一改，这条就成了自我认证。
+    // The target block id comes from "the real server card", not hardcoded in the assertion: otherwise changing the fixture turns this into self-certification.
     const card = h.store.get().annotations[0];
     expect(card?.id).toBe("an-1111aaaa");
     expect(h.fetchDiff).toHaveBeenCalledWith("an-1111aaaa");

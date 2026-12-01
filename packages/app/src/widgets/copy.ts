@@ -1,4 +1,5 @@
-// 这层管：全部用户可见中文文案（以后 i18n 只改这一处）。代码标识符一律英文，文案不许散落在 widget 里。
+// This layer owns: all user-visible Chinese copy (a future i18n change touches only this file).
+// Code identifiers are always English; copy must not be scattered across widgets.
 
 export const COPY = {
   library: "书库",

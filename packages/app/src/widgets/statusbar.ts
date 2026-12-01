@@ -1,4 +1,5 @@
-// 这层管：底部状态条（连接状态 / 版本 / 沉浸入口 / 快捷键提示）。只写文本与事件，不做判断以外的逻辑。
+// This layer owns: the bottom statusbar (connection state / version / immersive entry / shortcut
+// hints). It only writes text and events — no logic beyond judgments.
 
 import type { Host } from "../dom.ts";
 import type { ConnState, ReaderIntent, ReaderState } from "../state.ts";
@@ -13,7 +14,7 @@ const CONN_TEXT: Readonly<Record<ConnState, string>> = {
   offline: COPY.statusOffline,
 };
 
-/** `onIntent` 缺省 = 沉浸按钮只画不接线（测试桩）；接线路径永远给 dispatch。 */
+/** Absent `onIntent` = the immersive button is painted but not wired (a test stub); the wired path always gets a dispatch. */
 export const mountStatusbar = (
   host: Host,
   parent: string,
@@ -35,7 +36,7 @@ export const mountStatusbar = (
   host.on(`${parent} #hr-immersive-btn`, "click", () => {
     onIntent?.({ kind: "immersiveToggled" });
   });
-  // 顶边热区浮出的兜底出口：iframe 拿焦会吃掉 Esc/i，与底栏按钮同一个意图。
+  // The fallback exit floating at the top hot-zone: a focused iframe swallows Esc/i — same intent as the statusbar button.
   host.text(`${parent} #hr-immersive-exit`, COPY.immersiveExit);
   host.on(`${parent} #hr-immersive-exit`, "click", () => {
     onIntent?.({ kind: "immersiveToggled" });

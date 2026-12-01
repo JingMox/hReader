@@ -1,7 +1,7 @@
-// 测试共用：把"任意形状的假响应"喂给真守卫，拿到 `T` 而不用 `as T`（仓库禁 `as`）。
-// 守卫不过就抛错——假响应形状写错时会当场炸，而不是静默返回一个假 `T`。
+// Shared test helper: feeds "a fake reply of any shape" to the real guard and gets `T` without `as T` (`as` is banned in this repo).
+// If the guard rejects, it throws — a wrongly-shaped fake fails on the spot instead of silently returning a fake `T`.
 
 export const guardedOf = <T>(candidate: unknown, guard: (value: unknown) => value is T): T => {
-  if (!guard(candidate)) throw new Error("测试假响应与守卫不符");
+  if (!guard(candidate)) throw new Error("test fake reply does not match the guard");
   return candidate;
 };
