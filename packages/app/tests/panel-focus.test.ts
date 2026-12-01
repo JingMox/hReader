@@ -13,7 +13,7 @@ import { describe, expect, it } from "vitest";
 import type { IncomingMessage } from "../src/widgets/annotate.ts";
 import { mountAnnotate } from "../src/widgets/annotate.ts";
 import type { SidecarEntry } from "../src/annotate-proto.ts";
-import { createDomHost, type DocumentLike } from "../src/dom.ts";
+import { createDomHost, type DocumentLike, type Host } from "../src/dom.ts";
 import { releaseFocusInside } from "../src/focus.ts";
 import { intentOf } from "../src/keys.ts";
 import { renderNotes, wireNotes } from "../src/notes-wire.ts";
@@ -22,7 +22,8 @@ import { mountPresent } from "../src/widgets/present.ts";
 import { mountStatusbar } from "../src/widgets/statusbar.ts";
 import { createStore, type Store } from "../src/store.ts";
 import { syncView } from "../src/wiring.ts";
-import { stateOf } from "./support/fake-host.ts";
+import { fakeElement } from "./support/fake-dom.ts";
+import { createFakeHost, stateOf } from "./support/fake-host.ts";
 
 const ROOT = "#hr-root";
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
@@ -364,6 +365,54 @@ describe("note editor · focus lifecycle", () => {
     const editor = must(q(rig.win, "#hr-note-editor"), "note editor");
     expect(editor.classList.contains("sidenote-editor--open")).toBe(false);
     expect(rig.win.document.activeElement).toBe(rig.win.document.body);
+  });
+
+  it("should keep the draft's focus across an unrelated sync while the editor is open", () => {
+    const rig = notesRig();
+    selectThenEdit(rig);
+    const editor = must(q(rig.win, "#hr-note-editor"), "note editor");
+    const draft = must(q(rig.win, "#hr-note-draft"), "note draft");
+    expect(editor.classList.contains("sidenote-editor--open")).toBe(true);
+    draft.focus();
+
+    rig.store.dispatch({ kind: "conn", conn: "reconnecting" });
+
+    expect(rig.win.document.activeElement).toBe(draft);
+  });
+});
+
+describe("note button · focus lifecycle", () => {
+  it("should release the button's focus to the body when the selection is cancelled", () => {
+    const rig = notesRig();
+    rig.store.dispatch({
+      kind: "selectionMade",
+      nodeId: "b1",
+      anchor: { exact: "选中文本", prefix: "", suffix: "", start: 0 },
+    });
+    const button = must(q(rig.win, "#hr-note-btn"), "note button");
+    expect(button.hidden).toBe(false);
+    button.focus();
+    expect(rig.win.document.activeElement).toBe(button);
+
+    rig.store.dispatch({ kind: "annotateCancel" });
+
+    expect(button.hidden).toBe(true);
+    expect(rig.win.document.activeElement).toBe(rig.win.document.body);
+  });
+
+  it("should keep the button's focus across a sync while the selection target stays", () => {
+    const rig = notesRig();
+    rig.store.dispatch({
+      kind: "selectionMade",
+      nodeId: "b1",
+      anchor: { exact: "选中文本", prefix: "", suffix: "", start: 0 },
+    });
+    const button = must(q(rig.win, "#hr-note-btn"), "note button");
+    button.focus();
+
+    rig.store.dispatch({ kind: "conn", conn: "reconnecting" });
+
+    expect(rig.win.document.activeElement).toBe(button);
   });
 });
 
@@ -714,5 +763,113 @@ describe("releaseFocusInside · focusable coverage", () => {
     releaseFocusInside(host, "#box");
 
     expect(win.document.activeElement).toBe(win.document.body);
+  });
+});
+
+/* ----------------------------------------------- releaseFocusInside · containment */
+
+describe("releaseFocusInside · containment", () => {
+  const releaseRig = (inner: string) => {
+    const { win, doc } = docOf(`<div id="hr-root"><div id="box">${inner}</div></div>`);
+    return { win, host: createDomHost(doc) };
+  };
+
+  // Every kind that can hold DOM focus but was missing from a hand-listed selector:
+  // containment must cover whatever lives inside, enumerated or not.
+  it.each([
+    ["embed", `<embed id="missed">`],
+    ["audio[controls]", `<audio id="missed" controls></audio>`],
+    ["video[controls]", `<video id="missed" controls></video>`],
+    ["object", `<object id="missed"></object>`],
+    ["area[href]", `<map name="m"><area id="missed" href="#"></map><img usemap="#m">`],
+  ])("should release a %s descendant's focus when its container hides", (_kind, markup) => {
+    const { win, host } = releaseRig(markup);
+    must(q(win, "#missed"), "missed kind").focus();
+    expect(activeId(win)).toBe("missed");
+
+    releaseFocusInside(host, "#box");
+
+    expect(win.document.activeElement).toBe(win.document.body);
+  });
+
+  it("should release focus the container itself holds", () => {
+    const { win, doc } = docOf(`<div id="hr-root"><iframe id="box"></iframe></div>`);
+    const host = createDomHost(doc);
+    const box = must(q(win, "#box"), "iframe container");
+    box.focus();
+    expect(win.document.activeElement).toBe(box);
+
+    releaseFocusInside(host, "#box");
+
+    expect(win.document.activeElement).toBe(win.document.body);
+  });
+
+  it("should leave focus outside the container alone", () => {
+    const { win, doc } = docOf(
+      `<div id="hr-root"><div id="box"><button id="inner">x</button></div><button id="outer">y</button></div>`,
+    );
+    const host = createDomHost(doc);
+    const outer = must(q(win, "#outer"), "outer button");
+    outer.focus();
+
+    releaseFocusInside(host, "#box");
+
+    expect(win.document.activeElement).toBe(outer);
+  });
+});
+
+/* ------------------------------------------------ releaseFocusInside · fake hosts */
+
+describe("releaseFocusInside · host degradation", () => {
+  /** Full `Host` minus the focus members — fake-host with only the overrides a case needs. */
+  const stubHost = (overrides: Partial<Host>): Host => ({
+    ...createFakeHost().host,
+    ...overrides,
+  });
+
+  it("should no-op when the host cannot report the active element at all", () => {
+    const blurred: string[] = [];
+    const host = stubHost({
+      focused: () => true,
+      blur: (selector) => {
+        blurred.push(selector);
+      },
+    });
+
+    releaseFocusInside(host, "#box");
+
+    expect(blurred).toEqual([]);
+  });
+
+  it("should not blur anything when nothing holds focus", () => {
+    const blurred: string[] = [];
+    const host = stubHost({
+      activeElement: () => null,
+      focused: () => true,
+      blur: (selector) => {
+        blurred.push(selector);
+      },
+    });
+
+    releaseFocusInside(host, "#box");
+
+    expect(blurred).toEqual([]);
+  });
+
+  it("should still blur the container for hosts whose elements cannot blur themselves", () => {
+    const holder = fakeElement("button");
+    const blurred: string[] = [];
+    const host = stubHost({
+      activeElement: () => holder,
+      focused: () => false,
+      all: () => [holder],
+      blur: (selector) => {
+        blurred.push(selector);
+      },
+    });
+
+    releaseFocusInside(host, "#box");
+
+    expect(blurred).toEqual(["#box"]);
   });
 });

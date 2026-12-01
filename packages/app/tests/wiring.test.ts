@@ -3,11 +3,12 @@
 // This expression used to cover only `panel` (the `sidenotes--open` writer lived in the widget); after moving to `wiring.ts`,
 // looking at panel alone would miss the "diff open, panel closed" half — so all three states are pinned.
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { closedDiff } from "../src/notes.ts";
 import type { ElementLike } from "../src/dom.ts";
-import { syncView } from "../src/wiring.ts";
+import type { KeyLike } from "../src/keys.ts";
+import { keySourceOf, syncView } from "../src/wiring.ts";
 import { fakeElement } from "./support/fake-dom.ts";
 import { createFakeHost, stateOf } from "./support/fake-host.ts";
 
@@ -82,5 +83,89 @@ describe("syncView · panel open/close classes", () => {
       )
       .map((call) => call.args[0]);
     expect(cleared).toEqual([`${ROOT} [data-hr-id="hr-a"]`, `${ROOT} [data-hr-id="b\\"\\]"]`]);
+  });
+});
+
+type FakeKeydown = Readonly<Record<string, unknown>>;
+
+/** The browser's `window` reduced to what `keySourceOf` reads: named-type listener add/remove. */
+const stubWindow = (): {
+  readonly listeners: Map<string, (event: FakeKeydown) => void>;
+  readonly removed: string[];
+} => {
+  const listeners = new Map<string, (event: FakeKeydown) => void>();
+  const removed: string[] = [];
+  vi.stubGlobal("window", {
+    addEventListener: (type: string, listener: (event: FakeKeydown) => void) => {
+      listeners.set(type, listener);
+    },
+    removeEventListener: (type: string, listener: (event: FakeKeydown) => void) => {
+      if (listeners.get(type) === listener) {
+        listeners.delete(type);
+        removed.push(type);
+      }
+    },
+  });
+  return { listeners, removed };
+};
+
+describe("keySourceOf · KeyboardLike → KeyLike", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("should coerce absent modifier flags to false and forward target and preventDefault", () => {
+    const { listeners } = stubWindow();
+    const events: KeyLike[] = [];
+    let prevented = 0;
+    keySourceOf((event) => {
+      events.push(event);
+    });
+
+    const target = { tagName: "INPUT", isContentEditable: false };
+    listeners.get("keydown")?.({
+      key: "D",
+      shiftKey: true,
+      target,
+      preventDefault: () => {
+        prevented += 1;
+      },
+    });
+    listeners.get("keydown")?.({
+      key: "J",
+      metaKey: true,
+      ctrlKey: true,
+      altKey: true,
+      shiftKey: true,
+    });
+
+    const [bare, modified] = events;
+    if (bare === undefined || modified === undefined) throw new Error("keydowns not delivered");
+    expect(bare.key).toBe("D");
+    expect(bare.metaKey).toBe(false);
+    expect(bare.ctrlKey).toBe(false);
+    expect(bare.altKey).toBe(false);
+    expect(bare.shiftKey).toBe(true);
+    expect(bare.target).toBe(target);
+    bare.preventDefault?.();
+    expect(prevented).toBe(1);
+    expect([modified.metaKey, modified.ctrlKey, modified.altKey, modified.shiftKey]).toEqual([
+      true,
+      true,
+      true,
+      true,
+    ]);
+    expect(modified.target).toBeNull();
+  });
+
+  it("should remove the keydown listener when the returned unbind runs", () => {
+    const { listeners, removed } = stubWindow();
+    const off = keySourceOf(() => undefined);
+    expect(listeners.has("keydown")).toBe(true);
+
+    off();
+
+    expect(removed).toEqual(["keydown"]);
+    expect(listeners.has("keydown")).toBe(false);
   });
 });
