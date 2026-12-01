@@ -3,7 +3,8 @@
 // of `annotations-routes.test.ts` (which hit the 300-line cap); assertion
 // conventions are identical.
 
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
@@ -88,6 +89,51 @@ describe("GET annotations · lost computation", () => {
       expect(fieldOf(body, "lost")).toHaveLength(1);
       expect(fieldOf(body, "annotations")).toHaveLength(1);
     });
+  });
+
+  it("should judge lost against normalized model text — a raw-whitespace anchor reads lost", async () => {
+    // The old view reads the model's node.text — `\s+` collapsed to one space at
+    // derive time — while the sidecar relocator (docRelocatorOf) matches the raw
+    // body text verbatim. Same bytes, different domains: an `exact` carrying the
+    // source's two spaces misses the normalized text and is reported lost; the
+    // normalized spelling is not. Deliberate divergence, pinned as-is.
+    const spaced = [
+      "<!doctype html>",
+      "<html><body>",
+      '<article data-hr-id="hr-a"><p data-hr-id="hr-c">甲  乙</p></article>',
+      "</body></html>",
+    ].join("\r\n");
+    await withServer(
+      async (ctx) => {
+        const raw = await postTo(ctx, `/api/doc/${ctx.docId}/annotations`, {
+          nodeId: "hr-c",
+          anchor: { exact: "甲  乙", prefix: "", suffix: "", start: 0 },
+        });
+        expect(raw.status).toBe(201);
+        const normalized = await postTo(ctx, `/api/doc/${ctx.docId}/annotations`, {
+          nodeId: "hr-c",
+          anchor: { exact: "甲 乙", prefix: "", suffix: "", start: 0 },
+        });
+        expect(normalized.status).toBe(201);
+        const rawId = fieldOf(jsonBodyOf(raw), "id");
+        const normalizedId = fieldOf(jsonBodyOf(normalized), "id");
+
+        const body = jsonBodyOf(
+          await httpCall(ctx.port, {
+            path: `/api/doc/${ctx.docId}/annotations`,
+            headers: { Cookie: cookieOf(ctx.token) },
+          }),
+        );
+
+        expect(fieldOf(body, "lost")).toEqual([rawId]);
+        expect(fieldOf(body, "annotations")).toHaveLength(2);
+        expect(normalizedId).not.toBe("");
+      },
+      (workspace) => {
+        writeFileSync(join(workspace, "doc.html"), spaced, "utf8");
+        writeFileSync(join(workspace, "other.html"), spaced, "utf8");
+      },
+    );
   });
 });
 

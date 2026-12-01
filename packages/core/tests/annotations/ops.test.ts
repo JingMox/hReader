@@ -7,7 +7,9 @@ import { describe, expect, it } from "vitest";
 
 import { readAnnotations } from "../../src/annotations";
 import { normalizeAnchor } from "../../src/annotations/model";
-import { patchFile } from "../../src/io";
+import { HrError } from "../../src/hr-error";
+import { patchFile, resolveTarget } from "../../src/io";
+import { acquireLock } from "../../src/io/lock";
 import { nodePatchDeps } from "../../src/io/node-fs";
 import {
   addAnnotation,
@@ -379,6 +381,30 @@ describe("revertLast · non-undo errors rethrown untouched", () => {
       );
 
       expect(code).toBe("path_outside_workspace");
+    });
+  });
+});
+
+describe("annotation ops · lock passthrough", () => {
+  it("should hand the caller's lockTimeoutMs to the file lock — the wait names the ms", async () => {
+    // Real clock + real sleep on purpose: the pre-held lock never reads as stale,
+    // so the second acquirer must retry until its own deadline — the timeout the
+    // caller supplied, not the 2000ms default.
+    await withWorkspace(async (dir) => {
+      await seed(dir);
+      const target = await resolveTarget({ workspace: dir, file: FILE }, nodePatchDeps.fs);
+      const held = await acquireLock({ path: target.lockPath, timeoutMs: 0 }, nodePatchDeps);
+      try {
+        const error = await addAnnotation(addInput({ workspace: dir }), nodePatchDeps, {
+          lockTimeoutMs: 137,
+        }).catch((caught: unknown) => caught);
+
+        expect(error).toBeInstanceOf(HrError);
+        expect((error as HrError).code).toBe("locked");
+        expect((error as HrError).message).toContain("137ms");
+      } finally {
+        await held.release();
+      }
     });
   });
 });
