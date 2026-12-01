@@ -87,7 +87,7 @@ const annotateRespond =
   (url: string): Response => {
     if (url.endsWith("/info")) return jsonOf(foreignInfo);
     if (url.endsWith("/annotate"))
-      return jsonOf(over.annotateReply ?? { frameUrl: "/f/cap/frame?at=t1" });
+      return jsonOf(over.annotateReply ?? { frameUrl: "/f/cap/frame?annotate=t1" });
     if (url.endsWith("/sidecar")) return jsonOf(SIDECAR);
     // Entry ops (resolve/reopen/reply/delete) answer with a flat annotation record.
     if (url.includes("/sidecar/")) return jsonOf({});
@@ -119,14 +119,18 @@ describe("main · annotate mode e2e", () => {
 
     const fw = await enter();
     expect(el(FRAME)?.attrs.get("sandbox")).toBe("allow-scripts");
-    expect(el(FRAME)?.attrs.get("src")).toBe("/f/cap/frame?at=t1");
+    expect(el(FRAME)?.attrs.get("src")).toBe("/f/cap/frame?annotate=t1");
     expect(el(BTN)?.attrs.get("data-on")).toBe("true");
     // Entering annotate mode opens the panel (data-hr-annotate on the root, hidden lifted).
     expect(root.attrs.get("data-hr-annotate")).toBe("");
     expect(el(ANN_PANEL)?.attrs.has("hidden")).toBe(false);
 
     // hello → GET sidecar → highlights posted back into the frame + card rendered.
-    send({ source: fw.win, origin: "null", data: { type: "hr-annotator/hello", version: 1 } });
+    send({
+      source: fw.win,
+      origin: "null",
+      data: { type: "hr-annotator/hello", version: 1 },
+    });
     await flush();
     expect(stubs.fetched).toContain("/api/doc/doc.html/sidecar");
     expect(fw.posted).toEqual([
@@ -216,7 +220,11 @@ describe("main · annotate mode e2e", () => {
       data: { type: "hr-annotator/hello", version: 1 },
     });
     send({ source: fw.win, data: { type: "hr-annotator/hello", version: 1 } }); // origin undefined → ""
-    send({ source: fw.win, origin: "null", data: { type: "hr-annotator/hello", version: 2 } });
+    send({
+      source: fw.win,
+      origin: "null",
+      data: { type: "hr-annotator/hello", version: 2 },
+    });
     send({ source: fw.win, origin: "null", data: "garbage" });
     await flush();
     expect(stubs.fetched.filter((u) => u.endsWith("/sidecar"))).toHaveLength(0);
@@ -245,7 +253,11 @@ describe("main · annotate mode e2e", () => {
     // contentWindow gone → frameWindow() is null, so a null-source message is the
     // only shape that still reaches the handler; the highlight post degrades.
     (el(FRAME) as { contentWindow?: unknown }).contentWindow = null;
-    send({ source: null, origin: "null", data: { type: "hr-annotator/hello", version: 1 } });
+    send({
+      source: null,
+      origin: "null",
+      data: { type: "hr-annotator/hello", version: 1 },
+    });
     await flush();
     expect(stubs.fetched).toContain("/api/doc/doc.html/sidecar");
     expect(fw.posted).toHaveLength(0);
@@ -253,7 +265,11 @@ describe("main · annotate mode e2e", () => {
     // Element itself gone → frameRect/postToFrame no-ops.
     stubs.doc.bySelector.delete("#hr-foreign-frame");
     stubs.doc.bySelector.delete(FRAME);
-    send({ source: null, origin: "null", data: { type: "hr-annotator/hello", version: 1 } });
+    send({
+      source: null,
+      origin: "null",
+      data: { type: "hr-annotator/hello", version: 1 },
+    });
     await flush();
   });
 
@@ -313,7 +329,11 @@ describe("main · annotate mode e2e", () => {
     await load();
 
     const fw = await enter();
-    send({ source: fw.win, origin: "null", data: { type: "hr-annotator/hello", version: 1 } });
+    send({
+      source: fw.win,
+      origin: "null",
+      data: { type: "hr-annotator/hello", version: 1 },
+    });
     await flush();
     expect(el(ANN_PENDING)?.children).toHaveLength(1);
 

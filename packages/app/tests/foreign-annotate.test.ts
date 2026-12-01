@@ -42,7 +42,7 @@ const annotateDeps = (): {
   const io: AnnotateIo = {
     mint: () => {
       mints += 1;
-      return Promise.resolve(`/f/cap/frame?at=t${String(mints)}`);
+      return Promise.resolve(`/f/cap/frame?annotate=t${String(mints)}`);
     },
     list: () => {
       lists += 1;
@@ -117,7 +117,7 @@ describe("foreign · annotate integration", () => {
     const sandboxWrites = attrsOf(fake, FRAME, "sandbox");
     expect(sandboxWrites.at(-1)).toBe("allow-scripts");
     const srcs = attrsOf(fake, FRAME, "src");
-    expect(srcs.at(-1)).toBe("/f/cap/frame?at=t1");
+    expect(srcs.at(-1)).toBe("/f/cap/frame?annotate=t1");
 
     fake.fire(BTN, "click", {}); // exit → permission sandbox + doc URL restored
     expect(attrsOf(fake, FRAME, "sandbox").at(-1)).toBe("");
@@ -133,7 +133,7 @@ describe("foreign · annotate integration", () => {
     await tick();
     expect(mints()).toBe(2);
     // The annotate frame URL is single-use: a second minted URL, never `?r=`.
-    expect(attrsOf(fake, FRAME, "src").at(-1)).toBe("/f/cap/frame?at=t2");
+    expect(attrsOf(fake, FRAME, "src").at(-1)).toBe("/f/cap/frame?annotate=t2");
 
     // Inactive: refresh is the normal cache-bust reload.
     fake.fire(BTN, "click", {}); // exit
@@ -153,7 +153,7 @@ describe("foreign · annotate integration", () => {
     fake.fire(FRAME, "load", {});
     await tick();
     expect(mints()).toBe(2);
-    expect(attrsOf(fake, FRAME, "src").at(-1)).toBe("/f/cap/frame?at=t2");
+    expect(attrsOf(fake, FRAME, "src").at(-1)).toBe("/f/cap/frame?annotate=t2");
   });
 
   it("should keep allow-scripts through syncInfo repaints while active", async () => {

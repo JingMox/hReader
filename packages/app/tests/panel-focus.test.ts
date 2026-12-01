@@ -121,6 +121,12 @@ const annotateRig = (opts: { readonly withPanel?: boolean } = {}): AnnotateRig =
     sandboxOff: () => "",
     docSrc: () => "/s/doc.html",
     onError: () => undefined,
+    schedule: (ms, run) => {
+      const handle = setTimeout(run, ms);
+      return () => {
+        clearTimeout(handle);
+      };
+    },
     ...(opts.withPanel === true
       ? {
           panel: {
