@@ -20,50 +20,15 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
+  actUntilLibraryFrame,
   cookieOf,
   DOC,
   defaultSeed,
   httpCall,
   openSse,
-  type SseFrame,
   withServer,
 } from "./harness";
 import { withPost } from "./wire";
-
-const settle = async (ms: number): Promise<void> =>
-  new Promise((resolve) => {
-    setTimeout(resolve, ms);
-  });
-
-const LIBRARY_WAIT_MS = 5000;
-
-/**
- * `act` may be re-run inside a bounded window: a write landing inside the watcher's
- * mount blind window is legitimately invisible to the event source, so the action is
- * retried until its `library.changed` frame shows up — instead of assuming delivery.
- */
-const actUntilLibraryFrame = async (
-  sse: { readonly frames: readonly SseFrame[] },
-  needle: string,
-  act: () => void,
-): Promise<SseFrame> => {
-  const deadline = Date.now() + LIBRARY_WAIT_MS;
-  for (;;) {
-    act();
-    const windowEnd = Math.min(Date.now() + 800, deadline);
-    while (Date.now() < windowEnd) {
-      const hit = sse.frames.find(
-        (frame) => frame.event === "library.changed" && frame.data.includes(needle),
-      );
-      if (hit !== undefined) return hit;
-      await settle(20);
-    }
-    if (Date.now() >= deadline) break;
-  }
-  throw new Error(
-    `no library.changed frame carrying ${needle}; frames=${JSON.stringify(sse.frames)}`,
-  );
-};
 
 const subSeed = (workspace: string): void => {
   defaultSeed(workspace);
@@ -125,18 +90,21 @@ describe("watcher · subdirectory writes broadcast library.changed", () => {
         await sse.waitFor(1);
         const from = join(ctx.workspace, "sub", "old.html");
         const to = join(ctx.workspace, "sub", "new.html");
-        await actUntilLibraryFrame(sse, "sub/new.html", () => {
+        const rename = (): void => {
           if (!existsSync(from)) writeFileSync(from, DOC, "utf8");
           renameSync(from, to);
-        });
-        await settle(400);
+        };
+        // Both halves are waited on by event: the unlink side (old name) is the
+        // one a lossy watcher drops, so it is waited on first rather than slept on.
+        // The raw stream can report the old name only inside a joined path
+        // (file-mount rename reports `<old>/<new>`), so the assertions stay on
+        // substring presence — matching the historical check.
+        const oldSide = await actUntilLibraryFrame(sse, "sub/old.html", rename);
+        const newSide = await actUntilLibraryFrame(sse, "sub/new.html", rename);
         sse.close();
 
-        expect(
-          sse.frames.some(
-            (frame) => frame.event === "library.changed" && frame.data.includes("sub/old.html"),
-          ),
-        ).toBe(true);
+        expect(oldSide.data).toContain("sub/old.html");
+        expect(newSide.data).toContain("sub/new.html");
       },
       (workspace) => {
         subSeed(workspace);
@@ -168,9 +136,14 @@ describe("watcher · subdirectory writes broadcast library.changed", () => {
     await withServer(async (ctx) => {
       const sse = openSse(ctx.port, "/api/events", { Cookie: cookieOf(ctx.token) });
       await sse.waitFor(1);
+      const fresh = join(ctx.workspace, "sub", "fresh");
       const frame = await actUntilLibraryFrame(sse, "sub/fresh/x.html", () => {
-        mkdirSync(join(ctx.workspace, "sub", "fresh"), { recursive: true });
-        writeFileSync(join(ctx.workspace, "sub", "fresh", "x.html"), DOC, "utf8");
+        // A retry must re-create the directory, not just rewrite the file: if the
+        // addDir batch was lost the dir was never attached, so file events inside
+        // it are invisible and an identical rewrite can never recover.
+        rmSync(fresh, { recursive: true, force: true });
+        mkdirSync(fresh);
+        writeFileSync(join(fresh, "x.html"), DOC, "utf8");
       });
       sse.close();
 
@@ -184,9 +157,13 @@ describe("watcher · subdirectory writes broadcast library.changed", () => {
       await sse.waitFor(1);
       const names = ["笔记 目录", "emoji 🗂", "with space"];
       for (const name of names) {
-        mkdirSync(join(ctx.workspace, name), { recursive: true });
+        const dir = join(ctx.workspace, name);
         const frame = await actUntilLibraryFrame(sse, `${name}/x.html`, () => {
-          writeFileSync(join(ctx.workspace, name, "x.html"), DOC, "utf8");
+          // Re-create on retry: a lost addDir batch leaves the dir unwatched and
+          // file writes inside it invisible — an identical rewrite can't recover.
+          rmSync(dir, { recursive: true, force: true });
+          mkdirSync(dir);
+          writeFileSync(join(dir, "x.html"), DOC, "utf8");
         });
         expect(frame.data).toContain(`"path":"${name}/x.html"`);
       }
@@ -240,7 +217,9 @@ describe("watcher · internals and temp names stay silent", () => {
         writeFileSync(join(ctx.workspace, "marker.html"), `${DOC}m`, "utf8");
       });
       expect(marker.data).toContain('"path":"marker.html"');
-      await settle(500);
+      // The marker lands after the noise writes on the same mount: fs events keep
+      // write order through the debounce, so anything the internal-dir filter let
+      // through would already have published ahead of this frame.
       sse.close();
 
       const leaked = sse.frames.filter(
@@ -303,7 +282,12 @@ describe("watcher · internals and temp names stay silent", () => {
       });
       expect(patch.status).toBe(200);
       await sse.waitForEvent("doc.changed");
-      await settle(500);
+      // The sentinel is written after the patch's .hreader churn: its own frame
+      // proves every earlier workspace event already published or was filtered.
+      const sentinel = await actUntilLibraryFrame(sse, "sentinel.html", () => {
+        writeFileSync(join(ctx.workspace, "sentinel.html"), `${DOC}s`, "utf8");
+      });
+      expect(sentinel.data).toContain('"path":"sentinel.html"');
       sse.close();
 
       const leaked = sse.frames.filter(
@@ -321,12 +305,23 @@ describe("watcher · internals and temp names stay silent", () => {
       writeFileSync(join(ctx.workspace, "sub", ".hr-tmp.7.abcdef.doc.html"), DOC, "utf8");
       // A temp-shaped *directory* name does not make its contents noise: the residue
       // rule only applies to leaf file names, like atomic.ts's own convention.
-      mkdirSync(join(ctx.workspace, "sub", "drafts.202410"), { recursive: true });
+      const drafts = join(ctx.workspace, "sub", "drafts.202410");
       const control = await actUntilLibraryFrame(sse, "sub/drafts.202410/f.html", () => {
-        writeFileSync(join(ctx.workspace, "sub", "drafts.202410", "f.html"), DOC, "utf8");
+        // Re-create on retry: a lost addDir batch leaves the dir unwatched and
+        // file writes inside it invisible — an identical rewrite can't recover.
+        rmSync(drafts, { recursive: true, force: true });
+        mkdirSync(drafts);
+        writeFileSync(join(drafts, "f.html"), DOC, "utf8");
       });
       expect(control.data).toContain('"path":"sub/drafts.202410/f.html"');
-      await settle(500);
+      // The sentinel shares the temp files' directory and is written last: fs
+      // events for one watched directory keep write order, so a temp name that
+      // slipped the residue filter would have published before this frame —
+      // asserting here needs no grace window.
+      const sentinel = await actUntilLibraryFrame(sse, "sub/sentinel.html", () => {
+        writeFileSync(join(ctx.workspace, "sub", "sentinel.html"), DOC, "utf8");
+      });
+      expect(sentinel.data).toContain('"path":"sub/sentinel.html"');
       sse.close();
 
       const leaked = sse.frames.filter(
@@ -350,7 +345,8 @@ describe("watcher · symlink boundaries", () => {
           writeFileSync(join(ctx.workspace, "marker.html"), `${DOC}m`, "utf8");
         });
         expect(marker.data).toContain('"path":"marker.html"');
-        await settle(500);
+        // The outside write precedes the marker; the mount never reports a frame
+        // for it — the marker proves the watch stream is live and caught up.
         sse.close();
 
         const leaked = sse.frames.filter(
@@ -372,7 +368,6 @@ describe("watcher · symlink boundaries", () => {
           writeFileSync(join(ctx.workspace, "marker.html"), `${DOC}m`, "utf8");
         });
         const health = await httpCall(ctx.port, { path: "/healthz" });
-        await settle(400);
         sse.close();
 
         expect(frame.data).toContain('"path":"marker.html"');

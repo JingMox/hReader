@@ -17,6 +17,7 @@ import { nodePatchDeps } from "../../src/io/node-fs";
 import { nodeStyleDeps } from "../../src/style";
 import { startServer, type RunningServer, type ServerDeps } from "../../src/server/server";
 import type { ServerOptions } from "../../src/server/contracts";
+import type { SseFrame } from "./sse-client";
 
 export const DOC = [
   "<!doctype html>",
@@ -126,6 +127,41 @@ export const rawExchange = (
   });
 
 export { rawExchangeUntil } from "./raw-until";
+
+const LIBRARY_WAIT_MS = 5000;
+
+/**
+ * `act` may be re-run inside a bounded window: a write landing inside the watcher's
+ * mount blind window is legitimately invisible to the event source, so the action is
+ * retried until its `library.changed` frame shows up — instead of assuming delivery.
+ * For a "must stay silent" assertion the same call doubles as the sentinel: write
+ * the file AFTER the noise and wait for its frame — fs events for a watched
+ * directory keep write order, so anything leaked would have published first.
+ */
+export const actUntilLibraryFrame = async (
+  sse: { readonly frames: readonly SseFrame[] },
+  needle: string,
+  act: () => void,
+): Promise<SseFrame> => {
+  const deadline = Date.now() + LIBRARY_WAIT_MS;
+  for (;;) {
+    act();
+    const windowEnd = Math.min(Date.now() + 800, deadline);
+    while (Date.now() < windowEnd) {
+      const hit = sse.frames.find(
+        (frame) => frame.event === "library.changed" && frame.data.includes(needle),
+      );
+      if (hit !== undefined) return hit;
+      await new Promise((resolve) => {
+        setTimeout(resolve, 20);
+      });
+    }
+    if (Date.now() >= deadline) break;
+  }
+  throw new Error(
+    `no library.changed frame carrying ${needle}; frames=${JSON.stringify(sse.frames)}`,
+  );
+};
 
 export interface HttpOptions {
   readonly method?: string;

@@ -135,16 +135,12 @@ describe("sse · frame escaping (newlines cannot forge frames)", () => {
       const sse = openSse(ctx.port, "/api/events", { Cookie: cookieOf(ctx.token) });
       await sse.waitFor(1);
       writeFileSync(join(ctx.workspace, "we\nird.html"), "<article><p>x</p></article>");
-      const deadline = Date.now() + 3000;
-      let frame = sse.frames.find((candidate) => candidate.data.includes("ird.html"));
-      while (frame === undefined && Date.now() < deadline) {
-        await new Promise((resolve) => {
-          setTimeout(resolve, 20);
-        });
-        frame = sse.frames.find((candidate) => candidate.data.includes("ird.html"));
-      }
+      await untilFrames(sse, (frames) =>
+        frames.some((candidate) => candidate.data.includes("ird.html")),
+      );
+      const frame = sse.frames.find((candidate) => candidate.data.includes("ird.html"));
       sse.close();
-      if (frame === undefined) throw new Error("三秒内没有收到含 ird.html 的帧");
+      if (frame === undefined) throw new Error("no frame carrying ird.html");
 
       expect(frame.data).toContain("we\\nird.html");
       expect(frame.data.split("\n")).toHaveLength(1);

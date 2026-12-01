@@ -503,10 +503,13 @@ describe("sidecar routes · SSE", () => {
         const resolved = await postSidecar(ctx, "doc.html", `/${created.id}/resolve`);
         expect(resolved.status).toBe(200);
 
-        // ready + two doc.annotations: .hreader writes never produce extra frames.
-        await sse.waitFor(3);
-        const events = sse.frames.filter((frame) => frame.event === "doc.annotations");
+        // Wait for the two write broadcasts by event and content — never by
+        // total frame count: an unrelated library.changed can take a ring slot
+        // without meaning anything for this test.
+        const events = await sse.waitForFrames((frame) => frame.event === "doc.annotations", 2);
         expect(events).toHaveLength(2);
+        for (const event of events) expect(event.data).toContain('"docId":"doc.html"');
+        expect(sse.frames.filter((frame) => frame.event === "doc.annotations")).toHaveLength(2);
         // A sidecar write never fires doc.changed — the document bytes are untouched.
         expect(sse.frames.some((frame) => frame.event === "doc.changed")).toBe(false);
       } finally {

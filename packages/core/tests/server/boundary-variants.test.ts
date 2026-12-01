@@ -368,7 +368,9 @@ describe("sse · subscription gate and disconnect survival", () => {
       // Disconnect (internal socket.destroy): the server's next publish writes into a
       // dead socket.
       sse.close();
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      // The PATCH's own doc.changed publish races the disconnect: whether the
+      // server has already reaped the client or the write hits the dead socket,
+      // the survivable outcomes are the same — no timing window is needed.
       const response = await httpCall(ctx.port, {
         method: "POST",
         path: "/api/patch",

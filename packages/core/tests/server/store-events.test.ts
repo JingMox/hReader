@@ -110,11 +110,11 @@ describe("store events · meta.json writes from outside the server", () => {
         metaWrite(ctx.workspace, "doc.html", ["live"]),
       );
       // A write to a different doc is the ordering marker: every earlier publish
-      // has landed once its frame is observed.
+      // has landed once its frame is observed — the reconcile chain serializes
+      // all meta events, so nothing can still be in flight behind it.
       await actUntilFrames(sse, "doc.meta", ['"docId":"other.html"'], () =>
         metaWrite(ctx.workspace, "other.html", ["mark"]),
       );
-      await settle(400);
       sse.close();
 
       expect(storeFrames(sse, "doc.meta", "doc.html")).toHaveLength(1);
@@ -133,7 +133,6 @@ describe("store events · meta.json writes from outside the server", () => {
       await actUntilFrames(sse, "doc.meta", ['"docId":"other.html"'], () =>
         metaWrite(ctx.workspace, "other.html", ["mark"]),
       );
-      await settle(400);
       sse.close();
 
       expect(storeFrames(sse, "doc.meta", "doc.html")).toHaveLength(1);
@@ -157,7 +156,6 @@ describe("store events · meta.json writes from outside the server", () => {
       await actUntilFrames(sse, "doc.meta", ['"docId":"other.html"'], () =>
         metaWrite(ctx.workspace, "other.html", ["mark"]),
       );
-      await settle(400);
       sse.close();
 
       expect(storeFrames(sse, "doc.meta", "doc.html")).toHaveLength(1);
@@ -202,10 +200,17 @@ describe("store events · meta.json writes from outside the server", () => {
         ['"docId":"a.html"', '"docId":"b.html"', '"docId":"c.html"'],
         rewrite,
       );
-      await settle(400);
+      // A marker write queues behind the rewrite's reconcile: once its frame
+      // lands, no stray frame for a keep-doc can still be in flight.
+      await actUntilFrames(sse, "doc.meta", ['"docId":"other.html"'], () =>
+        metaWrite(ctx.workspace, "other.html", ["mark"]),
+      );
       sse.close();
 
-      const metas = sse.frames.filter((frame) => frame.event === "doc.meta");
+      // The marker write adds its own frame — count only the seeded docs.
+      const metas = sse.frames.filter(
+        (frame) => frame.event === "doc.meta" && !frame.data.includes('"docId":"other.html"'),
+      );
       expect(metas).toHaveLength(3);
       expect(storeFrames(sse, "doc.meta", "d.html")).toHaveLength(0);
       expect(storeFrames(sse, "doc.meta", "e.html")).toHaveLength(0);
@@ -230,7 +235,8 @@ describe("store events · hostile meta tables", () => {
       await sse.waitFor(1);
       const path = tablePath(ctx.workspace);
       writeFileSync(path, "{not json", "utf8");
-      await settle(500);
+      // Each recovery marker queues its reconcile behind the bad write's: the
+      // frame landing proves the corrupt table's verdict was already taken.
       await actUntilFrames(sse, "doc.meta", ['"docId":"m1.html"'], () => {
         writeFileSync(
           path,
@@ -239,7 +245,6 @@ describe("store events · hostile meta tables", () => {
         );
       });
       writeFileSync(path, `{"version":1,"docs":{}}${" ".repeat(5 * 1024 * 1024)}`, "utf8");
-      await settle(500);
       await actUntilFrames(sse, "doc.meta", ['"docId":"m2.html"'], () => {
         writeFileSync(
           path,
@@ -252,7 +257,6 @@ describe("store events · hostile meta tables", () => {
           "utf8",
         );
       });
-      await settle(400);
       sse.close();
 
       const metas = sse.frames.filter((frame) => frame.event === "doc.meta");
@@ -292,9 +296,9 @@ describe("store events · hostile meta tables", () => {
         });
         // The escaping symlink is a watcher event but never a read and never a frame.
         symlinkSync(join(outside, "meta.json"), path);
-        await settle(500);
-        // A sidecar write is the ordering marker: it queues after the reconcile
-        // without touching the poisoned meta path.
+        // A sidecar write is the ordering marker: it queues after the meta
+        // reconcile on the same serialized chain — its frame landing proves the
+        // symlink's verdict was already taken.
         await actUntilFrames(sse, "doc.annotations", ['"docId":"doc.html"'], () => {
           writeFileSync(
             sidecarPathOf(ctx.workspace, "doc.html"),
@@ -308,7 +312,6 @@ describe("store events · hostile meta tables", () => {
         await actUntilFrames(sse, "doc.meta", ['"docId":"restored.html"'], () => {
           writeFileSync(path, tableOf({ "restored.html": ["r"] }), "utf8");
         });
-        await settle(400);
         sse.close();
 
         const metas = sse.frames.filter((frame) => frame.event === "doc.meta");
@@ -341,7 +344,6 @@ describe("store events · sidecar annotation files", () => {
           "utf8",
         );
       });
-      await settle(400);
       sse.close();
 
       expect(storeFrames(sse, "doc.annotations", "doc.html")).toHaveLength(1);
@@ -372,7 +374,6 @@ describe("store events · sidecar annotation files", () => {
           "utf8",
         );
       });
-      await settle(400);
       sse.close();
 
       expect(storeFrames(sse, "doc.annotations", "doc.html")).toHaveLength(1);
@@ -389,10 +390,12 @@ describe("store events · other .hreader paths stay silent", () => {
         mkdirSync(join(ctx.workspace, ".hreader", dir), { recursive: true });
         writeFileSync(join(ctx.workspace, ".hreader", dir, "noise.json"), "{}", "utf8");
       }
+      // The meta write is the ordering marker: fs events keep write order and the
+      // noise paths fail isLibraryPath synchronously, so once this frame lands
+      // every earlier noise event has already been decided — leaked or not.
       await actUntilFrames(sse, "doc.meta", ['"docId":"doc.html"'], () =>
         metaWrite(ctx.workspace, "doc.html", ["mark"]),
       );
-      await settle(500);
       sse.close();
 
       expect(storeFrames(sse, "doc.annotations", "doc.html")).toHaveLength(0);

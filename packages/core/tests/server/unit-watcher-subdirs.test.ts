@@ -21,6 +21,7 @@ import {
 } from "../../src/server/watcher";
 import { nodeStyleDeps } from "../../src/style";
 import { disposeWatchers, watcherLike } from "./casts";
+import { mountLog, tapRing } from "./observe";
 
 type OnEvent = (event: string, name: string | undefined) => void;
 
@@ -247,25 +248,11 @@ describe("runtime · subdirectory event routing", () => {
   const ringOf = (): {
     ring: ReturnType<typeof createEventRing>;
     hub: ReturnType<typeof createHub>;
+    tap: ReturnType<typeof tapRing>;
   } => {
-    const ring = createEventRing(16);
-    return { ring, hub: createHub({ ring, heartbeatMs: 60_000 }) };
+    const tap = tapRing(createEventRing(16));
+    return { ring: tap.ring, hub: createHub({ ring: tap.ring, heartbeatMs: 60_000 }), tap };
   };
-
-  const waitFor = async (ready: () => boolean, budgetMs = 3000): Promise<void> => {
-    const deadline = Date.now() + budgetMs;
-    while (!ready() && Date.now() < deadline) {
-      await new Promise((resolve) => {
-        setTimeout(resolve, 10);
-      });
-    }
-  };
-
-  interface Mount {
-    readonly dir: string;
-    readonly options: WatchOptions;
-    readonly fire: OnEvent;
-  }
 
   /** Every mount fires every event: file watches name-filter themselves, so the
    *  directory watch receives the relative path and file watches the basename. */
@@ -275,25 +262,21 @@ describe("runtime · subdirectory event routing", () => {
     runtime: ReturnType<typeof createRuntime>;
     hub: ReturnType<typeof createHub>;
     ring: ReturnType<typeof createEventRing>;
-    mounts: Mount[];
+    tap: ReturnType<typeof tapRing>;
+    mounts: ReturnType<typeof mountLog>;
   } => {
-    const { ring, hub } = ringOf();
-    const mounts: Mount[] = [];
-    const watch: WatchFn = (dir, onEvent, options) => {
-      const mount: Mount = { dir, options, fire: onEvent };
-      mounts.push(mount);
-      return watcherLike();
-    };
+    const { ring, hub, tap } = ringOf();
+    const mounts = mountLog(watcherLike);
     const runtime = createRuntime(
       { workspace, docId: "doc.html", bodyMs: 200 },
       {
         patch: nodePatchDeps,
         style: nodeStyleDeps(workspace),
-        watch,
+        watch: mounts.watch,
       },
       hub,
     );
-    return { runtime, hub, ring, mounts };
+    return { runtime, hub, ring, tap, mounts };
   };
 
   it("should publish doc.changed — not library.changed — for the active doc inside a subdirectory", async () => {
@@ -301,17 +284,17 @@ describe("runtime · subdirectory event routing", () => {
     writeFileSync(join(workspace, "doc.html"), DOC, "utf8");
     mkdirSync(join(workspace, "sub"));
     writeFileSync(join(workspace, "sub", "inner.html"), DOC, "utf8");
-    const { runtime, hub, ring, mounts } = runtimeOf(workspace);
+    const { runtime, hub, ring, tap, mounts } = runtimeOf(workspace);
     try {
-      await waitFor(() => mounts.length >= 1);
+      await mounts.whenMounted((attached) => attached.length >= 1);
       await runtime.remember("sub/inner.html");
       writeFileSync(join(workspace, "sub", "inner.html"), `${DOC}\r\n<!-- external -->`, "utf8");
       // The recursive directory watch reports the workspace-relative name while the
       // file watch mounted during remember reports the basename — both must route
       // to doc.changed through the same realPath comparison.
-      for (const mount of mounts) mount.fire("change", join("sub", "inner.html"));
-      mounts.at(-1)?.fire("change", "inner.html");
-      await waitFor(() => ring.since(0).events.length > 0);
+      for (const mount of mounts.mounts) mount.emit("change", join("sub", "inner.html"));
+      mounts.mounts.at(-1)?.emit("change", "inner.html");
+      await tap.next((event) => event.type === "doc.changed");
       const events = ring.since(0).events;
       const types = events.map((event) => event.type);
       expect(types).toContain("doc.changed");
@@ -326,11 +309,11 @@ describe("runtime · subdirectory event routing", () => {
   it("should publish library.changed carrying the relative path for a nested file", async () => {
     const workspace = tmp("hr-libsub-ws-");
     writeFileSync(join(workspace, "doc.html"), DOC, "utf8");
-    const { runtime, hub, ring, mounts } = runtimeOf(workspace);
+    const { runtime, hub, ring, tap, mounts } = runtimeOf(workspace);
     try {
-      await waitFor(() => mounts.length >= 1);
-      for (const mount of mounts) mount.fire("add", join("sub", "deep", "new.html"));
-      await waitFor(() => ring.since(0).events.length > 0);
+      await mounts.whenMounted((attached) => attached.length >= 1);
+      for (const mount of mounts.mounts) mount.emit("add", join("sub", "deep", "new.html"));
+      await tap.next((event) => event.type === "library.changed");
       const events = ring.since(0).events;
       expect(events[0]?.type).toBe("library.changed");
       expect(events[0]?.payload["path"]).toBe("sub/deep/new.html");
@@ -345,12 +328,12 @@ describe("runtime · subdirectory event routing", () => {
     writeFileSync(join(workspace, "doc.html"), DOC, "utf8");
     mkdirSync(join(workspace, "sub"));
     writeFileSync(join(workspace, "sub", "inner.html"), DOC, "utf8");
-    const { runtime, hub, ring, mounts } = runtimeOf(workspace);
+    const { runtime, hub, ring, tap, mounts } = runtimeOf(workspace);
     try {
-      await waitFor(() => mounts.length >= 1);
+      await mounts.whenMounted((attached) => attached.length >= 1);
       await runtime.remember("sub/inner.html");
-      for (const mount of mounts) mount.fire("change", join("sub", "other.html"));
-      await waitFor(() => ring.since(0).events.length > 0);
+      for (const mount of mounts.mounts) mount.emit("change", join("sub", "other.html"));
+      await tap.next((event) => event.type === "library.changed");
       const events = ring.since(0).events;
       expect(events[0]?.type).toBe("library.changed");
       expect(events[0]?.payload["path"]).toBe("sub/other.html");
@@ -364,16 +347,18 @@ describe("runtime · subdirectory event routing", () => {
   it("should stay silent for events under .git and node_modules", async () => {
     const workspace = tmp("hr-internals-ws-");
     writeFileSync(join(workspace, "doc.html"), DOC, "utf8");
-    const { runtime, hub, ring, mounts } = runtimeOf(workspace);
+    const { runtime, hub, ring, tap, mounts } = runtimeOf(workspace);
     try {
-      await waitFor(() => mounts.length >= 1);
-      for (const mount of mounts) {
-        mount.fire("change", join(".git", "index"));
-        mount.fire("change", join("node_modules", "pkg", "index.js"));
-        mount.fire("change", join("sub", ".hreader", "state.json"));
-        mount.fire("change", "marker.html");
+      await mounts.whenMounted((attached) => attached.length >= 1);
+      // marker.html is fired last on the same tick: its frame publishes after
+      // every noise event's synchronous verdict — a leaked frame would land first.
+      for (const mount of mounts.mounts) {
+        mount.emit("change", join(".git", "index"));
+        mount.emit("change", join("node_modules", "pkg", "index.js"));
+        mount.emit("change", join("sub", ".hreader", "state.json"));
+        mount.emit("change", "marker.html");
       }
-      await waitFor(() => ring.since(0).events.length > 0);
+      await tap.next((event) => event.type === "library.changed");
       const events = ring.since(0).events;
       expect(events.map((event) => event.type)).toEqual(["library.changed"]);
       expect(events[0]?.payload["path"]).toBe("marker.html");
@@ -386,14 +371,14 @@ describe("runtime · subdirectory event routing", () => {
   it("should stay silent for an event path escaping the workspace root", async () => {
     const workspace = tmp("hr-escape-ws-");
     writeFileSync(join(workspace, "doc.html"), DOC, "utf8");
-    const { runtime, hub, ring, mounts } = runtimeOf(workspace);
+    const { runtime, hub, ring, tap, mounts } = runtimeOf(workspace);
     try {
-      await waitFor(() => mounts.length >= 1);
-      for (const mount of mounts) {
-        mount.fire("change", join("..", "escape.html"));
-        mount.fire("change", "marker.html");
+      await mounts.whenMounted((attached) => attached.length >= 1);
+      for (const mount of mounts.mounts) {
+        mount.emit("change", join("..", "escape.html"));
+        mount.emit("change", "marker.html");
       }
-      await waitFor(() => ring.since(0).events.length > 0);
+      await tap.next((event) => event.type === "library.changed");
       const events = ring.since(0).events;
       expect(events.map((event) => event.type)).toEqual(["library.changed"]);
       expect(events[0]?.payload["path"]).toBe("marker.html");
@@ -408,21 +393,27 @@ describe("runtime · subdirectory event routing", () => {
     writeFileSync(join(workspace, "doc.html"), DOC, "utf8");
     mkdirSync(join(workspace, "node_modules", "pkg"), { recursive: true });
     writeFileSync(join(workspace, "node_modules", "pkg", "doc.html"), DOC, "utf8");
-    const { runtime, hub, ring, mounts } = runtimeOf(workspace);
+    const { runtime, hub, ring, tap, mounts } = runtimeOf(workspace);
     try {
-      await waitFor(() => mounts.length >= 1);
+      await mounts.whenMounted((attached) => attached.length >= 1);
       await runtime.remember(join("node_modules", "pkg", "doc.html"));
       writeFileSync(
         join(workspace, "node_modules", "pkg", "doc.html"),
         `${DOC}\r\n<!-- external -->`,
         "utf8",
       );
-      // The file watch mounted during remember is the newest mount; its basename
-      // event must route to doc.changed even though the path carries an internal
-      // segment (internal filtering only applies to the library listing, not to
-      // the realPath comparison for the active document).
-      mounts.at(-1)?.fire("change", "doc.html");
-      await waitFor(() => ring.since(0).events.length > 0);
+      // The file watch mounted during remember covers the doc's directory; its
+      // basename event must route to doc.changed even though the path carries an
+      // internal segment (internal filtering only applies to the library listing,
+      // not to the realPath comparison for the active document). Emit on that
+      // mount specifically: firing the basename on the root mount would produce
+      // a library.changed for a different relative path instead.
+      const docMount = mounts.mounts.find(
+        (mount) => mount.dir === join(workspace, "node_modules", "pkg"),
+      );
+      expect(docMount).toBeDefined();
+      docMount?.emit("change", "doc.html");
+      await tap.next((event) => event.type === "doc.changed");
       const events = ring.since(0).events;
       const types = events.map((event) => event.type);
       expect(types).toContain("doc.changed");
@@ -440,14 +431,14 @@ describe("runtime · subdirectory event routing", () => {
     const linkRoot = tmp("hr-linksub-root-");
     const linkWs = join(linkRoot, "ws-link");
     symlinkSync(realWs, linkWs);
-    const { runtime, hub, ring, mounts } = runtimeOf(linkWs);
+    const { runtime, hub, ring, tap, mounts } = runtimeOf(linkWs);
     try {
-      await waitFor(() => mounts.length >= 1);
+      await mounts.whenMounted((attached) => attached.length >= 1);
       await runtime.remember("sub/inner.html");
       writeFileSync(join(realWs, "sub", "inner.html"), `${DOC}\r\n<!-- external -->`, "utf8");
-      for (const mount of mounts) mount.fire("change", join("sub", "inner.html"));
-      mounts.at(-1)?.fire("change", "inner.html");
-      await waitFor(() => ring.since(0).events.length > 0);
+      for (const mount of mounts.mounts) mount.emit("change", join("sub", "inner.html"));
+      mounts.mounts.at(-1)?.emit("change", "inner.html");
+      await tap.next((event) => event.type === "doc.changed");
       const events = ring.since(0).events;
       const types = events.map((event) => event.type);
       expect(types).toContain("doc.changed");
