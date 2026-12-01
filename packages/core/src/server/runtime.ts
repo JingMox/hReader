@@ -121,6 +121,7 @@ const watchOf = (
   hub: Hub,
   state: Watched,
   workspace: string,
+  diagnose: ((message: string) => void) | undefined,
 ): { readonly watcher: Watcher; readonly stores: StoreWatch } => {
   // Event paths must share realPath's accounting: when the workspace contains symlinks (macOS /var→/private/var,
   // a symlinked home dir), an event path joined on the unresolved prefix never equals active.realPath — the active document's
@@ -172,7 +173,14 @@ const watchOf = (
       },
     );
   };
-  const watcher = createWatcher({ onFileChange, fs: deps.patch.fs }, deps.watch);
+  const watcher = createWatcher(
+    {
+      onFileChange,
+      fs: deps.patch.fs,
+      ...(diagnose === undefined ? {} : { diagnose }),
+    },
+    deps.watch,
+  );
   // The workspace mount is unconditional: a store table that never resolves (a hung
   // fs read, a wedged device) must not hold the library watch hostage — doc.changed
   // and library.changed route around the store chain entirely.
@@ -465,6 +473,8 @@ export const createRuntime = (
     readonly home?: string;
     /** The thumbnail renderer (`ServerOptions.thumb` passed through verbatim): unset = the thumb route answers the no-Chrome error body. */
     readonly thumb?: ThumbRender;
+    /** Server diagnostics outlet (`ServerOptions.diagnose` passed through): watcher-level findings like a truncated ready-reconcile report through it. */
+    readonly diagnose?: (message: string) => void;
   },
   deps: RuntimeDeps,
   hub: Hub,
@@ -486,7 +496,7 @@ export const createRuntime = (
     // Same lifetime rule for annotate tokens: injected clock, per-runtime book.
     annotateTokens: createAnnotateTokenBook(deps.patch.clock),
   };
-  const { watcher, stores } = watchOf(deps, hub, state, options.workspace);
+  const { watcher, stores } = watchOf(deps, hub, state, options.workspace, options.diagnose);
   // The served document gets a file-level watch at startup, not at first HTTP touch: inside the mount→ready blind window,
   // the event source sees no writes (the initial scan counts window contents as existing state), and under load ready can take tens of seconds —
   // writes inside the blind window have only reconcile as backstop, converging too late. A startup mount narrows the blind window to the

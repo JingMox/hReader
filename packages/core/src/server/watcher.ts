@@ -57,6 +57,10 @@ interface WatcherInput {
   readonly fs?: FileSystem;
   /** Directory listing for the ready-reconcile walk — injected in tests for the failure paths; defaults to the fs port when present. */
   readonly listDir?: (dir: string) => Promise<readonly WalkEntry[]>;
+  /** Entry budget for one ready-reconcile walk — tests inject a small number so the truncation path is covered without walking 50k entries. */
+  readonly reconcileMaxEntries?: number;
+  /** Server diagnostics outlet — the same channel bind/daemon diagnostics use. */
+  readonly diagnose?: (message: string) => void;
 }
 
 /** The handle only needs to be closable: chokidar's `close()` returns a Promise, an injected `fs.watch` substitute returns void — both satisfy.
@@ -178,7 +182,7 @@ const ignoredPath = (dir: string, path: string, isDirectory: boolean): boolean =
  * The `error` event has no up-propagation channel: a watch failure just means "no more change reports" —
  * an empty handler avoids EventEmitter crashing the process on an unlistened error.
  */
-const chokidarWatch: WatchFn = (dir, onEvent, options) => {
+export const chokidarWatch: WatchFn = (dir, onEvent, options) => {
   const ignored: MatchFunction = (path, stats) =>
     ignoredPath(dir, path, stats === undefined || stats.isDirectory());
   const watcher = watch(dir, {
@@ -271,6 +275,8 @@ const reconcileMount = async (
   emit: (event: string, name: string | undefined) => void,
   listDir: (dir: string) => Promise<readonly WalkEntry[]>,
   isLive: () => boolean,
+  maxEntries: number,
+  diagnose: ((message: string) => void) | undefined,
 ): Promise<void> => {
   try {
     const watched = new Set(reconcile.watchedDirs());
@@ -281,6 +287,7 @@ const reconcileMount = async (
     const contents = new Map<string, string[]>();
     const queue: string[] = [dir];
     let visited = 0;
+    let truncatedAt: string | undefined;
     while (isLive()) {
       const current = queue.pop();
       if (current === undefined) break;
@@ -295,7 +302,10 @@ const reconcileMount = async (
       const files: string[] = [];
       for (const entry of entries) {
         visited += 1;
-        if (visited > RECONCILE_MAX_ENTRIES) break;
+        if (visited > maxEntries) {
+          truncatedAt = current;
+          break;
+        }
         const abs = join(current, entry.name);
         const isDir = entry.isDirectory();
         // A symlinked dir lists isDirectory() false — it is a leaf, never descended.
@@ -304,7 +314,17 @@ const reconcileMount = async (
         else files.push(abs);
       }
       contents.set(current, files);
-      if (visited > RECONCILE_MAX_ENTRIES) break;
+      if (visited > maxEntries) break;
+    }
+    if (truncatedAt !== undefined) {
+      // One diagnostic, workspace-relative and bounded: the cap hit means some subtree past
+      // this dir never entered the walk — its discovered attaches still landed, deeper ones did not.
+      const shown = relative(dir, truncatedAt) || ".";
+      diagnose?.(
+        `watch: 就绪巡检在 ${shown.length > 160 ? `${shown.slice(0, 157)}...` : shown} 下达到 ${String(
+          maxEntries,
+        )} 条目上限，更深的子树未纳入监视`,
+      );
     }
     if (!isLive()) return;
     for (const missed of missedDirs) {
@@ -385,7 +405,15 @@ export const createWatcher = (input: WatcherInput, watchFn: WatchFn = chokidarWa
       ) {
         handle.ready(() => {
           if (closed || !watchers.has(key)) return;
-          void reconcileMount(dir, reconcile, onEvent, listDir, () => watchers.has(key));
+          void reconcileMount(
+            dir,
+            reconcile,
+            onEvent,
+            listDir,
+            () => watchers.has(key),
+            input.reconcileMaxEntries ?? RECONCILE_MAX_ENTRIES,
+            input.diagnose,
+          );
         });
       }
     },

@@ -239,6 +239,7 @@ const assemble = (options: ServerOptions, deps: ServerDeps): Assembled => {
       appDir: options.appDir ?? "",
       home: options.home,
       ...(options.thumb === undefined ? {} : { thumb: options.thumb }),
+      ...(options.diagnose === undefined ? {} : { diagnose: options.diagnose }),
     },
     {
       patch: deps.patch,
