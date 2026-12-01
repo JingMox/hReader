@@ -33,11 +33,18 @@ export const decodeCssEscapes = (value: string): string =>
 /**
  * Fail-closed bounds for the scrub: a stylesheet larger than 5 MB or producing
  * more than 50 000 tokens is not tokenized — the caller drops the element.
+ * Callers may pass a smaller pair so the boundary check costs bytes, not
+ * megabytes — the defaults are the production contract.
  */
-const CSS_SCRUB_LIMITS = {
+interface ScrubLimits {
+  readonly maxBytes: number;
+  readonly maxTokens: number;
+}
+
+const CSS_SCRUB_LIMITS: ScrubLimits = {
   maxBytes: 5_000_000,
   maxTokens: 50_000,
-} as const;
+};
 
 /** CSS whitespace (U+000B vertical tab is intentionally not included). */
 const WHITESPACE = /[ \t\n\r\f]/u;
@@ -212,14 +219,14 @@ const SINGLE_CHAR_TOKENS: Readonly<Record<string, TokenKind | undefined>> = {
   ")": "closeParen",
 };
 
-const tokenize = (text: string): CssToken[] | undefined => {
+const tokenize = (text: string, limits: ScrubLimits): CssToken[] | undefined => {
   const tokens: CssToken[] = [];
   let cursor = 0;
   for (;;) {
     const start = cursor;
     const char = text.charAt(cursor);
     if (char === "") break;
-    if (tokens.length >= CSS_SCRUB_LIMITS.maxTokens) return undefined;
+    if (tokens.length >= limits.maxTokens) return undefined;
     let kind: TokenKind;
     let valueStart = start;
     if (isWhitespace(char)) {
@@ -427,9 +434,12 @@ const importTarget = (
  * removed constructs. Returns undefined when the bounds are exceeded — the
  * caller drops the host element/attribute (fail closed).
  */
-export const scrubCss = (text: string): string | undefined => {
-  if (text.length > CSS_SCRUB_LIMITS.maxBytes) return undefined;
-  const tokens = tokenize(text);
+export const scrubCss = (
+  text: string,
+  limits: ScrubLimits = CSS_SCRUB_LIMITS,
+): string | undefined => {
+  if (text.length > limits.maxBytes) return undefined;
+  const tokens = tokenize(text, limits);
   if (tokens === undefined) return undefined;
 
   const out: string[] = [];
