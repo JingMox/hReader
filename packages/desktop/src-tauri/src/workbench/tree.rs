@@ -958,6 +958,31 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// A directory literally named `assets:<path>` is legal on Unix
+    /// filesystems (Windows forbids `:` in names, so this is unix-gated). The
+    /// scanner must emit it as an ordinary directory keyed by its real path so
+    /// the webview can keep it apart from a page's asset-expansion state.
+    #[cfg(unix)]
+    #[test]
+    fn dir_named_like_asset_state_key_scans_normally() {
+        let dir = temp_ws("assets-colon");
+        fs::create_dir_all(dir.join("assets:note.html")).expect("colon dir");
+        fs::write(dir.join("assets:note.html/inside.txt"), "x").expect("inside");
+        write(&dir.join("note.html"));
+        write(&dir.join("b.html"));
+
+        let tree = scan_workspace_tree(&dir);
+        assert_eq!(
+            tree_names(&tree),
+            vec!["assets:note.html", "b.html", "note.html"]
+        );
+        let named = &tree[0];
+        assert_eq!(named.kind, TreeEntryKind::Dir);
+        assert_eq!(named.path, "assets:note.html");
+        assert_eq!(named.children.len(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     /// A symlinked `.html` file is a leaf too — it must not appear as an
     /// openable document (the watcher would not follow it either).
     #[cfg(unix)]

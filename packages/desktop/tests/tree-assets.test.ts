@@ -138,6 +138,53 @@ describe("asset folding marker", () => {
     expect(p.querySelector('[data-hrd-file="plain.html"]')).toBeNull();
     s.dispose();
   });
+
+  it("should keep a real dir named like the asset key from sharing expansion state", () => {
+    const s = createSandbox({
+      ctx: {
+        files: ["note.html", "b.html"],
+        tree: [
+          {
+            name: "note.html",
+            path: "note.html",
+            kind: "file",
+            assets: [
+              { name: "a.css", path: "note_files/a.css", kind: "file", hidden: true },
+            ],
+          },
+          { name: "b.html", path: "b.html", kind: "file" },
+          {
+            name: "assets:note.html",
+            path: "assets:note.html",
+            kind: "dir",
+            children: [
+              {
+                name: "x.txt",
+                path: "assets:note.html/x.txt",
+                kind: "file",
+                hidden: true,
+              },
+            ],
+          },
+        ],
+      },
+    });
+    s.hrd.renderFilesPanel("");
+    // Unix filesystems allow a directory literally named "assets:note.html";
+    // its expansion key is its plain path, so the asset toggle key must carry
+    // a byte no real file name can contain.
+    (mustGet(s.document, '[data-hrd-dir="assets:note.html"]') as HTMLElement).click();
+    expect(s.hrd.state.expandedDirs.has("assets:note.html")).toBe(true);
+    expect(s.hrd.state.expandedDirs.has("\u0000assets:note.html")).toBe(false);
+    const assetsGroup = mustGet(s.document, '[data-hrd-assets="note.html"]').closest(
+      ".hrd-tree-group",
+    );
+    expect(assetsGroup?.querySelector(".hrd-tree-children.collapsed")).not.toBeNull();
+    (mustGet(s.document, '[data-hrd-assets="note.html"]') as HTMLElement).click();
+    expect(s.hrd.state.expandedDirs.has("\u0000assets:note.html")).toBe(true);
+    expect(s.hrd.state.expandedDirs.has("assets:note.html")).toBe(true);
+    s.dispose();
+  });
 });
 
 describe("page-folder entries", () => {
