@@ -79,7 +79,7 @@ const assertResolvableOf = (document: PDFDocument, dict: PDFDict): void => {
       current = resolved;
     }
     if (depth <= 0) return;
-    // Stryker disable next-line ConditionalExpression: the seen check is only a cycle short-circuit — without it the depth bound still terminates the walk and re-entered containers re-resolve the same references to identical verdicts.
+    // Stryker disable next-line ConditionalExpression: the disable has to name both arms of one line. `false` removes the visit-once short-circuit — the depth bound still terminates the walk and re-entered containers re-resolve the same references to identical verdicts, so the arm is equivalent. `true` never descends into a container — the dangling-reference tests kill it — but a next-line mutator list cannot split the two arms of one expression.
     if (seen.has(current)) return;
     if (current instanceof PDFDict) {
       // Stryker disable next-line CallExpression: the seen set only short-circuits cycles — the depth bound alone still terminates the walk and every reference is still resolved-or-thrown.
@@ -208,10 +208,10 @@ export const sanitizePdfLinks = async (bytes: Uint8Array): Promise<Uint8Array> =
         }
         kept.push(entry);
       }
-      // Stryker disable next-line ConditionalExpression: an always-true rewrite of /Annots with identical contents still only reaches save() when a drop occurred — the returned bytes are unchanged.
-      if (kept.length !== annots.size()) {
-        page.node.set(ANNOTS, document.context.obj(kept));
-      }
+      // Pages whose /Annots is rewritten to identical contents are harmless:
+      // the kept array holds the same entries, and with zero drops the original
+      // bytes are returned before save() anyway — so no length check is needed.
+      page.node.set(ANNOTS, document.context.obj(kept));
     }
     if (removed === 0) return bytes;
     return await document.save();
