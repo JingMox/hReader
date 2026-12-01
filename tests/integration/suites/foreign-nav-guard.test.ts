@@ -128,6 +128,9 @@ describe.skipIf(skip !== undefined)("foreign-nav-guard", () => {
    * init script: it runs before any page or iframe script on every new
    * document, so parse-time postMessages and early load events can never
    * outrun the listeners (a post-navigate eval can, under load).
+   * `__loads` counts only loads committed under a doc URL — the iframe's
+   * initial about:blank load (src still null) is skipped, so the doc mount
+   * is always load 1 and every doc-driven navigation adds exactly one.
    */
   const COLLECTOR_SOURCE = `(() => {
     window.__pp = [];
@@ -141,7 +144,7 @@ describe.skipIf(skip !== undefined)("foreign-nav-guard", () => {
       const f = document.querySelector('#hr-foreign-frame');
       if (f && !f.__hrLc) {
         f.__hrLc = true;
-        f.addEventListener('load', () => { window.__loads += 1; });
+        f.addEventListener('load', () => { if (f.getAttribute('src')) window.__loads += 1; });
       }
     };
     new MutationObserver(attach).observe(document, { childList: true, subtree: true });
@@ -280,8 +283,9 @@ describe.skipIf(skip !== undefined)("foreign-nav-guard", () => {
       `src must not be rewritten with network on, got ${src}`,
     );
     // The landing is a 401 dead page (opaque initiator, no session cookie):
-    // the beacon can never fire.
-    await new Promise((resolve) => setTimeout(resolve, 800));
+    // the beacon can never fire. Its load event already ran — a postMessage
+    // from a live landing would have been queued to the parent ahead of that
+    // same load, so by __loads >= 2 the beacon either arrived or never will.
     assertEq(
       (await msgs()).filter((m) => m === "landed").length,
       0,
@@ -293,8 +297,10 @@ describe.skipIf(skip !== undefined)("foreign-nav-guard", () => {
     const before = ext.hits.length;
     await page.navigate(urlOf("nav-meta-xo.html"));
     await waitFrame();
-    // Give refresh + the vetoed nav a window to fire; hits staying at 0 is the proof.
-    await new Promise((resolve) => setTimeout(resolve, 2500));
+    // The veto's observable arrival is the blocked notice itself (network
+    // off): once it shows, the attempted nav is over — hits staying at 0 is
+    // the proof the request never left.
+    await waitBlocked();
     assertEq(
       ext.hits.length - before,
       0,
@@ -325,7 +331,14 @@ describe.skipIf(skip !== undefined)("foreign-nav-guard", () => {
   test("should never fire a same-origin meta refresh when scripts are off", async () => {
     await page.navigate(urlOf("nav-meta-so.html"));
     await waitFrame();
-    await new Promise((resolve) => setTimeout(resolve, 2500));
+    // The document's own load is the bound for "nothing happened": a meta
+    // refresh is a parse-time construct — under scripts-off Chrome never
+    // schedules it, so once the document loaded there is no pending trigger
+    // left. A refresh that did fire would already have produced a second
+    // load or a veto notice.
+    const loaded = await page.wait(`window.__loads >= 1`, 20_000);
+    assert(loaded === true, "the meta-refresh document never fired its load event");
+    assertEq(await loadCount(), 1, "a self-nav load fired under scripts-off");
     assertEq(
       (await msgs()).filter((m) => m === "landed").length,
       0,
@@ -338,7 +351,12 @@ describe.skipIf(skip !== undefined)("foreign-nav-guard", () => {
     await page.navigate(urlOf("nav-loc-early.html"));
     await waitFrame();
     await waitMsg("probe:assigned");
-    await new Promise((resolve) => setTimeout(resolve, 800));
+    // The superseding navigation's landing emits the (single) frame load —
+    // the observable bound for "the dead page committed". A postMessage from
+    // a live landing would be queued to the parent ahead of that same load,
+    // so once it fires the beacon either arrived or never will.
+    const landed = await page.wait(`window.__loads >= 1`, 20_000);
+    assert(landed === true, "the superseding landing never emitted a frame load");
     // Known gap: the commit that supersedes the initial load emits no second
     // load, so the credit gate counts it as ours. But the landing is a
     // credentialless 401 — the beacon cannot fire, and the shell-side src
