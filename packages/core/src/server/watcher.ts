@@ -15,7 +15,7 @@ export const DEBOUNCE_MS = 100;
 /** Bound on one ready-reconcile's entry walk: a doc library is human-scale, so a pathological
  *  tree past this cap keeps its already-found attach set but stops walking — the source's own
  *  recursion still covers the subtree from every attached dir downward. */
-export const RECONCILE_MAX_ENTRIES = 50_000;
+const RECONCILE_MAX_ENTRIES = 50_000;
 
 /** Blind-window reconcile heartbeat: between mount and ready the event source sees no writes; reconcile watched files on a fixed interval
  *  (sha dedup is downstream); stops on the first real event or on ready. Ready can take tens of seconds

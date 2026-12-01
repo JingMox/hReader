@@ -19,6 +19,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { chokidarWatch, type WatchFn } from "../../src/server/watcher";
 import {
   actUntilLibraryFrame,
   cookieOf,
@@ -34,6 +35,41 @@ const settle = async (ms: number): Promise<void> =>
   new Promise((resolve) => {
     setTimeout(resolve, ms);
   });
+
+/**
+ * Wraps the real chokidar source so a test can wait for the observable "initial
+ * scan finished" edge instead of racing `ready` into LIBRARY_WAIT_MS. `readyOf`
+ * resolves when the recursive mount's own ready fires — the product's reconcile
+ * registration stacks as a second once-listener on the same event.
+ */
+const watching = (): {
+  readonly watch: WatchFn;
+  readonly readyOf: (dir: string) => Promise<void>;
+} => {
+  const readied = new Map<string, Promise<void>>();
+  const watch: WatchFn = (dir, onEvent, options) => {
+    const handle = chokidarWatch(dir, onEvent, options);
+    if (options.recursive) {
+      readied.set(
+        dir,
+        new Promise<void>((resolve) => {
+          handle.ready?.(() => {
+            resolve();
+          });
+        }),
+      );
+    }
+    return handle;
+  };
+  return {
+    watch,
+    readyOf: async (dir) => {
+      const ready = readied.get(dir);
+      if (ready === undefined) throw new Error(`no recursive mount recorded for ${dir}`);
+      await ready;
+    },
+  };
+};
 
 const subSeed = (workspace: string): void => {
   defaultSeed(workspace);
@@ -138,39 +174,49 @@ describe("watcher · subdirectory writes broadcast library.changed", () => {
   });
 
   it("should broadcast library.changed when a new folder is created in a subdirectory and a file written into it", async () => {
-    await withServer(async (ctx) => {
-      const sse = openSse(ctx.port, "/api/events", { Cookie: cookieOf(ctx.token) });
-      await sse.waitFor(1);
-      const fresh = join(ctx.workspace, "sub", "fresh");
-      const frame = await actUntilLibraryFrame(sse, "sub/fresh/x.html", () => {
-        // A lost addDir leaves the folder unwatched; the ready-reconcile reattaches
-        // it and replays its contents — a retry is a plain re-create, never a delete.
-        mkdirSync(fresh, { recursive: true });
-        writeFileSync(join(fresh, "x.html"), DOC, "utf8");
-      });
-      sse.close();
+    const source = watching();
+    await withServer(
+      async (ctx) => {
+        const sse = openSse(ctx.port, "/api/events", { Cookie: cookieOf(ctx.token) });
+        await sse.waitFor(1);
+        // The folder is created after the mount's own ready, so its addDir is a
+        // plain observable event — no dependence on how long the initial scan took.
+        await source.readyOf(ctx.workspace);
+        const fresh = join(ctx.workspace, "sub", "fresh");
+        const frame = await actUntilLibraryFrame(sse, "sub/fresh/x.html", () => {
+          mkdirSync(fresh, { recursive: true });
+          writeFileSync(join(fresh, "x.html"), DOC, "utf8");
+        });
+        sse.close();
 
-      expect(frame.data).toContain('"path":"sub/fresh/x.html"');
-    }, subSeed);
+        expect(frame.data).toContain('"path":"sub/fresh/x.html"');
+      },
+      subSeed,
+      { watch: source.watch },
+    );
   });
 
   it("should broadcast library.changed for files under directories containing CJK, emoji, and spaces", async () => {
-    await withServer(async (ctx) => {
-      const sse = openSse(ctx.port, "/api/events", { Cookie: cookieOf(ctx.token) });
-      await sse.waitFor(1);
-      const names = ["笔记 目录", "emoji 🗂", "with space"];
-      for (const name of names) {
-        const dir = join(ctx.workspace, name);
-        const frame = await actUntilLibraryFrame(sse, `${name}/x.html`, () => {
-          // Re-create on retry: the ready-reconcile reattaches a folder whose
-          // addDir was lost and replays the file inside it.
-          mkdirSync(dir, { recursive: true });
-          writeFileSync(join(dir, "x.html"), DOC, "utf8");
-        });
-        expect(frame.data).toContain(`"path":"${name}/x.html"`);
-      }
-      sse.close();
-    });
+    const source = watching();
+    await withServer(
+      async (ctx) => {
+        const sse = openSse(ctx.port, "/api/events", { Cookie: cookieOf(ctx.token) });
+        await sse.waitFor(1);
+        await source.readyOf(ctx.workspace);
+        const names = ["笔记 目录", "emoji 🗂", "with space"];
+        for (const name of names) {
+          const dir = join(ctx.workspace, name);
+          const frame = await actUntilLibraryFrame(sse, `${name}/x.html`, () => {
+            mkdirSync(dir, { recursive: true });
+            writeFileSync(join(dir, "x.html"), DOC, "utf8");
+          });
+          expect(frame.data).toContain(`"path":"${name}/x.html"`);
+        }
+        sse.close();
+      },
+      undefined,
+      { watch: source.watch },
+    );
   });
 
   it("should publish doc.changed — not library.changed — when the opened subdirectory doc is edited externally", async () => {
@@ -300,36 +346,40 @@ describe("watcher · internals and temp names stay silent", () => {
   });
 
   it("should stay silent for atomic temp names inside subdirectories but still report their real neighbors", async () => {
-    await withServer(async (ctx) => {
-      const sse = openSse(ctx.port, "/api/events", { Cookie: cookieOf(ctx.token) });
-      await sse.waitFor(1);
-      writeFileSync(join(ctx.workspace, "sub", "doc.html.7654321"), DOC, "utf8");
-      writeFileSync(join(ctx.workspace, "sub", ".hr-tmp.7.abcdef.doc.html"), DOC, "utf8");
-      // A temp-shaped *directory* name does not make its contents noise: the residue
-      // rule only applies to leaf file names, like atomic.ts's own convention.
-      const drafts = join(ctx.workspace, "sub", "drafts.202410");
-      const control = await actUntilLibraryFrame(sse, "sub/drafts.202410/f.html", () => {
-        // Re-create on retry: the ready-reconcile reattaches a folder whose
-        // addDir was lost and replays the file inside it.
-        mkdirSync(drafts, { recursive: true });
-        writeFileSync(join(drafts, "f.html"), DOC, "utf8");
-      });
-      expect(control.data).toContain('"path":"sub/drafts.202410/f.html"');
-      // The sentinel shares the temp files' directory and is written last: fs
-      // events for one watched directory keep write order, so a temp name that
-      // slipped the residue filter would have published before this frame —
-      // asserting here needs no grace window.
-      const sentinel = await actUntilLibraryFrame(sse, "sub/sentinel.html", () => {
-        writeFileSync(join(ctx.workspace, "sub", "sentinel.html"), DOC, "utf8");
-      });
-      expect(sentinel.data).toContain('"path":"sub/sentinel.html"');
-      sse.close();
+    const source = watching();
+    await withServer(
+      async (ctx) => {
+        const sse = openSse(ctx.port, "/api/events", { Cookie: cookieOf(ctx.token) });
+        await sse.waitFor(1);
+        await source.readyOf(ctx.workspace);
+        writeFileSync(join(ctx.workspace, "sub", "doc.html.7654321"), DOC, "utf8");
+        writeFileSync(join(ctx.workspace, "sub", ".hr-tmp.7.abcdef.doc.html"), DOC, "utf8");
+        // A temp-shaped *directory* name does not make its contents noise: the residue
+        // rule only applies to leaf file names, like atomic.ts's own convention.
+        const drafts = join(ctx.workspace, "sub", "drafts.202410");
+        const control = await actUntilLibraryFrame(sse, "sub/drafts.202410/f.html", () => {
+          mkdirSync(drafts, { recursive: true });
+          writeFileSync(join(drafts, "f.html"), DOC, "utf8");
+        });
+        expect(control.data).toContain('"path":"sub/drafts.202410/f.html"');
+        // The sentinel shares the temp files' directory and is written last: fs
+        // events for one watched directory keep write order, so a temp name that
+        // slipped the residue filter would have published before this frame —
+        // asserting here needs no grace window.
+        const sentinel = await actUntilLibraryFrame(sse, "sub/sentinel.html", () => {
+          writeFileSync(join(ctx.workspace, "sub", "sentinel.html"), DOC, "utf8");
+        });
+        expect(sentinel.data).toContain('"path":"sub/sentinel.html"');
+        sse.close();
 
-      const leaked = sse.frames.filter(
-        (frame) => frame.data.includes(".hr-tmp") || frame.data.includes("doc.html.7654321"),
-      );
-      expect(leaked).toEqual([]);
-    }, subSeed);
+        const leaked = sse.frames.filter(
+          (frame) => frame.data.includes(".hr-tmp") || frame.data.includes("doc.html.7654321"),
+        );
+        expect(leaked).toEqual([]);
+      },
+      subSeed,
+      { watch: source.watch },
+    );
   });
 });
 
