@@ -1,4 +1,4 @@
-// 这层管：把 (workspace, file) 解析成工作区内的真实路径（词法 + realpath 双重校验）；不读写内容。
+// This layer: resolving (workspace, file) into a real path inside the workspace (lexical + realpath double validation); doesn't read or write content.
 
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
@@ -7,35 +7,35 @@ import { sha1Hex } from "./digest";
 import { codeOf, failureOf } from "./errors";
 import type { FileStat, FileSystem } from "./ports";
 
-/** hreader 自己的存储根：history / locks 都在里面，且本身不可被 patch。 */
+/** hreader's own storage root: history / locks live inside, and it itself can't be patched. */
 const STORE_DIR = ".hreader";
 
 export interface ResolvedTarget {
-  /** 已解引用符号链接的路径；后续读写都用它。 */
+  /** The symlink-dereferenced path; all subsequent reads and writes use it. */
   readonly realPath: string;
-  /** 相对 workspace 的正斜杠路径：history 目录名与锁文件名都由它派生。 */
+  /** Forward-slash path relative to workspace: both history directory names and lock file names derive from it. */
   readonly relative: string;
-  /** workspace 的真实路径：原子写每次落盘前都要拿它复核父目录。 */
+  /** The workspace's real path: atomic writes re-check the parent directory against it before every landing. */
   readonly workspace: string;
   readonly storeDir: string;
-  /** 该文件的锁文件路径：编排层用它加锁，锁的粒度是"一个文件"。 */
+  /** This file's lock-file path: the orchestration layer locks on it; lock granularity is "one file". */
   readonly lockPath: string;
 }
 
 const outside = (reason: string, file: string): HrError =>
   new HrError("path_outside_workspace", `${reason}：${file}`);
 
-/** 边界判定是纯字符串运算：只认"严格在 base 之下"，base 自身不算。 */
+/** The boundary check is pure string arithmetic: only "strictly under base" counts; base itself doesn't. */
 export const isInside = (base: string, candidate: string): boolean => {
   const rel = relative(base, candidate);
   return rel.length > 0 && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 };
 
-/** 目录复核要放行"就是 workspace 本身"（直接放在根下的文件，其父目录等于 workspace）。 */
+/** Directory re-check must allow "is the workspace itself" (a file directly at root has a parent equal to workspace). */
 export const isInsideOrSelf = (base: string, candidate: string): boolean =>
   candidate === base || isInside(base, candidate);
 
-/** 任一 fs 调用失败都要落成冻结错误码：同一个 catch 只留一份，测试盖住它就是盖住全部调用点。 */
+/** Any fs-call failure lands on a frozen error code: keeping it in one catch means the test covering it covers every call site. */
 const callOf = async <T>(action: string, path: string, op: () => Promise<T>): Promise<T> => {
   try {
     return await op();
@@ -58,19 +58,19 @@ const storeErrorOf = (relativePath: string, file: string): HrError | undefined =
 };
 
 /**
- * 两道校验各管一类逃逸：词法拦 `..`/绝对路径（文件不存在也要拦得住），
- * realpath 拦"父目录是指向 workspace 外的符号链接"（词法看不出来）。
- * 这里只是第一道；写盘前的两道复核在 `atomic.ts`。
+ * The two validations each stop one class of escape: lexical stops `..`/absolute paths (must hold even when
+ * the file doesn't exist), realpath stops "parent directory is a symlink pointing outside the workspace"
+ * (lexically invisible). This is only the first pass; the two re-checks before landing are in `atomic.ts`.
  *
- * `file` 也是 `serve` 的 docId、`/api/doc/:docId/*` 的路径参数：这里的三条就是它全部的合法面
- * （不是 workspace 绝对路径、不靠 `..` 逃跑、不进 `.hreader/**`），平铺目录里的 `a.html` 属于合法，
- * 不要求"至少两级目录"。
+ * `file` is also `serve`'s docId, the path parameter of `/api/doc/:docId/*`: these three rules are its
+ * entire legal surface (not a workspace absolute path, no `..` escape, not inside `.hreader/**`); `a.html`
+ * in a flat directory is legal — "at least two directory levels" isn't required.
  */
 export const resolveTarget = async (
   input: { readonly workspace: string; readonly file: string },
   fsApi: FileSystem,
 ): Promise<ResolvedTarget> => {
-  // NUL 永远过不了任何 fs 调用（ERR_INVALID_ARG_VALUE 不是 HrError，会兜底成 500）：
+  // NUL never passes any fs call anyway (ERR_INVALID_ARG_VALUE isn't an HrError and would fall through to 500):
   // Reject bad input before touching disk. Shares the lexical gates with `resolveNewTarget` — see `lexicalTargetOf`.
   const { workspaceAbs, lexical } = lexicalTargetOf(input);
   const workspaceReal = await realpathOf(fsApi, workspaceAbs);

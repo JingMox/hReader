@@ -1,5 +1,5 @@
-// 这层管：原子写的领域编排（可写位、workspace 内复核、目标非链、遗留 tmp 回收）与按归属回收；
-// `tmp → fsync → 沿用权限位 → rename` 的通用段交给 `FileSystem.writeFileAtomic`；不校验内容。
+// This layer: the domain orchestration of atomic writes (writable bit, in-workspace re-check, target not a link, stale-tmp reclamation) plus reclamation by ownership;
+// the generic `tmp → fsync → reuse permission bits → rename` section is delegated to `FileSystem.writeFileAtomic`; no content validation.
 
 import { basename, dirname, join } from "node:path";
 
@@ -9,7 +9,7 @@ import { isInsideOrSelf } from "./paths";
 import type { PatchDeps } from "./ports";
 import { isProcessAlive } from "./process";
 
-/** 旧版 tmp 前缀（`.hr-tmp.<pid>.<nonce>.<name>`）：server 按它过滤监听噪声，旧残留也靠它识别。 */
+/** Legacy tmp prefix (`.hr-tmp.<pid>.<nonce>.<name>`): the server filters watch noise by it, and old leftovers are identified by it. */
 export const TMP_PREFIX = ".hr-tmp.";
 
 const TMP_STALE_MS = 5 * 60_000;
@@ -17,12 +17,12 @@ const TMP_STALE_MS = 5 * 60_000;
 const TMP_PATTERN = /^\.hr-tmp\.(\d+)\.([0-9a-f]+)\./u;
 
 /**
- * write-file-atomic 的崩溃残留是 `<目标名>.<十进制数>`：数字段要求 6 位以上，
- * 避免把 `report.html.2024` 这类用户文件错收成 tmp。
+ * write-file-atomic's crash residue is `<target name>.<decimal digits>`: the digit segment requires 6+
+ * digits, so user files like `report.html.2024` aren't mistaken for tmp.
  */
 const RESIDUE_SUFFIX = /\.\d{6,}$/u;
 
-/** 监听噪声过滤用：不绑定目标名，只看结尾形状，与残留回收同一个口径。 */
+/** For watch-noise filtering: not bound to a target name, only the ending shape is checked — same accounting as leftover reclamation. */
 export const isTmpFileName = (name: string): boolean =>
   name.startsWith(TMP_PREFIX) || RESIDUE_SUFFIX.test(name);
 
@@ -47,8 +47,9 @@ const statQuiet = async (
 };
 
 /**
- * 旧格式：名字里带 pid，只动"pid 已死或年龄超 5min"的，绝不按前缀一刀切；
- * 新格式（`<target>.<digits>`）没有归属信息，只能放宽到"够老才收"。
+ * Legacy format: the name carries a pid; only touch ones whose "pid is dead or older than 5min" — never a
+ * blanket prefix sweep. The new format (`<target>.<digits>`) carries no ownership info, so it can only relax
+ * to "reclaim when old enough".
  */
 const isRemovableTmp = async (
   deps: PatchDeps,
@@ -77,7 +78,7 @@ export const removeStaleTmp = async (
   }
 };
 
-/** 写 tmp 前与落盘前各复核一次父目录真实路径；父目录中途被换成外链就停手。 */
+/** Re-check the parent's real path once before writing tmp and once before landing; stop if the parent was swapped for an external link mid-way. */
 export const assertParentInside = async (
   deps: PatchDeps,
   dir: string,
@@ -87,7 +88,7 @@ export const assertParentInside = async (
   try {
     real = await deps.fs.realpath(dir);
   } catch (error: unknown) {
-    // fail-closed：解析不了就无法证明落点仍在 workspace 内，一律按逃逸拒绝。
+    // fail-closed: if it can't be resolved, there's no proof the landing point is still inside the workspace — treat it as escape and refuse.
     throw new HrError("path_outside_workspace", `父目录已无法解析，拒绝写入：${dir}`, {
       cause: error,
     });
@@ -105,7 +106,7 @@ const assertTargetNotLink = async (deps: PatchDeps, path: string): Promise<void>
     }
   } catch (error: unknown) {
     if (error instanceof HrError) throw error;
-    // 目标不存在（ENOENT）是正常路径：写文件会新建它。
+    // Target not existing (ENOENT) is the normal path: writing the file creates it.
   }
 };
 
@@ -117,19 +118,20 @@ interface AtomicInput {
 
 const OWNER_WRITE = 0o200;
 
-/** 目标已存在时的 mode；`undefined` = 不存在（新建，权限交给 umask）。 */
+/** The mode when the target already exists; `undefined` = doesn't exist (newly created, permissions left to umask). */
 const targetModeOf = async (deps: PatchDeps, path: string): Promise<number | undefined> => {
   try {
     return (await deps.fs.lstat(path)).mode;
   } catch {
-    // 只有“不存在”算新建；其余失败会在写/rename 上以准确报文暴露，不在这里抢先判死。
+    // Only "doesn't exist" counts as new; other failures surface with accurate messages at write/rename — don't pre-judge them here.
     return undefined;
   }
 };
 
 /**
- * 临时文件 + rename 会绕过目标自己的只读位：444 的文件照样被改写，用户以为设了只读就安全。
- * 只拦“owner 写位为 0”，不看 group/other——那是共享目录的既有习惯，不该由这里重新解释。
+ * Temp-file + rename bypasses the target's own read-only bit: a 444 file still gets rewritten, while the
+ * user thought read-only made it safe. Only block "owner write bit = 0", ignoring group/other — that's an
+ * established shared-directory convention this layer shouldn't reinterpret.
  */
 const assertWritable = (path: string, mode: number | undefined): void => {
   if (mode === undefined || (mode & OWNER_WRITE) !== 0) return;
@@ -137,9 +139,10 @@ const assertWritable = (path: string, mode: number | undefined): void => {
 };
 
 /**
- * 顺序即保证：先拒绝只读/逃逸，再清同文件的历史残留，最后把两段复核压到落盘调用之前。
- * 落盘本身（tmp + fsync + 权限沿用 + rename + 清理）由端口一次完成，中途失败时由它清 tmp、
- * 抛系统错，这里统一翻成 `io_failure`。
+ * Order is the guarantee: refuse read-only/escape first, then clean stale leftovers of the same file, and
+ * finally compress both re-checks to just before the landing call. Landing itself (tmp + fsync + permission
+ * reuse + rename + cleanup) is done by the port in one shot; on mid-way failure it cleans tmp and throws a
+ * system error, which is uniformly translated to `io_failure` here.
  */
 export const writeAtomic = async (input: AtomicInput, deps: PatchDeps): Promise<void> => {
   const dir = dirname(input.path);
@@ -156,7 +159,7 @@ export const writeAtomic = async (input: AtomicInput, deps: PatchDeps): Promise<
   }
 };
 
-/** 建目录失败的报错口径与写文件保持一致。 */
+/** Directory-creation failure reports with the same accounting as file writes. */
 export const mkdirOrFail = async (deps: PatchDeps, path: string): Promise<void> => {
   try {
     await deps.fs.mkdir(path);

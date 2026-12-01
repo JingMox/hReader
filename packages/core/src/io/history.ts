@@ -1,4 +1,4 @@
-// 这层管：原文件字节的快照（写入/列举/裁剪/取最近一份）；不校验路径、不加锁。
+// This layer: snapshots of original file bytes (write/list/prune/fetch the most recent); no path validation, no locking.
 
 import { join } from "node:path";
 
@@ -9,7 +9,7 @@ import type { PatchDeps } from "./ports";
 
 export const HISTORY_LIMIT = 10;
 
-/** `<sha256 前 16 位>-<ts>-<seq>.html`：哈希进名字，undo 才能自证"这份快照没被截断"。 */
+/** `<first 16 of sha256>-<ts>-<seq>.html`: the hash goes into the name so undo can self-verify "this snapshot wasn't truncated". */
 const SNAPSHOT_PATTERN = /^([0-9a-f]{16})-(\d{4}-\d{2}-\d{2}T[\d:.]+Z)-(\d+)\.html$/u;
 
 interface Snapshot {
@@ -28,7 +28,7 @@ const snapshotOf = (name: string): Snapshot | undefined => {
 const sortKey = (snapshot: Snapshot): string =>
   `${snapshot.at}\u0000${String(snapshot.seq).padStart(6, "0")}`;
 
-/** 历史目录在第一次写入前不存在：缺目录等于"没有快照"，不是故障。 */
+/** The history directory doesn't exist before the first write: a missing directory means "no snapshots", not a failure. */
 const readdirOrEmpty = async (deps: PatchDeps, dir: string): Promise<readonly string[]> => {
   try {
     return await deps.fs.readdir(dir);
@@ -46,7 +46,7 @@ const nextSeq = (snapshots: readonly Snapshot[], at: string): number => {
   return max + 1;
 };
 
-/** 升序（旧 → 新）：最后一项就是 undo 要还原的那份。 */
+/** Ascending (old → new): the last entry is the one undo restores. */
 export const listSnapshots = async (deps: PatchDeps, dir: string): Promise<readonly Snapshot[]> => {
   const snapshots: Snapshot[] = [];
   for (const name of await readdirOrEmpty(deps, dir)) {
@@ -71,7 +71,7 @@ export const writeSnapshot = async (
   return path;
 };
 
-/** 只留最近 `HISTORY_LIMIT` 份；按时间序从旧往新裁。 */
+/** Keep only the most recent `HISTORY_LIMIT`; prune oldest-to-newest by time order. */
 export const pruneSnapshots = async (deps: PatchDeps, dir: string): Promise<void> => {
   const snapshots = await listSnapshots(deps, dir);
   for (const snapshot of snapshots.slice(0, Math.max(0, snapshots.length - HISTORY_LIMIT))) {

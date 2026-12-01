@@ -1,8 +1,8 @@
-// 这层管：pid 存活探测（只管"在不在"，不管权限）；不含接管策略。
+// This layer: pid-liveness probing (only "is it there", not permissions); no takeover policy.
 
 import { codeOf } from "./errors";
 
-/** `EPERM` = 进程存在但没权限发信号；只有 `ESRCH` 才说明确实不在了。 */
+/** `EPERM` = the process exists but we may not signal it; only `ESRCH` means it's really gone. */
 export const isProcessAlive = (pid: number): boolean => {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {

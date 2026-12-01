@@ -1,4 +1,4 @@
-// 这层管：按文件的互斥锁（单次 open(wx) 写全量 payload + CAS 接管）；不管历史与写入。
+// This layer: per-file mutual-exclusion locks (single open(wx) writing the full payload + CAS takeover); not history or writes.
 
 import { dirname } from "node:path";
 
@@ -13,10 +13,10 @@ import { isProcessAlive } from "./process";
 export const LOCK_RETRY_MS = 25;
 export const DEFAULT_LOCK_TIMEOUT_MS = 2000;
 
-/** 内容不可解析的锁要"老于这个年龄"才可能是崩溃残留：刚 open 出来的锁体还没来得及写。 */
+/** A lock whose content can't be parsed must be "older than this age" to possibly be crash residue: a just-opened lock body hasn't been written yet. */
 const STALE_UNPARSABLE_MS = 5_000;
 
-/** 持有者存活但超过这个年龄：多半卡死在 write 与 rename 之间，允许接管。 */
+/** Holder alive but beyond this age: probably wedged between write and rename — takeover allowed. */
 const STALE_LIVE_MS = 120_000;
 
 interface LockHandle {
@@ -29,7 +29,7 @@ interface LockPayload {
   readonly at: number;
 }
 
-/** `pid <= 0` 直接判非法：`process.kill(-1, 0)` 会探测整个进程组。 */
+/** `pid <= 0` is judged invalid outright: `process.kill(-1, 0)` would probe the entire process group. */
 const payloadOf = (value: unknown): LockPayload | undefined => {
   if (typeof value !== "object" || value === null) return undefined;
   const pid: unknown = Reflect.get(value, "pid");
@@ -42,8 +42,9 @@ const payloadOf = (value: unknown): LockPayload | undefined => {
 };
 
 /**
- * 只有"锁已经不在了"（ENOENT）才算不存在；EACCES/EISDIR 是基础设施故障，
- * 当成"不存在"会直接把别人的锁抢掉。内容坏/不是 JSON 仍按"不可解析"处理。
+ * Only "the lock is already gone" (ENOENT) counts as absent; EACCES/EISDIR are infrastructure failures —
+ * treating them as "absent" would snatch someone else's lock outright. Corrupt/non-JSON content still
+ * counts as "unparseable".
  */
 const readPayloadOf = async (fsApi: FileSystem, path: string): Promise<LockPayload | undefined> => {
   let bytes: Uint8Array;
@@ -61,8 +62,9 @@ const readPayloadOf = async (fsApi: FileSystem, path: string): Promise<LockPaylo
 };
 
 /**
- * 读不到年龄就不能声称它“老”：返回 0 让 `isStale` 走“不陈旧”，
- * 否则 lstat 的 ENOENT/EACCES 会被当成 `MAX_SAFE_INTEGER`，把刚创建的锁判成陈旧并抢走（会丢写）。
+ * If the age can't be read we can't claim it's "old": return 0 so `isStale` takes "not stale",
+ * otherwise an lstat ENOENT/EACCES becomes `MAX_SAFE_INTEGER`, judging a just-created lock stale and
+ * snatching it (losing writes).
  */
 const ageOf = async (deps: PatchDeps, path: string): Promise<number> => {
   try {
@@ -79,7 +81,7 @@ const isStale = (payload: LockPayload | undefined, age: number): boolean => {
   return age > STALE_LIVE_MS;
 };
 
-/** 一次 `open(wx)` + 一次写入：文件出现时内容就是完整 JSON，没有"空锁体"窗口。 */
+/** One `open(wx)` + one write: the file's content is complete JSON the moment it appears — no "empty lock body" window. */
 const tryCreate = async (deps: PatchDeps, path: string, payload: Uint8Array): Promise<boolean> => {
   try {
     const file = await deps.fs.open(path);
@@ -96,7 +98,7 @@ const tryCreate = async (deps: PatchDeps, path: string, payload: Uint8Array): Pr
   }
 };
 
-/** 接管是 CAS：判定陈旧与移走之间可能被“新的持有者”换过，rename 前再验一次同一把锁。 */
+/** Takeover is CAS: between judging stale and moving it away, a "new holder" may have swapped it — re-verify it's the same lock before rename. */
 const trySteal = async (deps: PatchDeps, path: string, nonce: string): Promise<boolean> => {
   const payload = await readPayloadOf(deps.fs, path);
   if (!isStale(payload, await ageOf(deps, path))) return false;
@@ -106,7 +108,7 @@ const trySteal = async (deps: PatchDeps, path: string, nonce: string): Promise<b
   try {
     await deps.fs.rename(path, stealPath);
   } catch {
-    // 别人先接管 / 持有者自己释放了：回主循环重试 open，不算故障。
+    // Someone else took over first / the holder released it itself: return to the main loop and retry open — not a failure.
     return false;
   }
   const moved = await readPayloadOf(deps.fs, stealPath);
@@ -114,12 +116,12 @@ const trySteal = async (deps: PatchDeps, path: string, nonce: string): Promise<b
     await unlinkQuiet(deps.fs, stealPath);
     return true;
   }
-  // CAS 不符说明 path 上已经是别人新拿的锁：丢掉我们移走的旧副本，绝不写回（写回会盖掉新锁）。
+  // A CAS mismatch means the path now holds someone else's fresh lock: drop our moved-away old copy and never write it back (writing back would overwrite the new lock).
   await unlinkQuiet(deps.fs, stealPath);
   return false;
 };
 
-/** 读不到就无法证明锁是我们的：保留锁（等陈旧接管），且释锁本身不许抛。 */
+/** If it can't be read we can't prove the lock is ours: keep it (await stale takeover), and release itself must never throw. */
 const releaseLock = async (fsApi: FileSystem, path: string, nonce: string): Promise<void> => {
   let payload: LockPayload | undefined;
   try {
@@ -131,7 +133,7 @@ const releaseLock = async (fsApi: FileSystem, path: string, nonce: string): Prom
   await unlinkQuiet(fsApi, path);
 };
 
-/** 编排层唯一的加锁入口：`finally` 释锁，正文抛错也不会把锁留在盘上。 */
+/** The orchestration layer's only locking entry: `finally` releases, so a throwing body never leaves the lock on disk. */
 export const runLocked = async <T>(
   target: { readonly lockPath: string },
   deps: PatchDeps,
@@ -161,7 +163,7 @@ export const acquireLock = async (
   await mkdirOrFail(deps, dirname(input.path));
   for (;;) {
     if (await tryCreate(deps, input.path, payload)) {
-      // 创建到开工之间也可能被接管（别的进程判我们陈旧）：非本 nonce 就放弃，宁可重试也不并发写。
+      // Between creation and start of work it may also be taken over (another process judges us stale): if the nonce isn't ours, back off — retry rather than write concurrently.
       const held = await readPayloadOf(deps.fs, input.path).catch(() => undefined);
       if (held?.nonce !== nonce) {
         throw new HrError("locked", `锁在取得后即被接管：${input.path}`);

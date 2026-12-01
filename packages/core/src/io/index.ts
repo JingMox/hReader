@@ -1,4 +1,4 @@
-// 这层管：io 子模块门面（编排 API + 入参/结果类型 + 默认依赖）；不承载实现逻辑。
+// This layer: the io sub-module facade (orchestration API + input/result types + default deps); carries no implementation logic.
 
 export type {
   PatchFileInput,
