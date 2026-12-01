@@ -872,4 +872,32 @@ describe("releaseFocusInside · host degradation", () => {
 
     expect(blurred).toEqual(["#box"]);
   });
+
+  it("should no-op without throwing when the host cannot answer focused at all", () => {
+    const holder = fakeElement("button");
+    const host = stubHost({
+      activeElement: () => holder,
+      all: () => [],
+    });
+
+    expect(() => {
+      releaseFocusInside(host, "#box");
+    }).not.toThrow();
+  });
+
+  it("should release through the element's own blur when the host has no blur", () => {
+    const holder = fakeElement("button");
+    let blurred = 0;
+    holder.blur = () => {
+      blurred += 1;
+    };
+    const host = stubHost({
+      activeElement: () => holder,
+      all: () => [holder],
+    });
+
+    releaseFocusInside(host, "#box");
+
+    expect(blurred).toBe(1);
+  });
 });

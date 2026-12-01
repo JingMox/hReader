@@ -84,6 +84,67 @@ describe("syncView · panel open/close classes", () => {
       .map((call) => call.args[0]);
     expect(cleared).toEqual([`${ROOT} [data-hr-id="hr-a"]`, `${ROOT} [data-hr-id="b\\"\\]"]`]);
   });
+
+  it("should skip note-target elements that carry no data-hr-id", () => {
+    const fake = createFakeHost();
+    const sync = syncView({ host: fake.host, widgets: [] });
+    const named = fakeElement("p");
+    named.setAttribute("data-hr-id", "hr-a");
+    fake.all.set(`${ROOT} .hr-note-target`, [named, fakeElement("p")]);
+
+    sync(stateOf({ noteTarget: undefined }));
+
+    const cleared = fake.calls
+      .filter((call) => call.op === "cls" && call.args[1] === "hr-note-target")
+      .map((call) => call.args[0]);
+    expect(cleared).toEqual([`${ROOT} [data-hr-id="hr-a"]`]);
+  });
+
+  it("should not touch note-target outlines while the selection still exists", () => {
+    const fake = createFakeHost();
+    const sync = syncView({ host: fake.host, widgets: [] });
+    const marked = fakeElement("p");
+    marked.setAttribute("data-hr-id", "hr-a");
+    fake.all.set(`${ROOT} .hr-note-target`, [marked]);
+
+    sync(
+      stateOf({
+        noteTarget: {
+          nodeId: "hr-a",
+          anchor: { exact: "x", prefix: "", suffix: "", start: 0 },
+        },
+      }),
+    );
+
+    const swept = fake.calls.filter(
+      (call) => call.op === "cls" && call.args[1] === "hr-note-target" && call.args[2] === "0",
+    );
+    expect(swept).toEqual([]);
+  });
+
+  it("should write the diff panel's open class under the exact name diff--open", () => {
+    const fake = createFakeHost();
+    const sync = syncView({ host: fake.host, widgets: [] });
+
+    sync(stateOf({ diff: { ...closedDiff, open: true } }));
+
+    const writes = fake.calls
+      .filter((call) => call.op === "cls" && call.args[0] === `${ROOT} #hr-diff`)
+      .map((call) => [call.args[1], call.args[2]]);
+    expect(writes).toEqual([["diff--open", "1"]]);
+  });
+
+  it("should restore the note button's hidden attribute with an empty value", () => {
+    const fake = createFakeHost();
+    const sync = syncView({ host: fake.host, widgets: [] });
+
+    sync(stateOf({ noteTarget: undefined }));
+
+    const writes = fake.calls
+      .filter((call) => call.op === "attr" && call.args[0] === `${ROOT} #hr-note-btn`)
+      .map((call) => [call.args[1], call.args[2]]);
+    expect(writes).toEqual([["hidden", ""]]);
+  });
 });
 
 type FakeKeydown = Readonly<Record<string, unknown>>;
