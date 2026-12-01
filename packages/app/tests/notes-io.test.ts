@@ -11,7 +11,7 @@ import { guardedOf } from "./support/guarded.ts";
 interface Call {
   readonly path: string;
   readonly body: Readonly<Record<string, unknown>>;
-  readonly guard: unknown;
+  readonly guard: (value: unknown) => boolean;
 }
 
 const ioOf = (post?: AppIo["post"]): AppIo => ({
@@ -44,6 +44,20 @@ describe("write-request wiring · undo", () => {
     expect(calls.map((call) => call.path)).toEqual(["/api/doc/a%20b.html/undo"]);
     expect(calls[0]?.body).toEqual({});
     expect(typeof calls[0]?.guard).toBe("function");
+  });
+
+  it("should only accept an object with a string revision through the guard", async () => {
+    const { post, calls } = capturingPost();
+    const io = ioOf(post);
+    await revertOf(io, "d");
+    const guard = calls[0]?.guard;
+    if (guard === undefined) throw new Error("guard not captured");
+
+    expect(guard({ revision: "r1" })).toBe(true);
+    expect(guard({ revision: 1 })).toBe(false);
+    expect(guard({})).toBe(false);
+    expect(guard(null)).toBe(false);
+    expect(guard("r1")).toBe(false);
   });
 
   it("should throw a clear error when IO has no post", async () => {

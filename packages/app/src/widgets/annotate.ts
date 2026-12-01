@@ -13,6 +13,7 @@ import {
   type WireAnchor,
 } from "../annotate-proto.ts";
 import type { Host } from "../dom.ts";
+import { releaseFocusInside } from "../focus.ts";
 import { mountAnnPanel, type AnnPanelHandle, type AnnPanelIo } from "./ann-panel.ts";
 import { COPY } from "./copy.ts";
 
@@ -160,16 +161,26 @@ export const mountAnnotate = (deps: AnnotateDeps): AnnotateHandle => {
 
   const hidePop = (): void => {
     host.attr(POP, "hidden", "");
+    // A hidden popover must not keep the draft's focus (#54 rule): the next Esc
+    // would otherwise target a display:none element and be swallowed.
+    releaseFocusInside(host, POP);
   };
 
   const paintMode = (): void => {
     host.attr(DRAFT, "hidden", mode === "edit" ? undefined : "");
     host.attr(SAVE, "hidden", mode === "edit" ? undefined : "");
     host.attr(HINT, "hidden", mode === "hint" ? undefined : "");
+    // Hint mode hides draft+save while the popover itself stays open — a focus
+    // held on either control must leave the hidden elements anyway.
+    if (mode !== "edit") {
+      releaseFocusInside(host, DRAFT);
+      releaseFocusInside(host, SAVE);
+    }
   };
 
   const paint = (): void => {
     host.attr(BTN, "hidden", lastCls === "foreign" ? undefined : "");
+    if (lastCls !== "foreign") releaseFocusInside(host, BTN);
     host.text(BTN, COPY.annotate);
     host.attr(BTN, "data-on", active ? "true" : "false");
     host.attr(BTN, "aria-pressed", active ? "true" : "false");
@@ -383,6 +394,7 @@ export const mountAnnotate = (deps: AnnotateDeps): AnnotateHandle => {
       panel?.destroy();
       hidePop();
       host.attr(BTN, "hidden", "");
+      releaseFocusInside(host, BTN);
     },
   };
 };

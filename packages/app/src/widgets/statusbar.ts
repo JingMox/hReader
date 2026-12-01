@@ -27,10 +27,6 @@ export const mountStatusbar = (
   host.on(`${parent} #hr-meta-btn`, "click", () => {
     onIntent?.({ kind: "metaOpened" });
   });
-  // The template ships the button `disabled`: it may go live only from this
-  // mount on — a click landing before the binding exists is silently dropped.
-  // Stub shells (no `onIntent`) keep it inert, matching the unwired intent.
-  if (onIntent !== undefined) host.attr(`${parent} #hr-meta-btn`, "disabled", undefined);
   host.text(`${parent} #hr-immersive-btn`, COPY.immersive);
   host.attr(`${parent} #hr-immersive-btn`, "title", COPY.immersiveHint);
   host.on(`${parent} #hr-immersive-btn`, "click", () => {
@@ -41,6 +37,14 @@ export const mountStatusbar = (
   host.on(`${parent} #hr-immersive-exit`, "click", () => {
     onIntent?.({ kind: "immersiveToggled" });
   });
+  // The template ships all three buttons `disabled`: they may go live only from
+  // this mount on — a click landing before the binding exists is silently
+  // dropped. Stub shells (no `onIntent`) keep them inert, matching the unwired intent.
+  if (onIntent !== undefined) {
+    host.attr(`${parent} #hr-meta-btn`, "disabled", undefined);
+    host.attr(`${parent} #hr-immersive-btn`, "disabled", undefined);
+    host.attr(`${parent} #hr-immersive-exit`, "disabled", undefined);
+  }
 
   let conn: ConnState | undefined = undefined;
   const update = (next: ReaderState): void => {

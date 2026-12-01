@@ -10,6 +10,7 @@
 import { NOTE_LIMIT, type SidecarEntry, type SidecarReplyEntry } from "../annotate-proto.ts";
 import type { Host, NodeSpec, TargetLike } from "../dom.ts";
 import { escapeAttr } from "../escape-attr.ts";
+import { releaseFocusInside } from "../focus.ts";
 import { COPY } from "./copy.ts";
 
 /** The four sidecar write ops (main.ts implements them over io.post with CSRF). */
@@ -368,6 +369,9 @@ export const mountAnnPanel = (deps: AnnPanelDeps): AnnPanelHandle => {
       pending = false;
       host.attr(parent, "data-hr-annotate", undefined);
       host.attr(PANEL, "hidden", "");
+      // The hidden panel must not keep a card button/reply textarea's focus —
+      // the next keydown would target a display:none element (#54 rule).
+      releaseFocusInside(host, PANEL);
       host.text(ANN_ERROR, "");
       paint();
     },
@@ -395,6 +399,7 @@ export const mountAnnPanel = (deps: AnnPanelDeps): AnnPanelHandle => {
       offInput();
       host.attr(parent, "data-hr-annotate", undefined);
       host.attr(PANEL, "hidden", "");
+      releaseFocusInside(host, PANEL);
     },
   };
 };

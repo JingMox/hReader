@@ -11,8 +11,9 @@
     <style id="hr-theme"></style>
     <div id="hr-root">
       <!-- Fallback exit for immersive mode: when the iframe holds focus it swallows Esc/i and the shell never sees keydown.
-           Normally an 8px transparent hot zone along the top edge; on hover/focus it grows into a top-bar button; only painted in immersive state. -->
-      <button id="hr-immersive-exit" type="button"></button>
+           Normally an 8px transparent hot zone along the top edge; on hover/focus it grows into a top-bar button; only painted in immersive state.
+           `disabled` is the pre-boot deferral (same rule as `#hr-meta-btn` below): the statusbar lifts it when it binds the click. -->
+      <button id="hr-immersive-exit" type="button" disabled></button>
       <aside id="hr-library" class="library">
         <h2 id="hr-lib-title"></h2>
         <label id="hr-search-label" for="hr-search">搜索</label>
@@ -26,7 +27,9 @@
       <main id="hr-canvas" class="canvas">
         <div id="hr-controls" class="controls">
           <label id="hr-theme-label" for="hr-theme-select"></label>
-          <select id="hr-theme-select"></select>
+          <!-- `disabled` is the pre-boot deferral (same rule as `#hr-meta-btn`): the managed canvas / foreign
+               widget lifts it only once the change handler is bound — a foreign doc without theme wiring keeps it inert. -->
+          <select id="hr-theme-select" disabled></select>
           <span id="hr-focus-label"></span>
           <!-- Same fallback as `#hr-note-btn`: hidden on the no-JS first frame; the widget removes/attaches `hidden` per document form. -->
           <button id="hr-present-btn" type="button" hidden></button>
@@ -199,7 +202,7 @@
              `hidden`): the statusbar lifts it only when it binds the click —
              a click landing before wiring would otherwise be silently dropped. -->
         <button id="hr-meta-btn" type="button" disabled></button>
-        <button id="hr-immersive-btn" type="button"></button>
+        <button id="hr-immersive-btn" type="button" disabled></button>
         <span id="hr-shortcuts"></span>
         <span id="hr-hint" role="status"></span>
       </footer>

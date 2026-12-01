@@ -619,6 +619,32 @@ describe("foreign · frameUrl", () => {
   });
 });
 
+describe("foreign · theme select deferral", () => {
+  it("should lift the theme select's disabled deferral when the change handler is bound", () => {
+    const fake = createFakeHost();
+    mountForeign(
+      depsOf(fake, {
+        theme: {
+          themes: ["atelier-editorial", "deck-noir"],
+          current: "atelier-editorial",
+          apply: () => Promise.resolve(),
+        },
+      }),
+    );
+
+    expect(attrsOf(fake, `${ROOT} #hr-theme-select`, "disabled")).toEqual(["<removed>"]);
+  });
+
+  it("should keep the theme select disabled when no theme dep is wired", () => {
+    const fake = createFakeHost();
+    mountForeign(depsOf(fake));
+
+    // No theme dep = no change handler bound: the control stays inert rather
+    // than offering a dead dropdown.
+    expect(attrsOf(fake, `${ROOT} #hr-theme-select`, "disabled")).toEqual([]);
+  });
+});
+
 describe("foreign · destroy", () => {
   it("should unbind the action/toggles, blank the frame and hand the chrome back", () => {
     const fake = createFakeHost();

@@ -5,6 +5,7 @@
 // reach it.
 
 import type { Host } from "../dom.ts";
+import { releaseFocusInside } from "../focus.ts";
 import { mountAnnotate, type AnnPanelIo, type AnnotateEnv, type AnnotateIo } from "./annotate.ts";
 import { COPY } from "./copy.ts";
 
@@ -228,11 +229,15 @@ export const mountForeign = (deps: ForeignDeps): ForeignHandle => {
     host.text(TEXT, bannerTextOf());
     const label = actionLabelOf();
     host.attr(ACTION, "hidden", label === undefined ? "" : undefined);
+    // A hidden control must not keep DOM focus (#54 rule): releasing is a no-op
+    // whenever focus sits elsewhere.
+    if (label === undefined) releaseFocusInside(host, ACTION);
     if (label !== undefined) host.text(ACTION, label);
     host.attr(FRAME, "sandbox", frameSandbox());
     // The statusbar toggles exist only for foreign documents: normalizable/managed have no authorizable dimension.
     const granted = info.cls === "foreign" && perms !== undefined;
     host.attr(PERMS, "hidden", granted ? undefined : "");
+    if (!granted) releaseFocusInside(host, PERMS);
     if (granted && perms !== undefined) {
       paintToggle(PERM_SCRIPTS, "scripts", COPY.permScripts, perms);
       paintToggle(PERM_NETWORK, "network", COPY.permNetwork, perms);
@@ -403,6 +408,9 @@ export const mountForeign = (deps: ForeignDeps): ForeignHandle => {
   const offScripts = host.on(PERM_SCRIPTS, "click", onToggle("scripts"));
   const offNetwork = host.on(PERM_NETWORK, "click", onToggle("network"));
   const offTheme = theme === undefined ? () => undefined : host.on(THEME_SELECT, "change", onTheme);
+  // The select ships `disabled` in the template (same pre-boot deferral as the managed canvas): it may go
+  // live only once the change handler exists — a foreign doc without theme wiring keeps it inert.
+  if (theme !== undefined) host.attr(THEME_SELECT, "disabled", undefined);
   reportGate();
 
   return {
@@ -439,6 +447,11 @@ export const mountForeign = (deps: ForeignDeps): ForeignHandle => {
       host.attr(FRAME, "hidden", "");
       // about:blank rather than removing src: scripts under allow-scripts only truly stop when the source changes.
       host.attr(FRAME, "src", "about:blank");
+      // The hidden chrome (banner action, perm toggles, the frame itself) must
+      // not keep DOM focus once it is display:none (#54 rule).
+      releaseFocusInside(host, BANNER);
+      releaseFocusInside(host, PERMS);
+      releaseFocusInside(host, FRAME);
       // Foreign shell leaving (doc switch / normalize re-entering managed): hand back the gate so external links return to the system-browser default.
       deps.reportGate?.({ docId: deps.docId, foreign: false, network: false });
     },

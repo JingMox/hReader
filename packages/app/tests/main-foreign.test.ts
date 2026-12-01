@@ -362,6 +362,16 @@ describe("main · info shape guard", () => {
     expect(isDocInfo({ revision: "r1", cls: "foreign", frameUrl: null })).toBe(false);
   });
 
+  it("should reject an empty or whitespace-only frameUrl since srcOf emits it verbatim as the iframe src", () => {
+    // `srcOf` writes `info.frameUrl` into the iframe src unchanged: an empty src
+    // resolves to the embedding reader page itself (a self-embed), and a
+    // whitespace-only one resolves the same way after the URL parser strips it.
+    expect(isDocInfo({ revision: "r1", cls: "foreign", frameUrl: "" })).toBe(false);
+    expect(isDocInfo({ revision: "r1", cls: "foreign", frameUrl: " " })).toBe(false);
+    expect(isDocInfo({ revision: "r1", cls: "foreign", frameUrl: "\t\n" })).toBe(false);
+    expect(isDocInfo({ revision: "r1", cls: "foreign", frameUrl: "/f/capA/doc.html" })).toBe(true);
+  });
+
   it("should validate the nested permissions view field by field", () => {
     const base = { revision: "r1", cls: "foreign", trust: "off", scripts: true };
     const perms = {
