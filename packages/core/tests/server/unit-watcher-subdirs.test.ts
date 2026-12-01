@@ -9,6 +9,7 @@ import { join, win32 } from "node:path";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 import { nodePatchDeps } from "../../src/io/node-fs";
+import type { SseEvent } from "../../src/server/contracts";
 import { createEventRing } from "../../src/server/event-ring";
 import { createHub } from "../../src/server/hub";
 import { createRuntime } from "../../src/server/runtime";
@@ -16,6 +17,7 @@ import {
   createWatcher,
   DEBOUNCE_MS,
   isLibraryPath,
+  RECONCILE_MAX_ENTRIES,
   type WatchFn,
   type WatchOptions,
 } from "../../src/server/watcher";
@@ -88,7 +90,9 @@ describe("isLibraryPath · content vs internal paths", () => {
     join(".hreader", "history", "x.html"),
     join("sub", ".hreader", "x.html"),
     join(".git", "index"),
+    join(".GIT", "index"),
     join("sub", ".git", "objects", "pack"),
+    join("sub", "Node_Modules", "pkg", "index.js"),
     join("node_modules", "pkg", "index.js"),
     join("sub", "deep", "node_modules", "pkg", "index.js"),
   ])("should reject the internal path %s", (rel) => {
@@ -444,6 +448,186 @@ describe("runtime · subdirectory event routing", () => {
       expect(types).toContain("doc.changed");
       expect(types).not.toContain("library.changed");
       expect(JSON.stringify(events[0]?.payload)).toContain('"docId":"sub/inner.html"');
+    } finally {
+      runtime.close();
+      hub.close();
+    }
+  });
+});
+
+describe("runtime · mount blind-window reconcile", () => {
+  const ringOf = (): {
+    ring: ReturnType<typeof createEventRing>;
+    hub: ReturnType<typeof createHub>;
+    tap: ReturnType<typeof tapRing>;
+  } => {
+    const tap = tapRing(createEventRing(16));
+    return { ring: tap.ring, hub: createHub({ ring: tap.ring, heartbeatMs: 60_000 }), tap };
+  };
+
+  /**
+   * Injected source that models the mount blind window exactly: `ready` is
+   * parked until the test fires it, so a directory created between mount and
+   * ready is simply absent from the source's attached set — the FSEvents loss
+   * chokidar can take on a saturated CPU. `add`/`watchedDirs` expose the
+   * source-level attach bookkeeping the ready-reconcile needs.
+   */
+  const blindSource = (): {
+    readonly mounts: ReturnType<typeof mountLog>;
+    readonly readyFns: Map<string, () => void>;
+    readonly added: string[];
+  } => {
+    const readyFns = new Map<string, () => void>();
+    const added: string[] = [];
+    const mounts = mountLog((dir) => {
+      const dirs = new Set<string>([dir]);
+      const handle = {
+        close: () => undefined,
+        ready: (handler: () => void) => {
+          readyFns.set(dir, handler);
+        },
+        reconcile: {
+          watchedDirs: () => [...dirs],
+          add: (path: string) => {
+            added.push(path);
+            dirs.add(path);
+          },
+        },
+      };
+      return handle;
+    });
+    return { mounts, readyFns, added };
+  };
+
+  const libraryFrame =
+    (rel: string) =>
+    (event: SseEvent): boolean =>
+      event.type === "library.changed" && JSON.stringify(event.payload).includes(`"${rel}"`);
+
+  const runtimeOf = (
+    workspace: string,
+    mounts: ReturnType<typeof mountLog>,
+  ): {
+    runtime: ReturnType<typeof createRuntime>;
+    hub: ReturnType<typeof createHub>;
+    ring: ReturnType<typeof createEventRing>;
+    tap: ReturnType<typeof tapRing>;
+  } => {
+    const { ring, hub, tap } = ringOf();
+    const runtime = createRuntime(
+      { workspace, docId: "doc.html", bodyMs: 200 },
+      {
+        patch: nodePatchDeps,
+        style: nodeStyleDeps(workspace),
+        watch: mounts.watch,
+      },
+      hub,
+    );
+    return { runtime, hub, ring, tap };
+  };
+
+  const rootMountDir = async (mounts: ReturnType<typeof mountLog>): Promise<string> => {
+    await mounts.whenMounted((attached) => attached.some((mount) => mount.recursive));
+    return mounts.mounts.find((mount) => mount.recursive)?.dir ?? "";
+  };
+
+  it("should publish a file written inside a directory created in the mount blind window", async () => {
+    const workspace = tmp("hr-blind-ws-");
+    writeFileSync(join(workspace, "doc.html"), DOC, "utf8");
+    const { mounts, readyFns, added } = blindSource();
+    const { runtime, hub, tap } = runtimeOf(workspace, mounts);
+    try {
+      const root = await rootMountDir(mounts);
+      // The directory is created while the source's initial scan is in flight:
+      // its addDir is the event the kernel can drop — the source reports ready
+      // having never attached it, and nothing inside it can ever surface.
+      mkdirSync(join(workspace, "sub", "fresh"), { recursive: true });
+      writeFileSync(join(workspace, "sub", "fresh", "x.html"), DOC, "utf8");
+      const ready = readyFns.get(root);
+      expect(ready).toBeDefined();
+      ready?.();
+      await tap.next(libraryFrame("sub/fresh/x.html"));
+      // The reconcile attached the top-most missed dir; its subtree rides the
+      // source's own recursion, so a later write publishes on the normal path.
+      expect(added).toEqual([join(workspace, "sub")]);
+      for (const mount of mounts.mounts) mount.emit("change", join("sub", "fresh", "y.html"));
+      await tap.next(libraryFrame("sub/fresh/y.html"));
+    } finally {
+      runtime.close();
+      hub.close();
+    }
+  });
+
+  it("should not attach or publish ignored directories the walk finds missed", async () => {
+    const workspace = tmp("hr-blind-ignored-ws-");
+    writeFileSync(join(workspace, "doc.html"), DOC, "utf8");
+    const { mounts, readyFns, added } = blindSource();
+    const { runtime, hub, ring, tap } = runtimeOf(workspace, mounts);
+    try {
+      const root = await rootMountDir(mounts);
+      for (const dir of ["node_modules", ".GIT", join(".hreader", "history")]) {
+        mkdirSync(join(workspace, dir), { recursive: true });
+        writeFileSync(join(workspace, dir, "x.html"), DOC, "utf8");
+      }
+      // A real missed dir with only a tmp-named leaf: nothing publishable.
+      mkdirSync(join(workspace, "sub"));
+      writeFileSync(join(workspace, "sub", "x.tmp"), "tmp", "utf8");
+      writeFileSync(join(workspace, "sub", "keep.html"), DOC, "utf8");
+      const ready = readyFns.get(root);
+      expect(ready).toBeDefined();
+      ready?.();
+      // keep.html's frame proves the walk ran past every ignored entry.
+      await tap.next(libraryFrame("sub/keep.html"));
+      // `.hreader` is the store scope's descendable root — it attaches like any
+      // missed dir; `.GIT`, `node_modules` and `.hreader/history` never do.
+      expect(added.sort()).toEqual(
+        [join(workspace, ".hreader"), join(workspace, "sub")].sort(),
+      );
+      const paths = ring.since(0).events.map((event) => JSON.stringify(event.payload));
+      expect(
+        paths.some(
+          (path) =>
+            path.includes("node_modules") ||
+            path.includes(".GIT") ||
+            path.includes("history") ||
+            path.includes("x.tmp"),
+        ),
+      ).toBe(false);
+    } finally {
+      runtime.close();
+      hub.close();
+    }
+  });
+
+  it("should reconcile through a symlinked workspace but never attach a directory link escaping it", async () => {
+    const realWs = tmp("hr-blind-real-");
+    writeFileSync(join(realWs, "doc.html"), DOC, "utf8");
+    const outside = tmp("hr-blind-outside-");
+    mkdirSync(join(outside, "evil"));
+    writeFileSync(join(outside, "evil", "x.html"), DOC, "utf8");
+    const linkRoot = tmp("hr-blind-link-");
+    const linkWs = join(linkRoot, "ws-link");
+    symlinkSync(realWs, linkWs);
+    const { mounts, readyFns, added } = blindSource();
+    const { runtime, hub, ring, tap } = runtimeOf(linkWs, mounts);
+    try {
+      const root = await rootMountDir(mounts);
+      // The mount anchors at the resolved workspace, not the link path.
+      expect(root).toBe(realpathSync(realWs));
+      mkdirSync(join(realWs, "sub"));
+      writeFileSync(join(realWs, "sub", "x.html"), DOC, "utf8");
+      // A blind-window symlink pointing outside the workspace: it is a leaf in
+      // the walk, never descended and never attached as a directory.
+      symlinkSync(join(outside, "evil"), join(realWs, "linked-out"));
+      const ready = readyFns.get(root);
+      expect(ready).toBeDefined();
+      ready?.();
+      await tap.next(libraryFrame("sub/x.html"));
+      expect(added).toEqual([join(realWs, "sub")]);
+      const paths = ring.since(0).events.map((event) => JSON.stringify(event.payload));
+      expect(paths.some((path) => path.includes("evil") || path.includes("linked-out"))).toBe(
+        false,
+      );
     } finally {
       runtime.close();
       hub.close();

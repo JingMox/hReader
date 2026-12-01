@@ -39,7 +39,8 @@ const untilFrames = async (
       setTimeout(resolve, 10);
     });
   }
-  if (!predicate(sse.frames)) throw new Error(`等帧超时；现有：${JSON.stringify(sse.frames)}`);
+  if (!predicate(sse.frames))
+    throw new Error(`frame wait timed out; received: ${JSON.stringify(sse.frames)}`);
 };
 
 const isDocChanged = (frame: SseFrame): boolean => frame.data.includes('"type":"doc.changed"');

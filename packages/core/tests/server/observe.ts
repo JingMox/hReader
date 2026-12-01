@@ -21,7 +21,7 @@ export interface MountedWatch {
  * the wait is an event edge, never a poll).
  */
 export const mountLog = (
-  handleOf: () => ReturnType<WatchFn>,
+  handleOf: (dir: string) => ReturnType<WatchFn>,
 ): {
   readonly watch: WatchFn;
   readonly mounts: MountedWatch[];
@@ -41,7 +41,7 @@ export const mountLog = (
     watch: (dir, emit, options) => {
       mounts.push({ dir, recursive: options.recursive, emit });
       flush();
-      return handleOf();
+      return handleOf(dir);
     },
     whenMounted: (ready) => {
       if (ready(mounts)) return Promise.resolve();

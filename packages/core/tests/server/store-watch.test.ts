@@ -237,6 +237,30 @@ describe("createStoreWatch · meta table reconcile", () => {
     // The note is newer than the seeding read: "old" reads as a change against it.
     expect(docIds(ring, "doc.meta")).toEqual(["doc.html"]);
   });
+
+  it("should re-announce an identical record restored through an HTTP write after its removal was announced", async () => {
+    const { fs, stores } = setup({ [META_PATH]: tableOf({}) });
+    await stores.seed();
+    fs.state.files.set(META_PATH, encodeUtf8(tableOf({ "doc.html": ["x"] })));
+    await stores.onMetaFile();
+    fs.state.files.set(META_PATH, encodeUtf8(tableOf({})));
+    await stores.onMetaFile();
+    // The announced state is now "removed": an HTTP write restoring the same
+    // fingerprint must publish again, or readers keep the record removed.
+    const again = stores.noteWritten(written({ meta: { tags: ["x"] } satisfies DocMetaRecord }));
+    expect(again.metaAlreadyAnnounced).toBe(false);
+  });
+
+  it("should re-announce a record written back after an intervening announced state", async () => {
+    const { fs, stores } = setup({ [META_PATH]: tableOf({}) });
+    await stores.seed();
+    fs.state.files.set(META_PATH, encodeUtf8(tableOf({ "doc.html": ["x"] })));
+    await stores.onMetaFile();
+    stores.noteWritten(written({ meta: { tags: ["y"] } satisfies DocMetaRecord }));
+    // The announced fingerprint moved to Y: writing X back is a real change.
+    const back = stores.noteWritten(written({ meta: { tags: ["x"] } satisfies DocMetaRecord }));
+    expect(back.metaAlreadyAnnounced).toBe(false);
+  });
 });
 
 describe("createStoreWatch · sidecar reconcile", () => {
