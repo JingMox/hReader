@@ -90,7 +90,7 @@ describe("settings modal · browser extension section", () => {
     s.dispose();
   });
 
-  it("should dispatch /browser-host-install and lock the section until the push on install", () => {
+  it("should dispatch /browser-host-install and lock the section until the push when installing", () => {
     const s = createSandbox();
     s.hrd.openSettingsModal();
     pushStatus(s);

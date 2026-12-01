@@ -147,7 +147,7 @@ describe("preference read/write", () => {
 });
 
 describe("document context parsing", () => {
-  it("should escape &<>\"' in escapeHtmlText", () => {
+  it('should escape &<>" in escapeHtmlText', () => {
     const s = createSandbox();
     expect(s.hrd.escapeHtmlText('<a href="x">&"y"</a>')).toBe(
       "&lt;a href=&quot;x&quot;&gt;&amp;&quot;y&quot;&lt;/a&gt;",
