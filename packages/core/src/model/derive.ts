@@ -1,4 +1,4 @@
-// 这层管：把 ParsedHtml 投影成只读 DocumentModel（单趟先序、收尾冻结）；不二次解析、不改入参。
+// This layer owns: projecting a ParsedHtml into a read-only DocumentModel (single pre-order pass, freeze on close); no re-parsing, no mutating the input.
 
 import { HrError } from "../hr-error";
 import { type HtmlElementNode, type HtmlNode, type ParsedHtml } from "../html/constants";
@@ -11,9 +11,9 @@ interface Draft {
   readonly id: string;
   readonly tag: string;
   readonly component: string | undefined;
-  /** 按文档序累积的原始文本片段，收尾时一次归一。 */
+  /** Raw text pieces accumulated in document order, normalized once at close. */
   readonly textPieces: string[];
-  /** 子节点收尾（冻结）后回填，因此这里拿到的都是成品。 */
+  /** Children are filled back in after they close (freeze), so everything landing here is finished. */
   readonly children: DocumentModel[];
 }
 
@@ -23,7 +23,7 @@ type Task =
 
 interface DeriveState {
   readonly tasks: Task[];
-  /** 已进入但未收尾的块级祖先；栈顶即当前文本的归属节点。 */
+  /** Entered but not yet closed block ancestors; the stack top owns the current text. */
   readonly open: Draft[];
   root: DocumentModel | undefined;
   articles: number;
@@ -79,7 +79,7 @@ const enterArticle = (node: HtmlElementNode, state: DeriveState): void => {
   }
   const draft = draftOf(node, ARTICLE_TAG);
   if (draft.id === "") {
-    // 不点名 `injectNodeIds`：那是内部函数，用户手上没有这个入口（B-02）。
+    // Don't name `injectNodeIds`: that's an internal function and users don't have that entry point (B-02).
     throw new HrError(
       "needs_normalize",
       `<${ARTICLE_TAG}> 缺少合法的 data-hr-id：这份文档还没 normalize 过（先跑 hr normalize --write）`,
@@ -90,7 +90,7 @@ const enterArticle = (node: HtmlElementNode, state: DeriveState): void => {
   pushChildren(node, state);
 };
 
-/** 块级子树的边界在渲染上是换行：给父节点的文本补一个空格，避免 "lo"+"hi" 粘成 "lohi"。 */
+/** A block subtree's boundary renders as a line break: append a space to the parent's text so "lo"+"hi" doesn't fuse into "lohi". */
 const separateBlock = (owner: Draft): void => {
   owner.textPieces.push(" ");
 };
@@ -145,8 +145,8 @@ const exitDraft = (draft: Draft, state: DeriveState): void => {
 };
 
 /**
- * 单趟先序遍历 + 显式栈：深度只影响栈长度，不会爆调用栈。
- * 文本节点一律归到最近的未收尾块级祖先（块级后代自成节点，天然被隔开）。
+ * Single pre-order pass + explicit stack: depth only affects stack length, never overflows the call stack.
+ * Text nodes always belong to the nearest open block ancestor (block descendants become their own nodes and are naturally separated).
  */
 export const toDocumentModel = (parsed: ParsedHtml): DocumentModel => {
   const state: DeriveState = {

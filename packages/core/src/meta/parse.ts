@@ -1,4 +1,4 @@
-// 这层管：把 `<script id="hr-meta">` 的 JSON 读成类型化批注；不校验 targetId 是否存在（消费方做）。
+// This layer owns: reading the `<script id="hr-meta">` JSON into typed annotations; it does not check that targetId exists (the consumer does).
 
 import { z } from "zod";
 
@@ -22,7 +22,7 @@ const invalidMeta = (message: string): Diagnostic => ({
   message,
 });
 
-/** 阅读器写的是新字段（`nodeId`/`note`），旧版 meta 是 `targetId`/`comment`：两套都要读得出来。 */
+/** The reader writes the new fields (`nodeId`/`note`); legacy meta uses `targetId`/`comment`: both spellings must parse. */
 const annotationSchema = z.object({
   id: looseString,
   targetId: looseString,
@@ -44,7 +44,7 @@ const findMetaScript = (root: HtmlNode): HtmlElementNode | undefined => {
     if (current.kind !== "element") {
       continue;
     }
-    // 与 `html/parse.ts` 同口径：meta 脚本按 HTML 原生 `id` 属性识别（不是 `data-hr-id`）。
+    // Same convention as `html/parse.ts`: the meta script is recognized by the native HTML `id` attribute (not `data-hr-id`).
     if (current.tag === "script" && attributeOf(current, "id") === META_SCRIPT_ID) {
       return current;
     }
@@ -89,7 +89,7 @@ const annotationsOf = (value: unknown): ParsedMeta => {
   return { annotations, diagnostics };
 };
 
-/** 缺 `<script id="hr-meta">` 是合法形态：返回空批注且**不**发诊断。 */
+/** A missing `<script id="hr-meta">` is a legal shape: return empty annotations and **no** diagnostic. */
 export const readMeta = (parsed: ParsedHtml): ParsedMeta => {
   const script = findMetaScript(parsed.root);
   if (script === undefined) {

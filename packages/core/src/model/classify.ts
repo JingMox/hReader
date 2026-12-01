@@ -1,4 +1,4 @@
-// 这层管：把 ParsedHtml 分三档（托管 / 可归一 / 外来）；不派生模型、不抛异常。
+// This layer owns: classifying a ParsedHtml into three tiers (managed / normalizable / foreign); it does not derive models or throw.
 
 import {
   ARTICLE_TAG,
@@ -14,7 +14,7 @@ export type DocClass = "managed" | "normalizable" | "foreign";
 export interface Classification {
   readonly cls: DocClass;
   readonly articles: number;
-  /** `foreign` 时给人话原因，可直接进 UI 横幅。 */
+  /** For `foreign`, a human-readable reason that can go straight into a UI banner. */
   readonly reason?: string;
 }
 
@@ -31,11 +31,11 @@ const articleNodesOf = (root: HtmlNode): readonly HtmlElementNode[] => {
 };
 
 /**
- * 分档判据与 `toDocumentModel` 的抛错点一一对应：
- * - 0 个或多于 1 个 `<article>` → foreign（多 article 是合法 HTML，不是损坏，不报错）；
- * - 恰好 1 个但 `data-hr-id` 不合法 → normalizable（`hr normalize --write` 能修）；
- * - 恰好 1 个且 id 合法 → managed（derive 必成功）。
- * 多个 `<article>` 时不存在"哪个算正文"，不给其中任何一个记 kind/id。
+ * The tier criteria map one-to-one onto `toDocumentModel`'s throw points:
+ * - 0 or more than 1 `<article>` → foreign (multiple articles are legal HTML, not corruption, no error);
+ * - exactly 1 but invalid `data-hr-id` → normalizable (`hr normalize --write` can fix it);
+ * - exactly 1 and a valid id → managed (derive always succeeds).
+ * With several `<article>`s there is no "which one is the body", so none of them gets a kind/id.
  */
 export const classifyDocument = (parsed: ParsedHtml): Classification => {
   const articles = articleNodesOf(parsed.root);

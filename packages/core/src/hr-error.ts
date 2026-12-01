@@ -1,5 +1,5 @@
-// 这层管：对外错误契约（稳定 code + instanceof 判定）；不管文案、本地化与 IO。
-// code 联合类型随功能卡扩展，已分配的值不得改名或复用。
+// This layer owns: the external error contract (stable code + instanceof checks); copy, localization and IO are out of scope.
+// The code union grows with each feature card; already-assigned values must never be renamed or reused.
 
 export type HrErrorCode =
   | "invalid_html"
@@ -29,27 +29,27 @@ export type HrErrorCode =
   | "unauthorized"
   | "forbidden_origin"
   | "daemon_already_running"
-  // 批注 / 撤销（只三个新码，`not_found` 复用既有值）
+  // Annotations / undo (only three new codes; `not_found` reuses an existing value)
   | "invalid_payload"
   | "nothing_to_undo"
   | "anchor_lost"
-  // 风格提取（`llm_failure` 的 message 里不许出现 key、prompt 或响应体原文）
+  // Style extraction (the `llm_failure` message must never contain the key, prompt or response body verbatim)
   | "llm_failure"
   | "file_exists"
-  // 打印导出——`no_article` 指源文档里没有 `<article>`，本码指 `<article>` 在但裁完无文本，两者不许合并
+  // Print export — `no_article` means the source document has no `<article>`; this code means `<article>` exists but nothing is left after clipping; the two must not be merged
   | "empty_document"
-  // 真 Chrome 渲染——四个码共用 exit 3（进程/环境问题，不是用户输入问题）
+  // Real Chrome rendering — four codes share exit 3 (process/environment problems, not user-input problems)
   | "chrome_missing"
   | "chrome_failed"
   | "render_timeout"
   | "render_empty"
-  // 文档缺 `data-hr-id` 是可一步修好的状态（`hr normalize --write`），不当用法错以外的错
+  // A document missing `data-hr-id` is fixable in one step (`hr normalize --write`), so it is an error other than a usage error
   | "needs_normalize"
-  // 端口被别的进程占——与 `daemon_already_running`（确实有 daemon 在跑）是两件事
+  // The port is taken by another process — a different situation from `daemon_already_running` (a daemon really is running)
   | "port_in_use"
-  // 片段内容模型与目标容器不兼容（用户换容器/改 HTML 就能修，故与 `invalid_input` 分开）
+  // The fragment's content model is incompatible with the target container (the user can fix it by changing container or HTML, so it stays separate from `invalid_input`)
   | "content_model_conflict"
-  // 文档里两个元素共用同一个 data-hr-id（`normalize` 会把重复的那个改名，但读/写入口必须先拒绝歧义）
+  // Two elements share the same data-hr-id (`normalize` renames the duplicate, but read/write entry points must reject ambiguity first)
   | "duplicate_id"
   // Templates: `unknown_template` means no tier has this id, while `invalid_template` means it was found but is broken or out of bounds
   | "unknown_template"
@@ -68,26 +68,30 @@ export type HrErrorCode =
   | "unknown_type";
 
 /**
- * `invalid_selector` 有两种成因（文法不合法 / 选择器命中多个可寻址元素），
- * 报文之外必须给程序一个稳定的判别面：让调用方去正则 `message` 太脆，而多开一个错误码
- * 会打破「码表已冻结」的约定。`reason` 就是这两种成因的判别面。
+ * `invalid_selector` has two causes (grammatically invalid / the selector matched several
+ * addressable elements), and beyond the message programs need a stable way to tell them
+ * apart: making callers regex the `message` is fragile, while adding another error code
+ * would break the "code table is frozen" convention. `reason` is that discriminator.
  */
 export interface HrErrorData {
   readonly reason: "syntax" | "ambiguous";
-  /** 这次歧义里**可选项的总数**（候选上限截断不影响它）。
-   * 它不是“选择器命中了几个元素”——那个数在 `matches`；两种成因都自洽的是“可选项数”，
-   * 多义命中时等于 `addressable`，截断时仍等于 `addressable` 而不是 `candidates.length`
-   * （不变式 `candidates.length === Math.min(count, 5)`）；双解释时恒为 2（id 一个 + 选择器一个）。 */
+  /** The **total number of options** in this ambiguity (the candidate cap truncation does not affect it).
+   * It is not "how many elements the selector matched" — that number lives in `matches`; the count that is
+   * self-consistent under both causes is "number of options": on ambiguous match it equals `addressable`,
+   * under truncation it still equals `addressable` rather than `candidates.length`
+   * (invariant `candidates.length === Math.min(count, 5)`); under dual interpretation it is always 2
+   * (one id + one selector). */
   readonly count?: number;
-  /** 选择器命中元素数（含不可寻址）；截断时与 `count` 不等。 */
+  /** Number of elements the selector matched (including non-addressable ones); differs from `count` under truncation. */
   readonly matches?: number;
-  /** 多义时候选 `data-hr-id`，文档序。 */
+  /** Candidate `data-hr-id`s on ambiguous match, in document order. */
   readonly candidates?: readonly string[];
 }
 
 /**
- * 唯一对外错误类型。跨包用 `instanceof HrError` 判定，按 `code` 分支；
- * `message` 只给人看，程序判定必须依赖 `code`（需要细分时看 `data.reason`）。
+ * The only public error type. Across packages, decide with `instanceof HrError` and branch on `code`;
+ * `message` is for humans only — programmatic decisions must rely on `code`
+ * (use `data.reason` when a finer distinction is needed).
  */
 export class HrError extends Error {
   readonly code: HrErrorCode;

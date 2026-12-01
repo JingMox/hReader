@@ -1,4 +1,4 @@
-// 这层管：排版约束子模块对外的门面（组件规约、排版检查、文档形态骨架）；不承载实现。
+// This layer owns: the layout-constraint submodule's public facade (component spec, layout checks, document-kind skeletons); it carries no implementation.
 
 export { checkLayout, LAYOUT_ISSUE_LIMIT } from "./check";
 export { COMPONENT_RULES } from "./components";

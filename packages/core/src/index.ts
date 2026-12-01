@@ -1,4 +1,4 @@
-// 这层管：`@hreader/core` 唯一公开入口；不承载实现。
+// This layer owns: the single public entry point of `@hreader/core`; it carries no implementation.
 
 export { HrError } from "./hr-error";
 export type { HrErrorCode, HrErrorData } from "./hr-error";
@@ -139,8 +139,8 @@ export type {
   PatchTargetInput,
   UndoResult,
 } from "./io";
-// 其余结构类型（attrs/各叶子节点）收在 src/html/index.ts：消费方经 `HtmlNode` 联合自取，
-// 入口重复导出只会让"极小导出面"名存实亡。
+// The remaining structural types (attrs / the leaf nodes) live in src/html/index.ts: consumers
+// pick them off the `HtmlNode` union; re-exporting them here would hollow out the "minimal export surface".
 export type {
   Diagnostic,
   DiagnosticCode,
@@ -150,7 +150,7 @@ export type {
   ParsedHtml,
 } from "./html";
 
-// ---- 批注（纯层）+ 落盘编排 + 撤销 ----
+// ---- Annotations (pure layer) + persistence orchestration + undo ----
 export {
   ANCHOR_LIMITS,
   annotationIdOf,
@@ -273,7 +273,7 @@ export type { CaptureAsset, WriteCaptureInput, WriteCaptureResult } from "./capt
 // ---- text (pure layer): the surrogate-safe cut shared across packages ----
 export { cutAtCodePoint } from "./text";
 
-// ---- 排版约束：组件规约、写入时检查、文档形态骨架 ----
+// ---- Layout constraints: component spec, write-time checks, document-kind skeletons ----
 export {
   checkLayout,
   COMPONENT_RULES,

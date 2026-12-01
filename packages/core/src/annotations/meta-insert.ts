@@ -1,12 +1,12 @@
-// 这层管：**没有 meta 脚本时插到哪**——优先 `<article>` 末尾，其次 `<body>` 末尾，都没有就追加。
-// 全部用解析器的 span 定位：正文里的字面 `</body>` 文本节点不会影响插入点。
-// 只做纯字符串拼接；"插什么 script"由调用方（store 的完整 meta / server 的首条批注）决定。
+// This layer owns: **where to insert when there is no meta script** — prefer the end of `<article>`, then the end of `<body>`, else append.
+// Everything is located with parser spans: a literal `</body>` text node in the body does not affect the insertion point.
+// Only pure string concatenation here; *which* script to insert is decided by the caller (store's full meta / server's first annotation).
 
 import { type HtmlElementNode, type HtmlNode } from "../html/constants";
 import { parseHtml } from "../html/parse";
 import { spanOf } from "../html/span";
 
-/** 解析树里的元素，文档顺序（数组迭代器按下标走，循环中 `push` 的子节点会被同一轮访问到）。 */
+/** Elements of the parse tree in document order (the array iterator walks by index, so children `push`ed mid-loop are visited in the same pass). */
 export const elementsOf = (root: HtmlNode): readonly HtmlElementNode[] => {
   const out: HtmlElementNode[] = [];
   const stack: HtmlNode[] = [root];
@@ -20,8 +20,9 @@ export const elementsOf = (root: HtmlNode): readonly HtmlElementNode[] => {
 };
 
 /**
- * 把完整的 `<script id="hr-meta">…</script>` 片段插到定位点：`article`/`body` 的 `innerEnd`。
- * 合成节点（片段输入的 `body`）区间是零宽的——`end <= start` 时退回"追加到末尾"，否则会插到文首。
+ * Insert a complete `<script id="hr-meta">…</script>` fragment at the anchor: the `innerEnd`
+ * of `article`/`body`. Synthetic nodes (the `body` of a fragment input) have a zero-width
+ * range — when `end <= start` fall back to "append at the end", otherwise it would land at the top.
  */
 export const insertMeta = (html: string, script: string): string => {
   const parsed = parseHtml(html, { locations: true });

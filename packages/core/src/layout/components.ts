@@ -1,13 +1,13 @@
-// 这层管：语义组件的结构规约表（根标签、直接子元素的个数与必备项）；不遍历文档、不产出诊断。
+// This layer owns: the structure spec table for semantic components (root tags, direct-child counts and required children); it does not walk documents or produce diagnostics.
 
 export interface ComponentRule {
-  /** `data-hr-component` 的取值，与 `html/constants.ts` 的 `COMPONENT_WHITELIST` 一一对应。 */
+  /** The `data-hr-component` value, one-to-one with `COMPONENT_WHITELIST` in `html/constants.ts`. */
   readonly name: string;
-  /** 允许的根标签。 */
+  /** Allowed root tags. */
   readonly roots: readonly string[];
-  /** 直接子元素个数的闭区间。 */
+  /** Closed interval for the number of direct children. */
   readonly count: readonly [min: number, max: number];
-  /** 每组至少要有一个直接子元素命中（组内是“或”，组间是“且”）。 */
+  /** Each group needs at least one direct-child match (OR within a group, AND across groups). */
   readonly requires: readonly (readonly string[])[];
 }
 

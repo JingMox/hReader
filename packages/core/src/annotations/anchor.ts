@@ -1,9 +1,9 @@
-// 这层管：TextQuoteSelector 的解析与消歧；纯函数，不 IO、不抛错。
-// **失败是返回值**（`anchor_lost` / `orphaned`），不是异常——批注失效时阅读器还要能用。
+// This layer owns: resolving and disambiguating TextQuoteSelectors; pure functions, no IO, no throws.
+// **Failures are return values** (`anchor_lost` / `orphaned`), not exceptions — the reader must keep working when an annotation goes stale.
 
 import type { Annotation, TextAnchor } from "./model";
 
-/** 文档侧只需要两样东西：整块文本与"现存的块 id 集合"。 */
+/** The document side only needs two things: the whole text and the set of live block ids. */
 export interface AnchorDocument {
   readonly text: string;
   readonly nodeIds: readonly string[];
@@ -23,11 +23,11 @@ const occurrenceStarts = (text: string, needle: string): number[] => {
     const at = text.indexOf(needle, from);
     if (at === -1) return starts;
     starts.push(at);
-    from = at + 1; // 允许自重叠（"aaa" 里找 "aa" 有两处），消歧才不会被重叠吃掉
+    from = at + 1; // self-overlap allowed ("aa" occurs twice in "aaa"), so disambiguation isn't eaten by overlap
   }
 };
 
-/** 前/后文匹配：空模板视为"不参与消歧"；越界只比**实际存在**的那一段（越界不算失配）。 */
+/** Prefix/suffix matching: an empty pattern counts as "not part of disambiguation"; out of bounds only compares the segment that **actually exists** (out of bounds is not a mismatch). */
 const fitsContext = (text: string, at: number, anchor: TextAnchor): boolean => {
   const prefixFrom = Math.max(0, at - anchor.prefix.length);
   const prefixShown = text.slice(prefixFrom, at);
@@ -41,11 +41,11 @@ const fitsContext = (text: string, at: number, anchor: TextAnchor): boolean => {
   return prefixOk && suffixOk;
 };
 
-/** 多处命中取"离写入时 `start` 最近"的一处；并列时取靠前的（确定性）。 */
+/** With several hits, take the one closest to the `start` recorded at write time; ties go to the earlier one (deterministic). */
 const closestOf = (candidates: readonly number[], start: number): number =>
   candidates.reduce((best, at) => (Math.abs(at - start) < Math.abs(best - start) ? at : best));
 
-/** 调用点已经保证 `list.length === 1`：`reduce` 无初值时返回唯一元素（不写 `?? 0` 默认值）。 */
+/** Call sites already guarantee `list.length === 1`: `reduce` without an initial value returns the only element (no `?? 0` fallback needed). */
 const onlyOf = (list: readonly number[]): number => list.reduce((first) => first);
 
 const needleOf = (anchor: TextAnchor): string => anchor.exact;
