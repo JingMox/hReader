@@ -35,6 +35,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **Annotate mode on a plain HTML page now exits automatically when the page loops**: a page that keeps navigating itself is pulled back by the nav guard, and the third pull-back within 10 seconds leaves annotate mode with a banner notice (which is held against the looping page until the user acts). Known limitation: a navigation whose commit reaches the reader before the annotate navigation's `load` dispatches — e.g. a parse-time or immediate on-load redirect — keeps the mode on over a document without the annotator; no annotation can land and nothing leaks, and toggling annotate off restores the normal view.
 - **Plain HTML pages are described neutrally**: the reader banner, desktop settings, `hr` notes/help and the MCP tool descriptions no longer call non-managed pages "外来" — they are "普通 HTML 页面" — and the outdated "read-only / not block-editable / not annotatable" notes are gone (plain pages can be annotated in the reader and block-edited by agents through `hr outline` block addresses / the MCP `address` argument). The normalizable banner/action now say "convert to an hReader document (optional)". Error codes, exit codes, HTTP shapes and `--json` fields are unchanged.
 
 ### Fixed

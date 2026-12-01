@@ -48,6 +48,7 @@ export const COPY = {
   annotateCancel: "取消",
   annotateTooLong: "选区过长，无法批注",
   annotateEmpty: "请先输入批注内容",
+  annotateLoopExit: "这个页面在不断跳转，已退出批注模式",
   annPanelTitle: "批注",
   annPending: "待处理",
   annResolved: "已解决",

@@ -866,7 +866,7 @@ const annotateOf = (mints: string[]): ClassifiedBootDeps["annotate"] => ({
   io: {
     mint: () => {
       mints.push("mint");
-      return Promise.resolve("/f/cap/frame?at=t1");
+      return Promise.resolve("/f/cap/frame?annotate=t1");
     },
     list: () => Promise.resolve([]),
     add: () => Promise.resolve(),

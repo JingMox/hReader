@@ -86,7 +86,11 @@ interface Rig {
   readonly listCalls: () => number;
   readonly added: Record<string, unknown>[];
   readonly send: (data: unknown, over?: Partial<IncomingMessage>) => void;
+  /** Deliver the annotator's hello from the frame's window (passes the source+origin+parse guard). */
+  readonly hello: () => void;
   readonly offs: string[];
+  /** Every `schedule` call records {ms, run}; tests fire entries by hand — a cancelled entry's run() is a no-op. */
+  readonly timers: { readonly ms: number; readonly run: () => void; dead: boolean }[];
 }
 
 const rigOf = (
@@ -108,6 +112,7 @@ const rigOf = (
   let mintCalls = 0;
   let listCalls = 0;
   let handler: ((message: IncomingMessage) => void) | undefined;
+  const timers: { ms: number; run: () => void; dead: boolean }[] = [];
   const env: AnnotateEnv = {
     onMessage: (fn) => {
       handler = fn;
@@ -125,7 +130,7 @@ const rigOf = (
   const io: AnnotateIo = {
     mint: () => {
       mintCalls += 1;
-      return over.mint?.() ?? Promise.resolve("/f/cap/frame?at=tok");
+      return over.mint?.() ?? Promise.resolve("/f/cap/frame?annotate=tok");
     },
     list: () => {
       listCalls += 1;
@@ -154,6 +159,19 @@ const rigOf = (
     onError: (cause) => {
       errors.push(cause);
     },
+    schedule: (ms, run) => {
+      const timer = {
+        ms,
+        dead: false,
+        run: () => {
+          if (!timer.dead) run();
+        },
+      };
+      timers.push(timer);
+      return () => {
+        timer.dead = true;
+      };
+    },
     ...(over.panel === true
       ? {
           panel: {
@@ -177,8 +195,16 @@ const rigOf = (
     offs,
     mintCalls: () => mintCalls,
     listCalls: () => listCalls,
+    timers,
     send: (data, messageOver = {}) => {
       handler?.({ source: FRAME_WIN, origin: "null", data, ...messageOver });
+    },
+    hello: () => {
+      handler?.({
+        source: FRAME_WIN,
+        origin: "null",
+        data: { type: "hr-annotator/hello", version: 1 },
+      });
     },
   };
 };
@@ -223,7 +249,7 @@ describe("annotate widget · toggle", () => {
     const handle = mountAnnotate(rig.deps);
     handle.repaint("foreign");
     await enterActive(rig);
-    expect(rig.frameCalls).toEqual(["sandbox:allow-scripts", "nav:/f/cap/frame?at=tok"]);
+    expect(rig.frameCalls).toEqual(["sandbox:allow-scripts", "nav:/f/cap/frame?annotate=tok"]);
 
     rig.fake.fire(BTN, "click", {});
     expect(rig.frameCalls.slice(2)).toEqual(["sandbox:", "nav:/f/cap/doc.html"]);
@@ -238,7 +264,7 @@ describe("annotate widget · toggle", () => {
     const gate = deferred<string>();
     let n = 0;
     const rig = rigOf({
-      mint: () => (++n === 1 ? gate.promise : Promise.resolve("/f/cap/frame?at=t2")),
+      mint: () => (++n === 1 ? gate.promise : Promise.resolve("/f/cap/frame?annotate=t2")),
     });
     mountAnnotate(rig.deps);
     rig.fake.fire(BTN, "click", {});
@@ -250,9 +276,9 @@ describe("annotate widget · toggle", () => {
     expect(rig.frameCalls).toHaveLength(0);
 
     rig.fake.fire(BTN, "click", {});
-    gate.resolve("/f/cap/frame?at=t2");
+    gate.resolve("/f/cap/frame?annotate=t2");
     await tick();
-    expect(rig.frameCalls).toEqual(["sandbox:allow-scripts", "nav:/f/cap/frame?at=t2"]);
+    expect(rig.frameCalls).toEqual(["sandbox:allow-scripts", "nav:/f/cap/frame?annotate=t2"]);
   });
 });
 
@@ -268,7 +294,7 @@ describe("annotate widget · message intake", () => {
     rig.send("garbage");
     expect(rig.listCalls()).toBe(0);
 
-    rig.send({ type: "hr-annotator/hello", version: 1 });
+    rig.hello();
     await tick();
     expect(rig.listCalls()).toBe(1);
   });
@@ -276,7 +302,7 @@ describe("annotate widget · message intake", () => {
   it("should drop everything while inactive", async () => {
     const rig = rigOf();
     mountAnnotate(rig.deps);
-    rig.send({ type: "hr-annotator/hello", version: 1 });
+    rig.hello();
     await tick();
     expect(rig.listCalls()).toBe(0);
   });
@@ -285,7 +311,7 @@ describe("annotate widget · message intake", () => {
     const rig = rigOf();
     mountAnnotate(rig.deps);
     await enterActive(rig);
-    rig.send({ type: "hr-annotator/hello", version: 1 });
+    rig.hello();
     await tick();
     expect(rig.posted).toEqual([
       {
@@ -300,7 +326,7 @@ describe("annotate widget · message intake", () => {
     const rig = rigOf({ list: () => Promise.reject(new Error("sidecar down")) });
     mountAnnotate(rig.deps);
     await enterActive(rig);
-    rig.send({ type: "hr-annotator/hello", version: 1 });
+    rig.hello();
     await tick();
     expect(rig.errors).toHaveLength(1);
   });
@@ -310,7 +336,7 @@ describe("annotate widget · popover", () => {
   const enterWithList = async (rig: Rig): Promise<void> => {
     mountAnnotate(rig.deps);
     await enterActive(rig);
-    rig.send({ type: "hr-annotator/hello", version: 1 });
+    rig.hello();
     await tick();
   };
 
@@ -468,7 +494,7 @@ describe("annotate widget · popover", () => {
     const rig = rigOf({ list: () => Promise.resolve(items), panel: true });
     const handle = mountAnnotate(rig.deps);
     await enterActive(rig);
-    rig.send({ type: "hr-annotator/hello", version: 1 });
+    rig.hello();
     await tick();
     rig.send({ type: "hr-annotator/open", id: "a1" });
     expect(attrsOf(rig, `${ANN_PANEL} [data-hr-annotation="a1"]`, "data-hr-selected").at(-1)).toBe(
@@ -540,7 +566,7 @@ describe("annotate widget · panel lifecycle", () => {
     expect(attrsOf(rig, PARENT, "data-hr-annotate").at(-1)).toBe("");
     expect(attrsOf(rig, ANN_PANEL, "hidden").at(-1)).toBe("<removed>");
 
-    rig.send({ type: "hr-annotator/hello", version: 1 });
+    rig.hello();
     await tick();
     const childCalls = rig.fake.calls.filter((c) => c.op === "children");
     expect(childCalls.some((c) => c.args[0] === ANN_PENDING)).toBe(true);
@@ -560,6 +586,61 @@ describe("annotate widget · panel lifecycle", () => {
   });
 });
 
+describe("annotate widget · nav guard entry points", () => {
+  it("should ignore pullBack while inactive", () => {
+    const rig = rigOf();
+    const handle = mountAnnotate(rig.deps);
+    handle.pullBack();
+    expect(rig.mintCalls()).toBe(0);
+    expect(rig.timers).toHaveLength(0);
+  });
+
+  it("should ignore pullBack after destroy", async () => {
+    const rig = rigOf();
+    const handle = mountAnnotate(rig.deps);
+    await enterActive(rig);
+    handle.destroy();
+    handle.pullBack();
+    expect(rig.mintCalls()).toBe(1);
+  });
+
+  it("should arm no timers on the pull-back path until a pull-back lands", async () => {
+    const rig = rigOf();
+    const handle = mountAnnotate(rig.deps);
+    await enterActive(rig); // D89: there is no escape timer — only pull-backs schedule
+    expect(rig.timers).toHaveLength(0);
+    handle.refresh();
+    await tick(); // a re-minted navigation arms nothing either
+    expect(rig.timers).toHaveLength(0);
+    expect(handle.isActive()).toBe(true);
+  });
+
+  it("should not let stale pull-back expiries eat the pull count after re-entering", async () => {
+    const rig = rigOf();
+    const handle = mountAnnotate(rig.deps);
+    await enterActive(rig);
+    rig.hello();
+    handle.pullBack(); // pulls = 1, expiry timer armed (timers[0])
+    await tick();
+    handle.pullBack(); // pulls = 2, second expiry timer armed (timers[1])
+    await tick();
+    rig.fake.fire(BTN, "click", {}); // exit: count resets and both expiries are canceled
+    const stale = rig.timers.filter((t) => t.ms === 10_000 && !t.dead).length;
+    expect(stale).toBe(0);
+    await enterActive(rig); // re-enter → a fresh session count
+    rig.hello();
+    handle.pullBack(); // pulls = 1
+    await tick();
+    handle.pullBack(); // pulls = 2
+    await tick();
+    rig.timers[0]?.run(); // the session-1 expiry landing now must not eat the new count
+    handle.pullBack(); // pulls = 3 → exit with the loop notice
+    await tick();
+    expect(handle.isActive()).toBe(false);
+    expect(rig.errors).toEqual([COPY.annotateLoopExit]);
+  });
+});
+
 describe("annotate widget · refresh and destroy", () => {
   it("should re-mint on doc.changed and navigate only when still active", async () => {
     const rig = rigOf();
@@ -568,7 +649,7 @@ describe("annotate widget · refresh and destroy", () => {
     handle.refresh();
     await tick();
     expect(rig.mintCalls()).toBe(2);
-    expect(rig.frameCalls.at(-1)).toBe("nav:/f/cap/frame?at=tok");
+    expect(rig.frameCalls.at(-1)).toBe("nav:/f/cap/frame?annotate=tok");
     // refresh does not re-set the sandbox (still allow-scripts).
     expect(rig.frameCalls.filter((c) => c.startsWith("sandbox"))).toHaveLength(1);
 
@@ -585,7 +666,7 @@ describe("annotate widget · refresh and destroy", () => {
     const rig = rigOf({
       mint: () => {
         calls += 1;
-        return calls === 1 ? Promise.resolve("/f/cap/frame?at=t1") : gate.promise;
+        return calls === 1 ? Promise.resolve("/f/cap/frame?annotate=t1") : gate.promise;
       },
     });
     const handle = mountAnnotate(rig.deps);
@@ -607,14 +688,14 @@ describe("annotate widget · refresh and destroy", () => {
     handle.refresh(); // inactive → no mint
     rig.fake.fire(BTN, "click", {}); // enter: pending mint
     handle.destroy();
-    gate.resolve("/f/cap/frame?at=late");
+    gate.resolve("/f/cap/frame?annotate=late");
     await tick();
     expect(rig.frameCalls).toHaveLength(0);
     expect(rig.offs).toContain("message");
     expect(attrsOf(rig, BTN, "hidden").at(-1)).toBe("");
     expect(attrsOf(rig, POP, "hidden").at(-1)).toBe("");
     // A message after destroy must be a no-op.
-    rig.send({ type: "hr-annotator/hello", version: 1 });
+    rig.hello();
     await tick();
     expect(rig.listCalls()).toBe(0);
   });
@@ -623,7 +704,7 @@ describe("annotate widget · refresh and destroy", () => {
     const rig = rigOf();
     const handle = mountAnnotate(rig.deps);
     await enterActive(rig);
-    rig.send({ type: "hr-annotator/hello", version: 1 });
+    rig.hello();
     await tick();
     rig.send(SELECTION);
     handle.destroy();
@@ -642,14 +723,14 @@ describe("annotate widget · refresh and destroy", () => {
     const gate = deferred<string>();
     let n = 0;
     const rig = rigOf({
-      mint: () => (++n === 1 ? Promise.resolve("/f/cap/frame?at=t1") : gate.promise),
+      mint: () => (++n === 1 ? Promise.resolve("/f/cap/frame?annotate=t1") : gate.promise),
     });
     const handle = mountAnnotate(rig.deps);
     handle.repaint("foreign");
     await enterActive(rig);
     handle.refresh();
     rig.fake.fire(BTN, "click", {}); // exit while the re-mint is pending
-    gate.resolve("/f/cap/frame?at=stale");
+    gate.resolve("/f/cap/frame?annotate=stale");
     await tick();
     expect(rig.frameCalls.at(-1)).toBe("nav:/f/cap/doc.html");
   });
@@ -692,7 +773,7 @@ describe("annotate widget · refresh and destroy", () => {
     const rig = rigOf({ add: () => gate.promise });
     const handle = mountAnnotate(rig.deps);
     await enterActive(rig);
-    rig.send({ type: "hr-annotator/hello", version: 1 });
+    rig.hello();
     rig.send(SELECTION);
     rig.fake.fire(DRAFT, "input", { value: "n" });
     rig.fake.fire(SAVE, "click", {});
@@ -707,7 +788,7 @@ describe("annotate widget · refresh and destroy", () => {
     const rig2 = rigOf({ add: () => fail.promise });
     const handle2 = mountAnnotate(rig2.deps);
     await enterActive(rig2);
-    rig2.send({ type: "hr-annotator/hello", version: 1 });
+    rig2.hello();
     rig2.send(SELECTION);
     rig2.fake.fire(DRAFT, "input", { value: "n" });
     rig2.fake.fire(SAVE, "click", {});
@@ -721,7 +802,7 @@ describe("annotate widget · refresh and destroy", () => {
     const gate = deferred<string>();
     let n = 0;
     const rig = rigOf({
-      mint: () => (++n === 1 ? Promise.resolve("/f/cap/frame?at=t1") : gate.promise),
+      mint: () => (++n === 1 ? Promise.resolve("/f/cap/frame?annotate=t1") : gate.promise),
     });
     const handle = mountAnnotate(rig.deps);
     handle.repaint("foreign");
@@ -738,7 +819,7 @@ describe("annotate widget · refresh and destroy", () => {
     const rig = rigOf({ list: () => gate.promise });
     const handle = mountAnnotate(rig.deps);
     await enterActive(rig);
-    rig.send({ type: "hr-annotator/hello", version: 1 });
+    rig.hello();
     handle.destroy();
     gate.resolve([PAINT_OK]);
     await tick();
@@ -748,7 +829,7 @@ describe("annotate widget · refresh and destroy", () => {
     const rig2 = rigOf({ list: () => failGate.promise });
     const handle2 = mountAnnotate(rig2.deps);
     await enterActive(rig2);
-    rig2.send({ type: "hr-annotator/hello", version: 1 });
+    rig2.hello();
     handle2.destroy();
     failGate.reject(new Error("late"));
     await tick();
@@ -766,7 +847,7 @@ describe("annotate widget · focusAnnotation (D61 search hits)", () => {
     expect(rig.mintCalls()).toBe(1);
     await tick(); // mint resolves → active + panel open
 
-    rig.send({ type: "hr-annotator/hello", version: 1 });
+    rig.hello();
     await tick(); // list renders → pendingSelect consumed → select
 
     expect(attrsOf(rig, `${ANN_PANEL} [data-hr-annotation="a1"]`, "data-hr-selected").at(-1)).toBe(
@@ -781,7 +862,7 @@ describe("annotate widget · focusAnnotation (D61 search hits)", () => {
     const rig = rigOf({ panel: true });
     const handle = mountAnnotate(rig.deps);
     await enterActive(rig);
-    rig.send({ type: "hr-annotator/hello", version: 1 });
+    rig.hello();
     await tick();
     const lists = rig.listCalls();
 
@@ -806,9 +887,9 @@ describe("annotate widget · focusAnnotation (D61 search hits)", () => {
     expect(rig.mintCalls()).toBe(1);
     expect(rig.listCalls()).toBe(0);
 
-    gate.resolve("/f/cap/frame?at=t1");
+    gate.resolve("/f/cap/frame?annotate=t1");
     await tick();
-    rig.send({ type: "hr-annotator/hello", version: 1 });
+    rig.hello();
     await tick();
     expect(attrsOf(rig, `${ANN_PANEL} [data-hr-annotation="a1"]`, "data-hr-selected").at(-1)).toBe(
       "true",

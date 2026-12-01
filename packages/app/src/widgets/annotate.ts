@@ -13,6 +13,7 @@ import {
   type WireAnchor,
 } from "../annotate-proto.ts";
 import type { Host } from "../dom.ts";
+import type { Schedule } from "../flash.ts";
 import { releaseFocusInside } from "../focus.ts";
 import { mountAnnPanel, type AnnPanelHandle, type AnnPanelIo } from "./ann-panel.ts";
 import { COPY } from "./copy.ts";
@@ -64,8 +65,19 @@ export interface AnnotateDeps {
   readonly sandboxOff: () => string;
   /** The normal frame URL to restore on annotate-mode exit. */
   readonly docSrc: () => string;
-  /** mint/list/add failures land on the banner error slot (foreign's reportError). */
+  /** mint/list/add failures land on the banner error slot (foreign's reportError); the auto-exit notice rides the same slot. */
   readonly onError: (cause: unknown) => void;
+  /**
+   * Clears the banner error slot on annotate entry — a stale nav-block / mint
+   * error must not show while annotate mode is on, and clearing a held
+   * loop-exit notice is the decided re-entry reset. Absent = no slot wired.
+   */
+  readonly clearError?: (() => void) | undefined;
+  /**
+   * The injected timer: drives the pull-back sliding window. Tests supply a
+   * manual clock; production gets the real `setTimeout`.
+   */
+  readonly schedule: Schedule;
   /**
    * The D55 side panel's write ops; absent = no panel (legacy shells/tests).
    * When present, the panel opens/closes with annotate mode and `open` selects there.
@@ -86,10 +98,20 @@ interface AnnotateHandle {
    * then selects the card once the next list render lands.
    */
   readonly focusAnnotation: (id: string) => void;
+  /**
+   * The nav guard pulled the frame back (a load we did not initiate with network
+   * off): re-mints + reloads, or — once PULL_LIMIT pull-backs land inside the
+   * sliding window — exits the mode with the loop notice.
+   */
+  readonly pullBack: () => void;
   readonly destroy: () => void;
 }
 
 type Mode = "edit" | "hint";
+
+/** The sliding window over pull-back timestamps; the 3rd inside it leaves the mode. */
+const PULL_WINDOW_MS = 10_000;
+const PULL_LIMIT = 3;
 
 export const mountAnnotate = (deps: AnnotateDeps): AnnotateHandle => {
   const { host, parent, env } = deps;
@@ -111,6 +133,10 @@ export const mountAnnotate = (deps: AnnotateDeps): AnnotateHandle => {
   let pendingSelection: { readonly anchor: WireAnchor; readonly selector?: string } | undefined;
   /** A `focusAnnotation` request waiting for the next list render (mint in flight / just entered). */
   let pendingSelect: string | undefined;
+  /** Live pull-backs — each expires PULL_WINDOW_MS after it lands; `pulls` is the sliding-window count. */
+  let pulls = 0;
+  /** The cancel handle of each live pull-back's expiry timer (indexes follow the pull order). */
+  const pullCancels: (() => void)[] = [];
 
   const postHighlights = (items: readonly SidecarEntry[]): void => {
     const out: { id: string; start: number; end: number; status: string }[] = [];
@@ -221,8 +247,37 @@ export const mountAnnotate = (deps: AnnotateDeps): AnnotateHandle => {
     showAt(spot.x, spot.y);
   };
 
+  /** Fresh session bookkeeping: an exit or a (re-)entry drops every counted pull-back and pending expiry. */
+  const resetLoopState = (): void => {
+    pulls = 0;
+    for (const cancel of pullCancels.splice(0)) cancel();
+  };
+
+  /** The auto-exit (pull-back loop): leave the mode, then pin the notice on the banner error slot. */
+  const exitLoop = (): void => {
+    exit();
+    deps.onError(COPY.annotateLoopExit);
+  };
+
+  /** The single-use token cannot be replayed: every reload is a fresh mint + navigation. A mint failure exits the mode and reports. */
+  const remint = (): void => {
+    void deps.io.mint().then(
+      (url) => {
+        if (dead || !active) return;
+        deps.frame.navigate(url);
+      },
+      (cause: unknown) => {
+        if (dead) return;
+        exit();
+        deps.onError(cause);
+      },
+    );
+  };
+
   const enter = (): void => {
     pending = true;
+    resetLoopState();
+    deps.clearError?.();
     void deps.io.mint().then(
       (url) => {
         pending = false;
@@ -244,6 +299,7 @@ export const mountAnnotate = (deps: AnnotateDeps): AnnotateHandle => {
 
   const exit = (): void => {
     active = false;
+    resetLoopState();
     pendingSelection = undefined;
     panel?.close();
     hidePop();
@@ -354,17 +410,21 @@ export const mountAnnotate = (deps: AnnotateDeps): AnnotateHandle => {
     },
     refresh: () => {
       if (dead || !active) return;
-      void deps.io.mint().then(
-        (url) => {
-          if (dead || !active) return;
-          deps.frame.navigate(url);
-        },
-        (cause: unknown) => {
-          if (dead) return;
-          exit();
-          deps.onError(cause);
-        },
+      remint();
+    },
+    pullBack: () => {
+      if (dead || !active) return;
+      pulls += 1;
+      pullCancels.push(
+        deps.schedule(PULL_WINDOW_MS, () => {
+          pulls -= 1;
+        }),
       );
+      if (pulls >= PULL_LIMIT) {
+        exitLoop();
+        return;
+      }
+      remint();
     },
     annotationsChanged: () => {
       if (dead || !active) return;
@@ -383,6 +443,7 @@ export const mountAnnotate = (deps: AnnotateDeps): AnnotateHandle => {
     },
     destroy: () => {
       dead = true;
+      resetLoopState();
       offMessage();
       offBtn();
       offSave();
