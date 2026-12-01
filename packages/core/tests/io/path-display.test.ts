@@ -50,6 +50,10 @@ describe("errorPathsOf", () => {
     expect(errorPathsOf(error)).toEqual([{ resolved: "/x" }]);
   });
 
+  it("should return an empty list when the error declares no paths", () => {
+    expect(errorPathsOf(new HrError("io_failure", "损坏"))).toEqual([]);
+  });
+
   it("should return an empty list for non-HrError input", () => {
     expect(errorPathsOf(new Error("x"))).toEqual([]);
     expect(errorPathsOf("x")).toEqual([]);
@@ -98,6 +102,43 @@ describe("substituteErrorPaths", () => {
   it("should skip an empty embedded spelling", () => {
     const text = substituteErrorPaths("文本", [{ resolved: "/ws", embedded: "" }], hide);
     expect(text).toBe("文本");
+  });
+
+  it("should substitute a path spelled with a trailing separator", () => {
+    const text = substituteErrorPaths("dir=/w/ x=/w/ y", [{ resolved: "/w" }], (r) => `<${r}>`);
+    expect(text).toBe("dir=</w> x=</w> y");
+  });
+
+  it("should substitute a declared path at the very end of the message", () => {
+    const text = substituteErrorPaths("文件不存在：/w", [{ resolved: "/w" }], (r) => `<${r}>`);
+    expect(text).toBe("文件不存在：</w>");
+  });
+
+  it("should not let an empty embedded spelling consume a separator run", () => {
+    // With the "" guard defeated an empty spelling startsWith-matches everywhere; the separator
+    // consumption would then splice its display into a run that is not a path at all.
+    const text = substituteErrorPaths("a // b", [{ resolved: "/w", embedded: "" }], hide);
+    expect(text).toBe("a // b");
+  });
+
+  it("should prefer the longest embedded spelling even when it contains a boundary character", () => {
+    // Declared embeddeds may contain boundary characters (a directory name with a space); the
+    // longest-first order decides between `/a` and `/a b` — declaration order alone must not.
+    const text = substituteErrorPaths(
+      "/a b",
+      [{ resolved: "/a" }, { resolved: "/a b" }],
+      (resolved) => `<${resolved}>`,
+    );
+    expect(text).toBe("</a b>");
+  });
+
+  it("should fall through to a shorter embedded when a longer one fails its boundary", () => {
+    const text = substituteErrorPaths(
+      "/a bx",
+      [{ resolved: "/a b" }, { resolved: "/a" }],
+      (resolved) => `<${resolved}>`,
+    );
+    expect(text).toBe("</a> bx");
   });
 
   it("should substitute a repeated embedded spelling only once", () => {

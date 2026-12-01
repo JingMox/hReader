@@ -43,6 +43,7 @@ const invalidDir = (dir: string): HrError =>
   new HrError(
     "invalid_input",
     `dir 不合法：${echoOf(dir)}（分段只含文字/数字/组合记号、_、- 和单个内部空格，不含点号，最多 ${String(CAPTURE_LIMITS.dirSegments)} 段）`,
+    { paths: [{ resolved: dir, embedded: echoOf(dir) }] },
   );
 
 /**
@@ -69,6 +70,7 @@ const invalidAssetPath = (path: string): HrError =>
   new HrError(
     "invalid_input",
     `资源路径不合法：${echoOf(path)}（必须是相对 POSIX 路径，无 .. / 绝对路径 / 反斜杠 / NUL，≤${String(CAPTURE_LIMITS.assetPathBytes)} 字节）`,
+    { paths: [{ resolved: path, embedded: echoOf(path) }] },
   );
 
 /**
@@ -349,7 +351,9 @@ export const writeCapture = async (
   const seenPaths = new Set<string>();
   const planned = input.assets.map((asset) => {
     if (seenPaths.has(asset.path)) {
-      throw new HrError("invalid_input", `资源路径重复：${echoOf(asset.path)}`);
+      throw new HrError("invalid_input", `资源路径重复：${echoOf(asset.path)}`, {
+        paths: [{ resolved: asset.path, embedded: echoOf(asset.path) }],
+      });
     }
     seenPaths.add(asset.path);
     const segments = assetSegmentsOf(asset.path);

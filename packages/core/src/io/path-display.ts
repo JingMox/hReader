@@ -62,20 +62,36 @@ const WINDOWS_ABSOLUTE = /^[A-Za-z]:[\\/]|^\\\\/u;
 const PATH_CHAR = /[\p{L}\p{N}._~+@%-]/u;
 const PATH_SEPARATOR = /[/\\]/u;
 
+// `charAt` out of range answers "", which is neither a path char nor a separator — index 0 is a
+// boundary without a special case.
 const boundaryBefore = (text: string, index: number): boolean =>
-  index === 0 ||
-  (!PATH_CHAR.test(text.charAt(index - 1)) && !PATH_SEPARATOR.test(text.charAt(index - 1)));
+  !PATH_CHAR.test(text.charAt(index - 1)) && !PATH_SEPARATOR.test(text.charAt(index - 1));
 
 /**
  * Where a match may end: a declared path spelled inside a longer token (`/w` inside `/w2/doc`) is not a
  * match at all — splicing there would corrupt a path nobody declared. Trailing separators belong to the
  * path spelling itself (`/w/` is still the path `/w`), so they are consumed and the boundary is judged
  * after them; a separator followed by another token char means the match was only a directory prefix.
+ * `charAt` past the end answers "": the loop stops on its own and end-of-text counts as a boundary.
  */
 const boundaryAfter = (text: string, end: number): number | undefined => {
   let index = end;
-  while (index < text.length && PATH_SEPARATOR.test(text.charAt(index))) index += 1;
-  return index === text.length || !PATH_CHAR.test(text.charAt(index)) ? index : undefined;
+  while (PATH_SEPARATOR.test(text.charAt(index))) index += 1;
+  return PATH_CHAR.test(text.charAt(index)) ? undefined : index;
+};
+
+/** The first (longest-sorted) entry matching at `index`, or `undefined` when none does. */
+const firstMatchAt = (
+  text: string,
+  index: number,
+  entries: readonly { embedded: string; display: string }[],
+): { end: number; display: string } | undefined => {
+  for (const entry of entries) {
+    if (!text.startsWith(entry.embedded, index)) continue;
+    const matchEnd = boundaryAfter(text, index + entry.embedded.length);
+    if (matchEnd !== undefined) return { end: matchEnd, display: entry.display };
+  }
+  return undefined;
 };
 
 /**
@@ -93,38 +109,26 @@ export const substituteErrorPaths = (
   displayOf: (resolved: string) => string,
 ): string => {
   const text = message.normalize("NFC");
-  const seen = new Set<string>();
   const entries: { embedded: string; display: string }[] = [];
   for (const entry of paths) {
     if (!isAbsolute(entry.resolved) && !WINDOWS_ABSOLUTE.test(entry.resolved)) continue;
     const embedded = (entry.embedded ?? entry.resolved).normalize("NFC");
-    if (embedded === "" || seen.has(embedded)) continue;
-    seen.add(embedded);
+    // "" would match at every boundary and could consume text forever; duplicate spellings are
+    // harmless — the sort is stable, so the first declaration wins either way.
+    if (embedded === "") continue;
     entries.push({ embedded, display: displayOf(entry.resolved) });
   }
   entries.sort((left, right) => right.embedded.length - left.embedded.length);
   let output = "";
   let index = 0;
   while (index < text.length) {
-    let end: number | undefined;
-    let display = "";
-    if (boundaryBefore(text, index)) {
-      for (const entry of entries) {
-        if (!text.startsWith(entry.embedded, index)) continue;
-        const matchEnd = boundaryAfter(text, index + entry.embedded.length);
-        if (matchEnd !== undefined) {
-          end = matchEnd;
-          display = entry.display;
-          break;
-        }
-      }
-    }
-    if (end === undefined) {
+    const match = boundaryBefore(text, index) ? firstMatchAt(text, index, entries) : undefined;
+    if (match === undefined) {
       output += text.charAt(index);
       index += 1;
     } else {
-      output += display;
-      index = end;
+      output += match.display;
+      index = match.end;
     }
   }
   return output;
