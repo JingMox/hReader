@@ -1192,10 +1192,7 @@ fn refresh_templates(app: tauri::AppHandle, shared: SharedState) {
 fn browser_host_status_payload(cli: &Path, workspace: &Path) -> serde_json::Value {
     match supervisor::run_cli_task(cli, workspace, &browser_host::status_args()) {
         Ok(stdout) => match browser_host::parse_host_status(&stdout) {
-            Ok(status) => browser_host::status_payload(
-                &status,
-                browser_host::workspace_registered(&status, workspace),
-            ),
+            Ok(status) => browser_host::status_payload(&status),
             Err(message) => serde_json::json!({ "ok": false, "message": message }),
         },
         Err(_) => serde_json::json!({ "ok": false, "message": "读取浏览器插件状态失败" }),

@@ -52,6 +52,10 @@ pub struct HostStatus {
     /// never carries a path, so neither does this struct.
     pub workspaces: Vec<String>,
     pub default_workspace_id: Option<String>,
+    /// The CLI's own verdict on the invocation cwd: it compares the workspace's
+    /// realpath against the registered paths, so a same-named dir elsewhere
+    /// does not fake a registration (the shell never sees host paths to compare).
+    pub workspace_registered: bool,
 }
 
 fn browser_state(value: Option<&Value>) -> BrowserState {
@@ -104,19 +108,25 @@ pub fn parse_host_status(raw: &str) -> Result<HostStatus, String> {
         .get("defaultWorkspaceId")
         .and_then(Value::as_str)
         .map(str::to_string);
+    let workspace_registered = data
+        .get("workspaceRegistered")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     Ok(HostStatus {
         chrome: browser_state(browsers.get("chrome")),
         edge: browser_state(browsers.get("edge")),
         registry,
         workspaces,
         default_workspace_id,
+        workspace_registered,
     })
 }
 
 /// The payload pushed to `__hrBrowserHostStatus`. Mirrors the CLI contract
-/// (`browsers`/`registry`) plus one computed bit — `workspaceRegistered` — so
-/// the webview never has to compare path strings itself.
-pub fn status_payload(status: &HostStatus, workspace_registered: bool) -> Value {
+/// (`browsers`/`registry`) plus its `workspaceRegistered` verdict — the CLI
+/// compares real paths inside the registry, so the webview and the shell never
+/// have to compare path strings (or, worse, basenames) themselves.
+pub fn status_payload(status: &HostStatus) -> Value {
     serde_json::json!({
         "ok": true,
         "browsers": {
@@ -130,21 +140,8 @@ pub fn status_payload(status: &HostStatus, workspace_registered: bool) -> Value 
             },
         },
         "registry": status.registry,
-        "workspaceRegistered": workspace_registered,
+        "workspaceRegistered": status.workspace_registered,
     })
-}
-
-/// Whether the live workspace is in the capture allowlist. The CLI only emits
-/// ids+labels (basenames), so the comparison canonicalizes the workspace and
-/// takes its basename — the shell sees the same name the CLI recorded.
-pub fn workspace_registered(status: &HostStatus, workspace: &Path) -> bool {
-    let real = workspace
-        .canonicalize()
-        .unwrap_or_else(|_| workspace.to_path_buf());
-    let Some(name) = real.file_name().and_then(|stem| stem.to_str()) else {
-        return false;
-    };
-    status.workspaces.iter().any(|label| label == name)
 }
 
 /// Extract `code` from a CLI `--json` error envelope — an English identifier,
@@ -248,7 +245,7 @@ mod tests {
 
     #[test]
     fn parses_the_status_envelope() {
-        let raw = r#"{"ok":true,"data":{"browsers":{"chrome":{"installed":true,"launcherOk":true},"edge":{"installed":false,"launcherOk":false}},"workspaces":[{"id":"lib","label":"lib"}],"defaultWorkspaceId":"lib","registry":"ok"}}"#;
+        let raw = r#"{"ok":true,"data":{"browsers":{"chrome":{"installed":true,"launcherOk":true},"edge":{"installed":false,"launcherOk":false}},"workspaces":[{"id":"lib","label":"lib"}],"defaultWorkspaceId":"lib","registry":"ok","workspaceRegistered":true}}"#;
         let status = parse_host_status(raw).expect("valid envelope must parse");
         assert_eq!(
             status.chrome,
@@ -261,6 +258,7 @@ mod tests {
         assert_eq!(status.registry, "ok");
         assert_eq!(status.workspaces, vec!["lib".to_string()]);
         assert_eq!(status.default_workspace_id.as_deref(), Some("lib"));
+        assert!(status.workspace_registered);
     }
 
     #[test]
@@ -294,36 +292,36 @@ mod tests {
     }
 
     #[test]
-    fn workspace_registered_matches_the_basename_of_the_real_path() {
-        let status = HostStatus {
-            workspaces: vec!["lib".to_string()],
-            ..HostStatus::default()
-        };
-        assert!(!workspace_registered(
-            &status,
-            Path::new("/definitely/absent/ws-name")
-        ));
-        assert!(!workspace_registered(&status, Path::new("/")));
-        let dir = std::env::temp_dir().join(format!("hr-bh-ws-{}", std::process::id()));
-        let ws = dir.join("lib");
-        std::fs::create_dir_all(&ws).expect("mkdir");
-        assert!(workspace_registered(&status, &ws));
-        let _ = std::fs::remove_dir_all(&dir);
+    fn workspace_registered_takes_the_cli_verdict_not_the_labels() {
+        // The registered "lib" label could match a same-named dir anywhere —
+        // only the CLI's realpath comparison is trusted, so the field parses
+        // verbatim and everything else defaults to false.
+        assert!(parse_host_status(
+            r#"{"ok":true,"data":{"registry":"ok","workspaceRegistered":true}}"#
+        )
+        .expect("verdict parses")
+        .workspace_registered);
+        assert!(!parse_host_status(r#"{"ok":true,"data":{"registry":"ok"}}"#)
+            .expect("absent key still parses")
+            .workspace_registered);
+        assert!(!parse_host_status(
+            r#"{"ok":true,"data":{"registry":"ok","workspaceRegistered":"yes"}}"#
+        )
+        .expect("non-bool degrades")
+        .workspace_registered);
     }
 
     #[test]
     fn status_payload_mirrors_the_cli_contract_plus_registration() {
-        let payload = status_payload(
-            &HostStatus {
-                chrome: BrowserState {
-                    installed: true,
-                    launcher_ok: false,
-                },
-                registry: "ok".to_string(),
-                ..HostStatus::default()
+        let payload = status_payload(&HostStatus {
+            chrome: BrowserState {
+                installed: true,
+                launcher_ok: false,
             },
-            true,
-        );
+            registry: "ok".to_string(),
+            workspace_registered: true,
+            ..HostStatus::default()
+        });
         assert_eq!(
             payload,
             serde_json::json!({
