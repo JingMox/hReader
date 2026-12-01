@@ -148,9 +148,7 @@ describe("asset folding marker", () => {
             name: "note.html",
             path: "note.html",
             kind: "file",
-            assets: [
-              { name: "a.css", path: "note_files/a.css", kind: "file", hidden: true },
-            ],
+            assets: [{ name: "a.css", path: "note_files/a.css", kind: "file", hidden: true }],
           },
           { name: "b.html", path: "b.html", kind: "file" },
           {

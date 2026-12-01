@@ -1187,7 +1187,11 @@ mod tests {
             ("surrogate", "<title>&#xD800;</title>", Some("&#xD800;")),
             ("dec-surrogate", "<title>&#55296;</title>", Some("&#55296;")),
             ("too-big", "<title>&#x110000;</title>", Some("&#x110000;")),
-            ("dec-too-big", "<title>&#1114112;</title>", Some("&#1114112;")),
+            (
+                "dec-too-big",
+                "<title>&#1114112;</title>",
+                Some("&#1114112;"),
+            ),
             ("no-semi", "<title>&#x41</title>", Some("&#x41")),
             ("amp-then-dec", "<title>&amp;#65;</title>", Some("&#65;")),
             (
