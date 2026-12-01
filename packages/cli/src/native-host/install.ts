@@ -227,6 +227,8 @@ export interface BrowserHostStatus {
   readonly defaultWorkspaceId: string | null;
   /** absent (`missing`) vs present-but-unreadable-by-the-loader (`invalid`). */
   readonly registry: "ok" | "missing" | "invalid";
+  /** Whether `input.workspace`'s real path is a registry entry — computed here because host paths never leave the report. */
+  readonly workspaceRegistered?: boolean;
 }
 
 /**
@@ -336,7 +338,7 @@ const registryStatusOf = async (
  * button to offer.
  */
 export const browserHostStatus = async (
-  input: Pick<InstallInput, "home" | "platform">,
+  input: Pick<InstallInput, "home" | "platform"> & { readonly workspace?: string },
   deps: Pick<InstallDeps, "fs" | "regQuery">,
 ): Promise<BrowserHostStatus> => {
   const statusOf = async (browser: BrowserKind): Promise<BrowserStatus> => {

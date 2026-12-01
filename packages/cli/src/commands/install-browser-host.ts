@@ -29,6 +29,8 @@ export interface InstallBrowserHostInput {
   readonly addWorkspace: string | undefined;
   /** Registry id to remove; `undefined` = no removal. */
   readonly removeWorkspace: string | undefined;
+  /** The caller's workspace dir (its cwd): `--status` reports whether IT is registered — compared by real path, never by name. */
+  readonly statusWorkspace: string | undefined;
   /** Everything (config + browser dirs + host dir) anchors under it — never the literal `~`. */
   readonly home: string;
   readonly platform: string;
