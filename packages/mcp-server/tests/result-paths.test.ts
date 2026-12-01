@@ -105,8 +105,10 @@ describe("MCP tool payloads · path fields stay workspace-relative", () => {
 
     const payload = payloadOf(result);
     expect(String(payload["path"])).toBe("foreign.html");
-    if (payload["historyPath"] !== null) {
-      expect(String(payload["historyPath"])).not.toMatch(/^\//u);
+    const historyPath = payload["historyPath"];
+    if (historyPath !== null) {
+      expect(typeof historyPath).toBe("string");
+      if (typeof historyPath === "string") expect(historyPath).not.toMatch(/^\//u);
     }
     assertNoHostPaths(textOf(result), await roots());
   });

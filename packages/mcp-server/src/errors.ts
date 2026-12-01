@@ -108,7 +108,7 @@ export const foldedOf = (error: unknown): unknown =>
  * workspace-relative; outside it the model sees the shared hidden-path token, never the host spelling.
  * Error text (`humanMessageOf`) and path fields of success payloads (`patch`/`undo` report absolute realpaths
  * in core's contract) share this one rule. */
-export const pathDisplayOf = (resolved: string): string =>
+const pathDisplayOf = (resolved: string): string =>
   workspaceRelativeOf(resolved, rootsOf(process.cwd())) ?? PATH_HIDDEN;
 
 /** Apply the display rule to named payload fields (`path`/`historyPath`/`restoredFrom`): `null`s and

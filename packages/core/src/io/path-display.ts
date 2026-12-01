@@ -56,26 +56,33 @@ const WINDOWS_ABSOLUTE = /^[A-Za-z]:[\\/]|^\\\\/u;
 /**
  * Replace each declared path occurrence in `message` with its display spelling. Only entries whose
  * `resolved` is absolute(-looking) participate — relative spellings are already user-facing and stay verbatim.
- * The longest `embedded` substring goes first so a nested path cannot shadow its parent's
- * replacement, and each `embedded` is substituted at most once.
+ * Two passes: embeddeds (longest first, so a nested path cannot lose to its parent's match) go out as
+ * NUL-delimited tokens first — a display spelling that happens to contain another declared substring is
+ * never rescanned — then the tokens become displays. NUL cannot appear in a real path or message, so the
+ * tokens cannot collide with user text.
  */
 export const substituteErrorPaths = (
   message: string,
   paths: readonly ErrorPath[],
   displayOf: (resolved: string) => string,
 ): string => {
-  const done = new Set<string>();
-  let text = message;
-  const entries = [...paths].sort(
-    (left, right) =>
-      (right.embedded ?? right.resolved).length - (left.embedded ?? left.resolved).length,
-  );
-  for (const entry of entries) {
+  const seen = new Set<string>();
+  const entries: { embedded: string; display: string }[] = [];
+  for (const entry of paths) {
     if (!isAbsolute(entry.resolved) && !WINDOWS_ABSOLUTE.test(entry.resolved)) continue;
     const embedded = entry.embedded ?? entry.resolved;
-    if (embedded === "" || done.has(embedded)) continue;
-    done.add(embedded);
-    text = text.replaceAll(embedded, displayOf(entry.resolved));
+    if (embedded === "" || seen.has(embedded)) continue;
+    seen.add(embedded);
+    entries.push({ embedded, display: displayOf(entry.resolved) });
   }
+  entries.sort((left, right) => right.embedded.length - left.embedded.length);
+  const tokenOf = (index: number): string => `\u0000${String(index)}\u0000`;
+  let text = message;
+  entries.forEach(({ embedded }, index) => {
+    text = text.split(embedded).join(tokenOf(index));
+  });
+  entries.forEach(({ display }, index) => {
+    text = text.split(tokenOf(index)).join(display);
+  });
   return text;
 };

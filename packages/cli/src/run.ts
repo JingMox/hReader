@@ -88,10 +88,10 @@ class UsageError extends Error {
   /** Declared real paths embedded in the message — the same contract as `HrError.paths` (non-enumerable metadata, never serialised). */
   declare readonly paths: readonly ErrorPath[];
 
-  constructor(message: string, paths: readonly (string | ErrorPath)[] = []) {
+  constructor(message: string, paths: readonly string[] = []) {
     super(message);
     Object.defineProperty(this, "paths", {
-      value: paths.map((one) => (typeof one === "string" ? { resolved: one } : one)),
+      value: paths.map((resolved) => ({ resolved })),
       enumerable: false,
     });
   }
@@ -125,7 +125,7 @@ const typedSpellingsOf = (raw: Raw): readonly string[] => [
 const errorPathDisplayOf = (input: {
   readonly workspace: string;
   readonly cwd: string;
-  readonly raw: Raw | undefined;
+  readonly raw: Raw;
 }): ((resolved: string) => string) => {
   const roots = [
     ...new Set(
@@ -134,7 +134,7 @@ const errorPathDisplayOf = (input: {
       ),
     ),
   ];
-  const spellings = input.raw === undefined ? [] : typedSpellingsOf(input.raw);
+  const spellings = typedSpellingsOf(input.raw);
   return (resolved) => {
     const relativePath = workspaceRelativeOf(resolved, roots);
     if (relativePath !== undefined) return relativePath;

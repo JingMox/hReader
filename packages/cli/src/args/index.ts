@@ -15,7 +15,15 @@ import {
   readIntent,
 } from "./authoring";
 import { exportIntent, pdfIntent, pngIntent, thumbIntent } from "./export";
-import { commonOf, failure, intInRange, unusedFlag, absoluteOf, type ParsedArgs } from "./intent";
+import {
+  commonOf,
+  failure,
+  intInRange,
+  unusedFlag,
+  absoluteOf,
+  type ParsedArgs,
+  type RunArgs,
+} from "./intent";
 import { installBrowserHostIntent, nativeHostIntent } from "./native-host";
 import { allowHostsOf, tokenize, type Raw } from "./raw";
 import { styleIntent } from "./style";
@@ -165,14 +173,24 @@ const build = (raw: Raw, cwd: string): ParsedArgs => {
   return BUILDERS[name](raw, rest, cwd);
 };
 
-export const parseArgs = (argv: readonly string[], cwd: string): ParsedArgs => {
+/** `raw` rides on the success variant **non-enumerably**: `run()` reaches it by name, but the frozen
+ * `toEqual`/`JSON.stringify` surface of `parseArgs` never sees it (the same trick `HrError.paths` uses). */
+const withRaw = (
+  parsed: Extract<ParsedArgs, { readonly ok: true }>,
+  raw: Raw,
+): Extract<RunArgs, { readonly ok: true }> => {
+  Object.defineProperty(parsed, "raw", { value: raw, enumerable: false });
+  return parsed as Extract<RunArgs, { readonly ok: true }>;
+};
+
+export const parseArgs = (argv: readonly string[], cwd: string): RunArgs => {
   const tokenized = tokenize(argv);
   if (!tokenized.ok) return failure(tokenized.message, undefined);
   const [first] = tokenized.raw.positionals;
   if (tokenized.raw.switches.has("--help")) {
     const topic: CommandName | undefined = isCommandName(first) ? first : undefined;
-    return { ok: true, intent: { kind: "help", topic }, raw: tokenized.raw };
+    return withRaw({ ok: true, intent: { kind: "help", topic } }, tokenized.raw);
   }
   const parsed = build(tokenized.raw, cwd);
-  return parsed.ok ? { ...parsed, raw: tokenized.raw } : parsed;
+  return parsed.ok ? withRaw(parsed, tokenized.raw) : parsed;
 };

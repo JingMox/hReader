@@ -268,7 +268,23 @@ export type ParsedArgs =
       readonly topic: CommandName | undefined;
     };
 
-export const failure = (message: string, topic: CommandName | undefined): ParsedArgs => ({
+/** `parseArgs`'s return: the same shape with `raw` always filled on success, so consumers never judge `undefined`. */
+export type RunArgs =
+  | {
+      readonly ok: true;
+      readonly intent: Intent;
+      readonly raw: Raw;
+    }
+  | {
+      readonly ok: false;
+      readonly message: string;
+      readonly topic: CommandName | undefined;
+    };
+
+/** The failure arm — `failure()` declares it narrowly so its result fits both `ParsedArgs` and `RunArgs`. */
+type ArgsFailure = Extract<ParsedArgs, { readonly ok: false }>;
+
+export const failure = (message: string, topic: CommandName | undefined): ArgsFailure => ({
   ok: false,
   message,
   topic,
