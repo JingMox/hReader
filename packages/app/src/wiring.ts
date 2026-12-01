@@ -17,7 +17,7 @@ import { selectionIntentOf, type RawSelection, type SelectionIntent } from "./wi
 
 const ROOT = "#hr-root";
 
-/** The chrome containers `data-hr-immersive` hides wholesale — the mirror of the styles.css list; a focus inside any of them must leave when the mode attribute lands (the clicked `#hr-immersive-btn` sits inside `#hr-statusbar`). */
+/** The chrome containers `data-hr-immersive` hides wholesale — the mirror of the styles.css list; a focus inside any of them must leave when the mode attribute lands (the clicked `#hr-immersive-btn` sits inside `#hr-statusbar`). `#hr-present` is the one exception: styles.css keeps it painted while presenting, and the sweep below skips it then. */
 const IMMERSIVE_HIDDEN: readonly string[] = [
   `${ROOT} #hr-library`,
   `${ROOT} #hr-notes`,
@@ -108,7 +108,12 @@ export const syncView = (view: {
     // `#hr-immersive-btn` itself sits inside `#hr-statusbar`, so any focus held
     // in the hiding containers releases to the body.
     if (next.immersive) {
-      for (const hidden of IMMERSIVE_HIDDEN) releaseFocusInside(host, hidden);
+      for (const hidden of IMMERSIVE_HIDDEN) {
+        // While presenting, #hr-present stays painted inside immersive (the decided escape
+        // hatch): it is not a hidden container then, so a still-visible control's focus holds.
+        if (hidden === `${ROOT} #hr-present` && next.present.active) continue;
+        releaseFocusInside(host, hidden);
+      }
     } else {
       // `#hr-immersive-exit` is a direct child of the root, display:none only
       // outside immersive — the entry sweep cannot reach it, so exiting

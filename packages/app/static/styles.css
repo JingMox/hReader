@@ -727,7 +727,8 @@ body {
 
 /* Immersive mode (`#hr-root[data-hr-immersive]`, `syncView` is the only writer):
    hide the entire shell — sidebar, statusbar, control bar, foreign banner, present shell — the reading surface fills the window.
-   Orthogonal to `data-hr-present`: when both apply, the present layout keeps working, minus the statusbar and page-number shell. */
+   Orthogonal to `data-hr-present`: when both apply, the present layout keeps working, minus the statusbar — and
+   the present shell itself stays painted (the override below): counter and exit are the only visible way out then. */
 #hr-root[data-hr-immersive] {
   display: block;
   height: 100vh;
@@ -742,6 +743,12 @@ body {
 #hr-root[data-hr-immersive] #hr-foreign,
 #hr-root[data-hr-immersive] #hr-present {
   display: none;
+}
+
+/* Immersive+present: the hide-all rule above must not win here — hiding the counter and the
+   exit button would leave no painted way out of either mode. */
+#hr-root[data-hr-immersive][data-hr-present] #hr-present {
+  display: flex;
 }
 
 #hr-root[data-hr-immersive] #hr-canvas {
