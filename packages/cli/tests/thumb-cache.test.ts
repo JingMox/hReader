@@ -785,6 +785,81 @@ describe("thumbs/cache · symlink containment", () => {
     expect(bytesOf(victim)).toContain(HASH_A);
   });
 
+  it.each([
+    {
+      name: ".hreader/thumbs",
+      link: (ws: string, outside: string) => {
+        mkdirSync(join(ws, ".hreader"));
+        symlinkSync(join(outside, "gone"), join(ws, ".hreader", "thumbs"));
+      },
+    },
+    {
+      name: ".hreader",
+      link: (ws: string, outside: string) => {
+        symlinkSync(join(outside, "gone"), join(ws, ".hreader"));
+      },
+    },
+  ])("should refuse get and put when $name is a dangling symlink", async ({ name, link }) => {
+    // The link's target never exists: realpath fails ENOENT, but the link entry
+    // itself still lstat's. That is an escape the ancestor walk must refuse —
+    // not a "not yet created" directory the next mkdir would collide with.
+    const { ws, outside } = escapeDirs(`dangling-${name.replaceAll("/", "-")}`);
+    link(ws, outside);
+    const cache = escapedCacheOf(ws);
+
+    await expectContained(() => cache.get(HASH_A), [ws, outside]);
+    await expectContained(() => cache.put(HASH_A, pngOf(1, 1)), [ws, outside]);
+  });
+
+  it("should refuse get and put when .hreader/thumbs links to a file outside the workspace", async () => {
+    const { ws, outside } = escapeDirs("link-outside-file");
+    const victim = join(outside, "victim.png");
+    writeFileSync(victim, "outside victim bytes");
+    mkdirSync(join(ws, ".hreader"));
+    symlinkSync(victim, join(ws, ".hreader", "thumbs"));
+    const cache = escapedCacheOf(ws);
+
+    await expectContained(() => cache.get(HASH_A), [ws, outside]);
+    await expectContained(() => cache.put(HASH_A, pngOf(1, 1)), [ws, outside]);
+    expect(bytesOf(victim)).toBe("outside victim bytes");
+  });
+
+  it("should surface io_failure when .hreader/thumbs links to a file inside the workspace", async () => {
+    // Same landing other .hreader stores report: the link's realpath stays
+    // inside, so containment passes — then the fs op itself fails (ENOTDIR /
+    // EEXIST) as a plain io_failure, matching writeAtomic's accounting.
+    const { ws } = escapeDirs("link-inside-file");
+    const victim = join(ws, "victim.png");
+    writeFileSync(victim, "inside victim bytes");
+    mkdirSync(join(ws, ".hreader"));
+    symlinkSync(victim, join(ws, ".hreader", "thumbs"));
+    const cache = escapedCacheOf(ws);
+
+    const putError = await ioErrorOf(() => cache.put(HASH_A, pngOf(1, 1)));
+    expectCleanPath(putError, "建缩略图目录", ".hreader/thumbs");
+    const getError = await ioErrorOf(() => cache.get(HASH_A));
+    expectCleanPath(getError, "读取缩略图缓存", `.hreader/thumbs/${HASH_A}.png`);
+    expect(bytesOf(victim)).toBe("inside victim bytes");
+  });
+
+  it("should allow a .hreader/thumbs link whose target is a directory inside the workspace", async () => {
+    // Same realpath-based containment the other .hreader stores apply: a link
+    // whose target resolves inside still lands inside, so it is allowed —
+    // escapes are refused by realpath, not by the link's existence.
+    const { ws } = escapeDirs("link-inside-dir");
+    const realDir = join(ws, "real-thumbs");
+    mkdirSync(realDir, { recursive: true });
+    mkdirSync(join(ws, ".hreader"));
+    symlinkSync(realDir, join(ws, ".hreader", "thumbs"));
+    const cache = escapedCacheOf(ws);
+    const png = pngOf(1, 1);
+
+    await cache.put(HASH_A, png);
+    expect(await cache.get(HASH_A)).toEqual(Buffer.from(png));
+    // The bytes landed through the link at the real directory, inside the workspace.
+    expect(readFileSync(join(realDir, `${HASH_A}.png`))).toEqual(Buffer.from(png));
+  });
+
   it("should serve normally again once the link is gone", async () => {
     const { ws, outside, cacheDir } = escapeDirs("link-heal");
     mkdirSync(join(ws, ".hreader"));

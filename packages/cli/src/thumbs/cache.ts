@@ -124,13 +124,30 @@ export const createThumbCache = (input: {
    * put it, which is the only answer that also catches a symlinked ancestor.
    */
   const resolvedOf = async (path: string, display: string): Promise<string> => {
+    let ancestor: Awaited<ReturnType<typeof realpathOfAncestor>>;
     try {
-      const ancestor = await realpathOfAncestor(deps.fs, path);
-      return join(ancestor.real, ...ancestor.tail);
+      ancestor = await realpathOfAncestor(deps.fs, path);
     } catch (error: unknown) {
       // Fail closed like assertParentInside: an unresolvable landing proves nothing.
       throw outsideOf(display, error);
     }
+    // The deepest unresolved segment is the only tail element that can still
+    // exist on disk: when it lstat's as a link it is a dangling link — an
+    // escape, not a not-yet-created dir. realpath alone cannot tell the two
+    // apart (both are ENOENT), and walking past a link would let a later
+    // mkdir report a bare io_failure for what is really a symlink escape.
+    const head = ancestor.tail[0];
+    if (head !== undefined) {
+      const landing = join(ancestor.real, head);
+      let dangling = false;
+      try {
+        dangling = (await deps.fs.lstat(landing)).isSymbolicLink();
+      } catch {
+        // Truly missing: the tail is simply not created yet.
+      }
+      if (dangling) throw outsideOf(display);
+    }
+    return join(ancestor.real, ...ancestor.tail);
   };
 
   const assertContained = async (path: string, display: string): Promise<void> => {

@@ -4,7 +4,7 @@
 
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, win32 } from "node:path";
 
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
@@ -100,6 +100,44 @@ describe("isLibraryPath · content vs internal paths", () => {
 
   it("should accept the root itself so the watch root is never ignored", () => {
     expect(isLibraryPath(root, root)).toBe(true);
+  });
+});
+
+describe("isLibraryPath · platform and case edges", () => {
+  const root = join("tmp", "ws");
+  const winRoot = "C:\\lib";
+
+  it.each([
+    join(".GIT", "index"),
+    join("sub", ".Git", "objects", "pack"),
+    join("Node_Modules", "pkg", "index.js"),
+    join("sub", "NODE_MODULES", "pkg"),
+    join(".HReader", "state.json"),
+    join("sub", ".HREADER", "x"),
+  ])("should reject the internal-segment case variant %s", (rel) => {
+    expect(isLibraryPath(root, join(root, rel))).toBe(false);
+  });
+
+  it("should reject a cross-drive path whose relative resolution stays absolute on win32", () => {
+    // win32.relative across drive letters returns the absolute target: an
+    // absolute rel can never be inside the root.
+    expect(isLibraryPath(winRoot, "D:\\other\\f.html", win32)).toBe(false);
+  });
+
+  it("should accept inside paths and the root itself under win32 rules", () => {
+    expect(isLibraryPath(winRoot, "C:\\lib\\doc.html", win32)).toBe(true);
+    expect(isLibraryPath(winRoot, winRoot, win32)).toBe(true);
+  });
+
+  it("should reject internal-segment case variants under win32 rules too", () => {
+    for (const rel of ["sub\\.GIT\\x.html", "Node_Modules\\pkg\\i.js", ".HReader\\meta.json"]) {
+      expect(isLibraryPath(winRoot, `${winRoot}\\${rel}`, win32)).toBe(false);
+    }
+  });
+
+  it("should accept the root itself even when its own name looks like a temp leaf", () => {
+    const tildeRoot = join("tmp", "ws~");
+    expect(isLibraryPath(tildeRoot, tildeRoot)).toBe(true);
   });
 });
 
