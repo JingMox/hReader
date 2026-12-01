@@ -298,11 +298,7 @@ describe.skipIf(skip !== undefined)("permissions-journey", () => {
     // .click()) resolves by then, and a postMessage would be queued to the
     // parent ahead of that same load. Polled inside the frame via CDP, so
     // the opaque origin and this collector's install race cannot hide it.
-    const docLoaded = await page.frameWait(
-      "/f/",
-      `document.readyState === 'complete'`,
-      20_000,
-    );
+    const docLoaded = await page.frameWait("/f/", `document.readyState === 'complete'`, 20_000);
     assert(docLoaded === true, "the sneaky document never reached readyState complete");
     const leaks = (await msgs()).filter((m) => m.startsWith("sneaky:"));
     assertEq(leaks.length, 0, `script vectors still escaped under scripts-off: ${leaks.join(",")}`);

@@ -72,8 +72,7 @@ export interface Host {
    * Optional — hosts without a document surface may omit it.
    */
   readonly onDocument?:
-    | ((type: string, handler: (event: DocEventLike) => void) => () => void)
-    | undefined;
+    ((type: string, handler: (event: DocEventLike) => void) => () => void) | undefined;
   readonly scrollTo: (selector: string) => void;
   /** Focus a control (the search input when the panel opens); optional — fake hosts may omit it. */
   readonly focus?: (selector: string) => void;

@@ -1003,9 +1003,7 @@ describe("foreign · frame-src veto notice", () => {
 
   it("should mount and tear down cleanly when the host cannot report document events", () => {
     const fake = createFakeHost();
-    const handle = mountForeign(
-      depsOf(fake, { host: { ...fake.host, onDocument: undefined } }),
-    );
+    const handle = mountForeign(depsOf(fake, { host: { ...fake.host, onDocument: undefined } }));
 
     handle.destroy();
 
