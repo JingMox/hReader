@@ -43,21 +43,21 @@ function menuAction(s: Sandbox, action: string): void {
 }
 
 describe("⌘⇧ shortcuts (the five that regressed before)", () => {
-  it("⌘⇧O lands on the open-file switcher (MOD_SHORTCUTS resolves before the shift branch)", () => {
+  it("should land on the open-file switcher for ⌘⇧O (MOD_SHORTCUTS resolves before the shift branch)", () => {
     const s = make();
     keydown(s.window, { key: "O", metaKey: true, shiftKey: true });
     expect(s.hrd.openFileSwitcherModal).toHaveBeenCalledTimes(1);
     s.dispose();
   });
 
-  it("⌘⇧N lands on new document", () => {
+  it("should land on new document for ⌘⇧N", () => {
     const s = make();
     keydown(s.window, { key: "N", metaKey: true, shiftKey: true });
     expect(s.hrd.openNewDocModal).toHaveBeenCalledTimes(1);
     s.dispose();
   });
 
-  it("⌘⇧S goes to save-doc: flushBlockSave, then the saved toast", async () => {
+  it("should go to save-doc for ⌘⇧S: flushBlockSave, then the saved toast", async () => {
     const s = make();
     keydown(s.window, { key: "S", metaKey: true, shiftKey: true });
     await Promise.resolve();
@@ -67,14 +67,14 @@ describe("⌘⇧ shortcuts (the five that regressed before)", () => {
     s.dispose();
   });
 
-  it("⌘⇧E lands on block HTML editing", () => {
+  it("should land on block HTML editing for ⌘⇧E", () => {
     const s = make();
     keydown(s.window, { key: "E", metaKey: true, shiftKey: true });
     expect(s.hrd.openBlockHtmlModal).toHaveBeenCalledTimes(1);
     s.dispose();
   });
 
-  it("⌘⇧P invokes system print", () => {
+  it("should invoke system print for ⌘⇧P", () => {
     const s = make();
     keydown(s.window, { key: "P", metaKey: true, shiftKey: true });
     expect(s.print).toHaveBeenCalledTimes(1);
@@ -83,7 +83,7 @@ describe("⌘⇧ shortcuts (the five that regressed before)", () => {
 });
 
 describe("plain ⌘ shortcuts", () => {
-  it("⌘O/⌘N/⌘S/⌘E/⌘P/⌘/ each land on their action", () => {
+  it("should land each of ⌘O/⌘N/⌘S/⌘E/⌘P/⌘/ on its action", () => {
     const s = make();
     keydown(s.window, { key: "o", metaKey: true });
     expect(s.hrd.openFileSwitcherModal).toHaveBeenCalled();
@@ -100,7 +100,7 @@ describe("plain ⌘ shortcuts", () => {
     s.dispose();
   });
 
-  it("⌘⇧K/L/R/F go through the shift-only table", () => {
+  it("should route ⌘⇧K/L/R/F through the shift-only table", () => {
     const s = make();
     keydown(s.window, { key: "k", metaKey: true, shiftKey: true });
     expect(s.hrd.openComponentModal).toHaveBeenCalled();
@@ -113,7 +113,7 @@ describe("plain ⌘ shortcuts", () => {
     s.dispose();
   });
 
-  it("⌘K opens the reader's library-search panel; ⌘⇧K stays on components", () => {
+  it("should open the reader's library-search panel for ⌘K and keep ⌘⇧K on components", () => {
     const s = make();
     s.hrd.openLibrarySearch = vi.fn();
     keydown(s.window, { key: "k", metaKey: true });
@@ -131,7 +131,7 @@ describe("plain ⌘ shortcuts", () => {
     s.dispose();
   });
 
-  it("openLibrarySearch dispatches hr-search-open only when the reader mounted the capability", () => {
+  it("should dispatch hr-search-open only when the reader mounted the capability", () => {
     const s = make();
     const root = mustGet(s.document, "#hr-root");
     root.setAttribute("data-hr-search", "");
@@ -157,7 +157,7 @@ describe("plain ⌘ shortcuts", () => {
     s2.dispose();
   });
 
-  it("⌘Z undoes; ⌘⇧Z also undoes (no redo mapping currently)", () => {
+  it("should undo for ⌘Z and ⌘⇧Z alike (no redo mapping currently)", () => {
     const s = make();
     keydown(s.window, { key: "z", metaKey: true });
     keydown(s.window, { key: "Z", metaKey: true, shiftKey: true });
@@ -165,7 +165,7 @@ describe("plain ⌘ shortcuts", () => {
     s.dispose();
   });
 
-  it("under editable focus ⌘Z leaves native undo alone; ⌘⇧Z still goes through undoDocument", () => {
+  it("should leave native undo alone for ⌘Z under editable focus and still run undoDocument for ⌘⇧Z", () => {
     const s = make();
     const input = s.document.createElement("input");
     s.document.body.appendChild(input);
@@ -180,7 +180,7 @@ describe("plain ⌘ shortcuts", () => {
 });
 
 describe("focus and modifier gating", () => {
-  it("/ expands search outside editable focus, and does not steal input under editable focus", () => {
+  it("should expand search for / outside editable focus and not steal input under editable focus", () => {
     const s = make();
     s.hrd.toggleSearchBox = vi.fn();
     keydown(s.window, { key: "/" });
@@ -198,7 +198,7 @@ describe("focus and modifier gating", () => {
     s2.dispose();
   });
 
-  it("⌘O still works under editable focus (mod shortcuts are not blocked by editable focus)", () => {
+  it("should still work for ⌘O under editable focus (mod shortcuts are not blocked by editable focus)", () => {
     const s = make();
     const input = s.document.createElement("input");
     s.document.body.appendChild(input);
@@ -208,7 +208,7 @@ describe("focus and modifier gating", () => {
     s.dispose();
   });
 
-  it("plain keys without modifiers trigger no action", () => {
+  it("should trigger no action for plain keys without modifiers", () => {
     const s = make();
     keydown(s.window, { key: "o" });
     keydown(s.window, { key: "s" });
@@ -219,7 +219,7 @@ describe("focus and modifier gating", () => {
 });
 
 describe("native menu action dispatch", () => {
-  it("every menu id is dispatched to its action", () => {
+  it("should dispatch every menu id to its action", () => {
     const s = make();
     const cases: [string, () => unknown][] = [
       ["open-file", () => s.hrd.openFileSwitcherModal],
@@ -253,7 +253,7 @@ describe("native menu action dispatch", () => {
     s.dispose();
   });
 
-  it("tag:/comp:/theme:/ui: prefixed actions", () => {
+  it("should dispatch tag:/comp:/theme:/ui: prefixed actions", () => {
     const s = make();
     menuAction(s, "tag:h2");
     expect(s.hrd.convertBlockTag).toHaveBeenCalledWith(expect.anything(), "h2");
@@ -281,7 +281,7 @@ describe("native menu action dispatch", () => {
     s.dispose();
   });
 
-  it("unknown actions and a nonexistent comp: id are both no-ops", () => {
+  it("should no-op on unknown actions and on a nonexistent comp: id", () => {
     const s = make();
     menuAction(s, "nonexistent");
     menuAction(s, "comp:not-a-real-component");
@@ -289,7 +289,7 @@ describe("native menu action dispatch", () => {
     s.dispose();
   });
 
-  it("toggle-left/toggle-right/toggle-focus go through the state switches", () => {
+  it("should route toggle-left/toggle-right/toggle-focus through the state switches", () => {
     const s = make();
     menuAction(s, "toggle-left");
     expect(s.hrd.toggleLeftSidebar).toHaveBeenCalled();

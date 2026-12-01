@@ -53,7 +53,7 @@ function optionValues(sel: HTMLSelectElement): string[] {
 }
 
 describe("new-doc modal · template select", () => {
-  it("requests the list on open and renders options from the pushed payload", () => {
+  it("should request the list on open and render options from the pushed payload", () => {
     const s = createSandbox();
     s.hrd.openNewDocModal();
     // The modal asks Rust for a fresh list via the token-gated bridge.
@@ -67,7 +67,7 @@ describe("new-doc modal · template select", () => {
     s.dispose();
   });
 
-  it("preselects the default template from ctx", () => {
+  it("should preselect the default template from ctx", () => {
     const s = createSandbox({ ctx: { defaultTemplate: "weekly-report" } });
     s.hrd.openNewDocModal();
     pushList(s);
@@ -75,7 +75,7 @@ describe("new-doc modal · template select", () => {
     s.dispose();
   });
 
-  it("ignores a default that is not in the list", () => {
+  it("should ignore a default that is not in the list", () => {
     const s = createSandbox({ ctx: { defaultTemplate: "ghost" } });
     s.hrd.openNewDocModal();
     pushList(s);
@@ -83,7 +83,7 @@ describe("new-doc modal · template select", () => {
     s.dispose();
   });
 
-  it("falls back to blank-only plus an inline hint when listing fails", () => {
+  it("should fall back to blank-only plus an inline hint when listing fails", () => {
     const s = createSandbox();
     s.hrd.openNewDocModal();
     pushList(s, false);
@@ -92,7 +92,7 @@ describe("new-doc modal · template select", () => {
     s.dispose();
   });
 
-  it("blank selection keeps the exact pre-template /new bridge URL", () => {
+  it("should keep the exact pre-template /new bridge URL on blank selection", () => {
     const s = createSandbox();
     s.hrd.openNewDocModal();
     pushList(s);
@@ -108,7 +108,7 @@ describe("new-doc modal · template select", () => {
     s.dispose();
   });
 
-  it("template selection appends &template=<id> to /new", () => {
+  it("should append &template=<id> to /new on template selection", () => {
     const s = createSandbox();
     s.hrd.openNewDocModal();
     pushList(s);
@@ -129,7 +129,7 @@ describe("settings modal · document templates section", () => {
     pushList(s);
   }
 
-  it("renders every listed template with id, name and source", () => {
+  it("should render every listed template with id, name and source", () => {
     const s = createSandbox();
     openSettingsWithList(s);
     const box = mustGet(s.document, "#hrd-tpl-section");
@@ -140,7 +140,7 @@ describe("settings modal · document templates section", () => {
     s.dispose();
   });
 
-  it("shows diagnostics rows when the CLI reports broken templates", () => {
+  it("should show diagnostics rows when the CLI reports broken templates", () => {
     const s = createSandbox();
     s.hrd.openSettingsModal();
     s.window.__hrTemplateResult?.({
@@ -154,7 +154,7 @@ describe("settings modal · document templates section", () => {
     s.dispose();
   });
 
-  it("open-dir buttons dispatch the right scope", () => {
+  it("should dispatch the right scope from open-dir buttons", () => {
     const s = createSandbox();
     openSettingsWithList(s);
     mustGet(s.document, "#hrd-set-tpl-open-user").dispatchEvent(
@@ -172,7 +172,7 @@ describe("settings modal · document templates section", () => {
     s.dispose();
   });
 
-  it("hides delete for builtin and shows it for user/workspace sources", () => {
+  it("should hide delete for builtin sources and show it for user/workspace sources", () => {
     const s = createSandbox();
     openSettingsWithList(s);
     const deletes = [...s.document.querySelectorAll("[data-tpl-delete]")].map((el) =>
@@ -187,7 +187,7 @@ describe("settings modal · document templates section", () => {
     s.dispose();
   });
 
-  it("set-default and clear-default dispatch their bridge paths", () => {
+  it("should dispatch their bridge paths for set-default and clear-default", () => {
     const s = createSandbox();
     openSettingsWithList(s);
     s.document
@@ -209,7 +209,7 @@ describe("settings modal · document templates section", () => {
     s.dispose();
   });
 
-  it("delete asks for confirmation before dispatching /template-delete", () => {
+  it("should ask for confirmation before dispatching /template-delete", () => {
     const s = createSandbox();
     const navs: string[] = [];
     const orig = s.hrd.bridgeNavigate;
@@ -238,7 +238,7 @@ describe("settings modal · document templates section", () => {
 });
 
 describe("save-as-template modal", () => {
-  it("refuses to open without a document and toasts", () => {
+  it("should refuse to open and toast when there is no document", () => {
     const s = createSandbox({ ctx: { docId: "" } });
     s.hrd.showToast = vi.fn();
     s.hrd.openSaveAsTemplateModal();
@@ -247,7 +247,7 @@ describe("save-as-template modal", () => {
     s.dispose();
   });
 
-  it("rejects an invalid id before any bridge call", () => {
+  it("should reject an invalid id before any bridge call", () => {
     const s = createSandbox({ ctx: { docId: "doc.html" } });
     s.hrd.showToast = vi.fn();
     s.hrd.openSaveAsTemplateModal();
@@ -263,7 +263,7 @@ describe("save-as-template modal", () => {
     s.dispose();
   });
 
-  it("submits doc, id, name, desc and global as a query", () => {
+  it("should submit doc, id, name, desc and global as a query", () => {
     const s = createSandbox({
       ctx: { docId: "notes/a.html" },
       url: "http://127.0.0.1:8123/?doc=notes%2Fa.html",

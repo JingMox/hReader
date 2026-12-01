@@ -21,7 +21,7 @@ function root(s: Sandbox) {
 }
 
 describe("immersive mode · mirroring", () => {
-  it("toggling data-hr-immersive after bootstrap syncs body[data-hrd-immersive]", async () => {
+  it("should sync body[data-hrd-immersive] when data-hr-immersive toggles after bootstrap", async () => {
     const s = createSandbox();
     expect(s.document.body.hasAttribute("data-hrd-immersive")).toBe(false);
 
@@ -35,7 +35,7 @@ describe("immersive mode · mirroring", () => {
     s.dispose();
   });
 
-  it("wireImmersiveSync is idempotent: repeated calls do not attach extra observers", async () => {
+  it("should not attach extra observers on repeated wireImmersiveSync calls", async () => {
     const s = createSandbox();
     s.hrd.wireImmersiveSync();
     s.hrd.wireImmersiveSync();
@@ -45,7 +45,7 @@ describe("immersive mode · mirroring", () => {
     s.dispose();
   });
 
-  it("returns early without throwing on a page lacking #hr-root", () => {
+  it("should return early without throwing on a page lacking #hr-root", () => {
     const s = createSandbox({ html: "<div>空壳页</div>", bootstrap: false });
     s.hrd.wireImmersiveSync();
     expect(s.document.body.hasAttribute("data-hrd-immersive")).toBe(false);
@@ -54,7 +54,7 @@ describe("immersive mode · mirroring", () => {
 });
 
 describe("immersive mode · exit", () => {
-  it("toggleImmersive clicks the app's bottom-bar button (same intent chain)", () => {
+  it("should click the app's bottom-bar button via toggleImmersive (same intent chain)", () => {
     const s = createSandbox();
     const btn = mustGet(s.document, "#hr-immersive-btn");
     let clicks = 0;
@@ -68,7 +68,7 @@ describe("immersive mode · exit", () => {
     s.dispose();
   });
 
-  it("with the button absent and not immersive, shows a readable toast instead of failing silently", () => {
+  it("should show a readable toast instead of failing silently when the button is absent and not immersive", () => {
     const s = createSandbox();
     mustGet(s.document, "#hr-immersive-btn").remove();
     const toast = vi.spyOn(s.hrd, "showToast");
@@ -78,7 +78,7 @@ describe("immersive mode · exit", () => {
     s.dispose();
   });
 
-  it("native menu actions converge through __hrMenuAction to the same exit", () => {
+  it("should converge native menu actions through __hrMenuAction to the same exit", () => {
     const s = createSandbox();
     const spy = vi.spyOn(s.hrd, "toggleImmersive");
     s.window.__hrMenuAction?.("toggle-immersive");
@@ -88,7 +88,7 @@ describe("immersive mode · exit", () => {
 });
 
 describe("immersive mode · CSS gate", () => {
-  it("workbench.css contains hide rules for body[data-hrd-immersive]", () => {
+  it("should contain hide rules for body[data-hrd-immersive] in workbench.css", () => {
     for (const sel of [
       "body[data-hrd-immersive] #hr-statusbar",
       "body[data-hrd-immersive] #hr-library",

@@ -7,7 +7,7 @@ import type { HTMLElement } from "happy-dom";
 import { createSandbox, mustGet } from "./harness.ts";
 
 describe("file tree rendering", () => {
-  it("escapes HTML inside file names instead of creating real nodes", () => {
+  it("should escape HTML inside file names instead of creating real nodes", () => {
     const s = createSandbox({
       ctx: {
         docId: "ok.html",
@@ -21,7 +21,7 @@ describe("file tree rendering", () => {
     s.dispose();
   });
 
-  it("nested directories + expand memory + filter", () => {
+  it("should keep nested directories, expand memory and filter working together", () => {
     const s = createSandbox({
       ctx: {
         files: ["a/x.html", "a/deep/y.html", "b/z.html"],
@@ -61,7 +61,7 @@ describe("file tree rendering", () => {
     s.dispose();
   });
 
-  it("auto-expands and persists the directory containing the current document", () => {
+  it("should auto-expand and persist the directory containing the current document", () => {
     const s = createSandbox({
       ctx: { docId: "a/deep/y.html", files: ["a/deep/y.html"] },
     });
@@ -76,7 +76,7 @@ describe("file tree rendering", () => {
 });
 
 describe("empty state and docError", () => {
-  it("docError renders the error title and reason, all escaped", () => {
+  it("should render the docError title and reason with all of them escaped", () => {
     const s = createSandbox({
       ctx: {
         docId: "",
@@ -94,7 +94,7 @@ describe("empty state and docError", () => {
     s.dispose();
   });
 
-  it("docError offers a retry button: clicking sends an /open?doc= bridge navigation", () => {
+  it("should send an /open?doc= bridge navigation when the docError retry button is clicked", () => {
     const s = createSandbox({
       ctx: {
         docId: "",
@@ -108,7 +108,7 @@ describe("empty state and docError", () => {
     s.dispose();
   });
 
-  it("empty state without docError has no retry button", () => {
+  it("should show no retry button for an empty state without docError", () => {
     const s = createSandbox({ ctx: { docId: "" } });
     expect(s.document.querySelector("#hrd-empty-retry")).toBeNull();
     expect(s.document.querySelector("#hrd-empty-new")).not.toBeNull();
@@ -117,7 +117,7 @@ describe("empty state and docError", () => {
 });
 
 describe("theme options and resolution", () => {
-  it("buildUiThemeOptionsHtml escapes custom theme names and ids", () => {
+  it("should escape custom theme names and ids in buildUiThemeOptionsHtml", () => {
     const s = createSandbox({
       ctx: {
         customThemes: [
@@ -138,7 +138,7 @@ describe("theme options and resolution", () => {
     s.dispose();
   });
 
-  it("prefs.uiTheme pointing at a missing theme falls back to light", () => {
+  it("should fall back to light when prefs.uiTheme points at a missing theme", () => {
     const s = createSandbox({
       beforeLoad: (win) => {
         win.localStorage.setItem("hr_desktop_prefs_v3", JSON.stringify({ uiTheme: "ghost" }));
@@ -150,7 +150,7 @@ describe("theme options and resolution", () => {
     s.dispose();
   });
 
-  it("a valid custom theme applies vars + css into its own style element", () => {
+  it("should apply vars + css into a style element for a valid custom theme", () => {
     const s = createSandbox({
       beforeLoad: (win) => {
         win.localStorage.setItem("hr_desktop_prefs_v3", JSON.stringify({ uiTheme: "nord" }));
@@ -177,7 +177,7 @@ describe("theme options and resolution", () => {
 });
 
 describe("title breadcrumb and export dispatch", () => {
-  it("updateDocBadge escapes HTML inside the docId", () => {
+  it("should escape HTML inside the docId in updateDocBadge", () => {
     const s = createSandbox({
       ctx: { docId: "a/<img src=x onerror=alert(1)>.html" },
     });
@@ -188,7 +188,7 @@ describe("title breadcrumb and export dispatch", () => {
     s.dispose();
   });
 
-  it("runExportAction: print calls window.print; reveal/export go through bridge navigation", () => {
+  it("should call window.print for print and use bridge navigation for reveal/export", () => {
     const s = createSandbox({ ctx: { bridgeToken: "z", docId: "d.html" } });
     s.hrd.runExportAction("print");
     expect(s.print).toHaveBeenCalled();
@@ -199,7 +199,7 @@ describe("title breadcrumb and export dispatch", () => {
     s.dispose();
   });
 
-  it("in empty-document mode runExportAction only lets reveal through", () => {
+  it("should let only reveal through in empty-document mode", () => {
     const s = createSandbox({ ctx: { docId: "", bridgeToken: "z" } });
     s.hrd.showToast = vi.fn();
     s.hrd.runExportAction("pdf");

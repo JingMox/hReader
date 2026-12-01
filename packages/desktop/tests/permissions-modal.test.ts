@@ -41,7 +41,7 @@ async function openSettings(s: Sandbox, modes: unknown): Promise<Mock> {
 }
 
 describe("settings modal · foreign HTML permissions", () => {
-  it("GETs /api/permissions on open and refills both three-way selects", async () => {
+  it("should GET /api/permissions on open and refill both three-way selects", async () => {
     const s = createSandbox();
     const fetchMock = await openSettings(s, { scripts: "allow", network: "deny" });
 
@@ -57,7 +57,7 @@ describe("settings modal · foreign HTML permissions", () => {
     s.dispose();
   });
 
-  it("on Done POSTs both modes to /api/permissions (without landing in prefs)", async () => {
+  it("should POST both modes to /api/permissions on Done (without landing in prefs)", async () => {
     const s = createSandbox();
     await openSettings(s, { scripts: "per-doc", network: "per-doc" });
     const post = vi.fn().mockResolvedValue({ modes: { scripts: "deny", network: "allow" } });
@@ -77,7 +77,7 @@ describe("settings modal · foreign HTML permissions", () => {
     s.dispose();
   });
 
-  it("on GET failure both boxes stay disabled and Done no longer writes permissions", async () => {
+  it("should keep both boxes disabled and stop Done writing permissions on GET failure", async () => {
     const s = createSandbox();
     Object.assign(s.window, {
       fetch: vi.fn(() => Promise.resolve(new s.window.Response("{}", { status: 500 }))),
@@ -100,7 +100,7 @@ describe("settings modal · foreign HTML permissions", () => {
     s.dispose();
   });
 
-  it("Reset to defaults restores both global settings to per-document", async () => {
+  it("should restore both global settings to per-document on Reset to defaults", async () => {
     const s = createSandbox();
     await openSettings(s, { scripts: "allow", network: "allow" });
     const post = vi.fn().mockResolvedValue({ modes: { scripts: "per-doc", network: "per-doc" } });
@@ -116,7 +116,7 @@ describe("settings modal · foreign HTML permissions", () => {
     s.dispose();
   });
 
-  it("malformed modes neither crash nor unlock the selects", async () => {
+  it("should neither crash nor unlock the selects on malformed modes", async () => {
     const s = createSandbox();
     await openSettings(s, "garbage");
     const { scripts, network } = permSelects(s);

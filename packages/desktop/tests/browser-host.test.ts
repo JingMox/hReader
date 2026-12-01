@@ -29,7 +29,7 @@ function section(s: Sandbox) {
 }
 
 describe("settings modal · browser extension section", () => {
-  it("requests a status read on open through the token-gated bridge", () => {
+  it("should request a status read on open through the token-gated bridge", () => {
     const s = createSandbox();
     s.hrd.openSettingsModal();
     expect(s.window.location.href).toBe("http://hr-desktop.local/browser-host-status?t=test-token");
@@ -37,7 +37,7 @@ describe("settings modal · browser extension section", () => {
     s.dispose();
   });
 
-  it("renders per-browser lines, registry state and the capture registration", () => {
+  it("should render per-browser lines, registry state and the capture registration", () => {
     const s = createSandbox();
     s.hrd.openSettingsModal();
     pushStatus(s);
@@ -48,7 +48,7 @@ describe("settings modal · browser extension section", () => {
     s.dispose();
   });
 
-  it("maps installed-without-launcher to the needs-repair state and an unregistered workspace", () => {
+  it("should map installed-without-launcher to the needs-repair state and an unregistered workspace", () => {
     const s = createSandbox();
     s.hrd.openSettingsModal();
     pushStatus(s, {
@@ -67,7 +67,7 @@ describe("settings modal · browser extension section", () => {
     s.dispose();
   });
 
-  it("shows the failure note instead of stale state when the read fails", () => {
+  it("should show the failure note instead of stale state when the read fails", () => {
     const s = createSandbox();
     s.hrd.openSettingsModal();
     pushStatus(s, { ok: false, message: "spawn failed" });
@@ -77,7 +77,7 @@ describe("settings modal · browser extension section", () => {
     s.dispose();
   });
 
-  it("open-dir dispatches the reveal bridge route", () => {
+  it("should dispatch the reveal bridge route for open-dir", () => {
     const s = createSandbox();
     s.hrd.openSettingsModal();
     pushStatus(s);
@@ -90,7 +90,7 @@ describe("settings modal · browser extension section", () => {
     s.dispose();
   });
 
-  it("install dispatches /browser-host-install and locks the section until the push", () => {
+  it("should dispatch /browser-host-install and lock the section until the push on install", () => {
     const s = createSandbox();
     s.hrd.openSettingsModal();
     pushStatus(s);
@@ -109,7 +109,7 @@ describe("settings modal · browser extension section", () => {
     s.dispose();
   });
 
-  it("uninstall asks for confirmation before dispatching /browser-host-uninstall", () => {
+  it("should ask for confirmation before dispatching /browser-host-uninstall", () => {
     const s = createSandbox();
     const navs: string[] = [];
     const orig = s.hrd.bridgeNavigate;
@@ -133,7 +133,7 @@ describe("settings modal · browser extension section", () => {
     s.dispose();
   });
 
-  it("cancel on the confirm modal goes back to settings without dispatching", () => {
+  it("should go back to settings without dispatching on cancel", () => {
     const s = createSandbox();
     const navs: string[] = [];
     const orig = s.hrd.bridgeNavigate;

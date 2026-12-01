@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { createSandbox } from "./harness";
 
 describe("bridge token delivery · empty at init, filled by sync", () => {
-  it("init ctx's bridgeToken is empty: bridge navigation returns an empty t= that the shell rejects", () => {
+  it("should return an empty, shell-rejected t= on bridge navigation when the init ctx bridgeToken is empty", () => {
     // The context injected by init_script is always "" (script.rs already asserts no token in its bytes):
     // WebView2 injects it into foreign iframes too — that side must stay empty.
     const s = createSandbox({ ctx: { bridgeToken: "" } });
@@ -18,7 +18,7 @@ describe("bridge token delivery · empty at init, filled by sync", () => {
     s.dispose();
   });
 
-  it("__hrDesktopSync pushes the real token into state and __HR_DESKTOP_CTX__", () => {
+  it("should push the real token into state and __HR_DESKTOP_CTX__ via __hrDesktopSync", () => {
     const s = createSandbox({ ctx: { bridgeToken: "" } });
     s.window.__hrDesktopSync?.({ ...s.ctx, bridgeToken: "sync-tok-7" });
 
@@ -30,23 +30,31 @@ describe("bridge token delivery · empty at init, filled by sync", () => {
 
 describe("after token delivery · native actions return the token", () => {
   const cases: readonly [string, string, string][] = [
-    ["drag window /drag", "/drag", "http://hr-desktop.local/drag?t=sync-tok-7"],
     [
-      "open file /open?doc=",
+      "should carry the token when navigating /drag",
+      "/drag",
+      "http://hr-desktop.local/drag?t=sync-tok-7",
+    ],
+    [
+      "should carry the token when navigating /open?doc=",
       "/open?doc=a%20b.html",
       "http://hr-desktop.local/open?doc=a%20b.html&t=sync-tok-7",
     ],
     [
-      "new /new",
+      "should carry the token when navigating /new",
       "/new?title=t&file=n.html",
       "http://hr-desktop.local/new?title=t&file=n.html&t=sync-tok-7",
     ],
     [
-      "pick folder /pick-folder",
+      "should carry the token when navigating /pick-folder",
       "/pick-folder",
       "http://hr-desktop.local/pick-folder?t=sync-tok-7",
     ],
-    ["pick file /pick-file", "/pick-file", "http://hr-desktop.local/pick-file?t=sync-tok-7"],
+    [
+      "should carry the token when navigating /pick-file",
+      "/pick-file",
+      "http://hr-desktop.local/pick-file?t=sync-tok-7",
+    ],
   ];
 
   for (const [label, path, url] of cases) {
@@ -61,7 +69,7 @@ describe("after token delivery · native actions return the token", () => {
     });
   }
 
-  it("Reveal and PDF/PNG/HTML exports return the token via runExportAction", () => {
+  it("should return the token via runExportAction for reveal and PDF/PNG/HTML exports", () => {
     const s = createSandbox({ ctx: { bridgeToken: "", docId: "d.html" } });
     s.window.__hrDesktopSync?.({ ...s.ctx, bridgeToken: "sync-tok-7" });
 
@@ -78,7 +86,7 @@ describe("after token delivery · native actions return the token", () => {
 });
 
 describe("foreign iframes cannot get the token", () => {
-  it("an iframe is a separate realm: the main frame's ctx, __hrd, __hrDesktopSync are all out of reach", () => {
+  it("should keep the main frame's ctx, __hrd and __hrDesktopSync out of reach inside a separate-realm iframe", () => {
     const s = createSandbox({ ctx: { bridgeToken: "sync-tok-7" } });
     const frame = s.document.createElement("iframe");
     s.document.body.append(frame);
@@ -94,7 +102,7 @@ describe("foreign iframes cannot get the token", () => {
     s.dispose();
   });
 
-  it("a page that only got the init context (iframes included): sync never reaches it, the token stays empty", () => {
+  it("should keep the token empty when sync never reaches a page that only got the init context", () => {
     // A foreign iframe's full situation: the init script gives an empty token + the full module set,
     // but sync_payload_js via win.eval only runs on the main frame — the token can never arrive.
     const s = createSandbox({ ctx: { bridgeToken: "" } });

@@ -36,7 +36,7 @@ function block(s: Sandbox, id: string): Element {
 }
 
 describe("flushBlockSave", () => {
-  it("a dirty block is saved: the patch request carries replace + serialized fragment, and the save state machine completes", async () => {
+  it("should carry replace + serialized fragment in the patch request and complete the save state machine for a dirty block", async () => {
     const s = docSandbox();
     const post = postSpy(s);
     const el = block(s, "b1");
@@ -54,7 +54,7 @@ describe("flushBlockSave", () => {
     s.dispose();
   });
 
-  it("not dirty means no post; empty-document mode short-circuits outright", async () => {
+  it("should not post when the block is not dirty, and short-circuit outright in empty-document mode", async () => {
     const s = docSandbox();
     const post = postSpy(s);
     await s.hrd.flushBlockSave(block(s, "b1"));
@@ -69,7 +69,7 @@ describe("flushBlockSave", () => {
     empty.dispose();
   });
 
-  it("apiPost failing: toast reports the error and the saveInFlight chain does not wedge (the next save still runs)", async () => {
+  it("should toast the error and not wedge the saveInFlight chain when apiPost fails", async () => {
     const s = docSandbox();
     let calls = 0;
     s.hrd.apiPost = vi.fn(() => {
@@ -91,7 +91,7 @@ describe("flushBlockSave", () => {
 });
 
 describe("tryMarkdownPrefix / convertBlockTag", () => {
-  it("a '# ' prefix inside a p tag converts to h1 and lands as a patch; non-p tags do not convert", async () => {
+  it("should convert a '# ' prefix inside a p tag to h1 as a patch, and not convert non-p tags", async () => {
     const s = docSandbox();
     const post = postSpy(s);
     const el = block(s, "b1") as HTMLElement;
@@ -112,7 +112,7 @@ describe("tryMarkdownPrefix / convertBlockTag", () => {
     s.dispose();
   });
 
-  it("convertBlockTag rewraps the escaped text", async () => {
+  it("should rewrap the escaped text in convertBlockTag", async () => {
     const s = docSandbox();
     const post = postSpy(s);
     const el = block(s, "b1") as HTMLElement;
@@ -129,7 +129,7 @@ describe("tryMarkdownPrefix / convertBlockTag", () => {
 });
 
 describe("insertAfterBlock / deleteBlock / undoDocument", () => {
-  it("insert_after carries a fragment; component inserts toast the label", async () => {
+  it("should carry a fragment for insert_after and toast the label for component inserts", async () => {
     const s = docSandbox();
     const post = postSpy(s);
     s.hrd.showToast = vi.fn();
@@ -148,7 +148,7 @@ describe("insertAfterBlock / deleteBlock / undoDocument", () => {
     s.dispose();
   });
 
-  it("the last block refuses deletion; with multiple blocks it issues delete and focuses a neighbor", async () => {
+  it("should refuse deletion for the last block, and issue delete plus focus a neighbor when multiple blocks exist", async () => {
     const s = docSandbox();
     s.hrd.showToast = vi.fn();
     const post = postSpy(s);
@@ -174,7 +174,7 @@ describe("insertAfterBlock / deleteBlock / undoDocument", () => {
     lone.dispose();
   });
 
-  it("undoDocument goes through /api/doc/<id>/undo; failure toasts instead of throwing", async () => {
+  it("should go through /api/doc/<id>/undo and toast instead of throwing on failure", async () => {
     const s = docSandbox();
     const post = postSpy(s);
     s.hrd.showToast = vi.fn();
@@ -188,7 +188,7 @@ describe("insertAfterBlock / deleteBlock / undoDocument", () => {
     s.dispose();
   });
 
-  it("persistStyle issues /api/style", async () => {
+  it("should issue /api/style in persistStyle", async () => {
     const s = docSandbox();
     const post = postSpy(s);
     s.hrd.showToast = vi.fn();

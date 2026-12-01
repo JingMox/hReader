@@ -45,7 +45,7 @@ use url_build::PathError;
 /// The single entry point for reaping: all three exit paths (`--hold`, normal GUI exit, GUI
 /// window close) call it.
 ///
-/// Idempotent: once the `Daemon` is `take()`n out, `Drop` runs only once, so one more call site
+/// Idempotent: after `take()` removes the `Daemon`, `Drop` runs only once, so one more call site
 /// is just one more no-op.
 #[derive(Clone)]
 pub struct Reaper {

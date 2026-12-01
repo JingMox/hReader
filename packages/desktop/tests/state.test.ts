@@ -18,7 +18,7 @@ function fetchMock(s: Sandbox, init: { ok: boolean; status: number; text: string
 }
 
 describe("apiPost", () => {
-  it("returns the JSON body on success, with the csrf header and same-origin credentials", async () => {
+  it("should return the JSON body on success, with the csrf header and same-origin credentials", async () => {
     const s = createSandbox();
     const mock = fetchMock(s, { ok: true, status: 200, text: '{"done":true,"n":3}' });
     const out = (await s.hrd.apiPost("/api/patch", { docId: "a.html" })) as Record<string, unknown>;
@@ -34,7 +34,7 @@ describe("apiPost", () => {
     s.dispose();
   });
 
-  it("on HTTP failure prefers the JSON message, then code, falling back to the status code", async () => {
+  it("should prefer the JSON message, then code, falling back to the status code on HTTP failure", async () => {
     const s = createSandbox();
     fetchMock(s, { ok: false, status: 500, text: '{"message":"磁盘只读","code":"io"}' });
     await expect(s.hrd.apiPost("/api/patch", {})).rejects.toThrow("磁盘只读");
@@ -47,7 +47,7 @@ describe("apiPost", () => {
     s.dispose();
   });
 
-  it("non-JSON body with a 200: parseJsonSafe falls back to an empty object", async () => {
+  it("should fall back to an empty object for a non-JSON body with a 200", async () => {
     const s = createSandbox();
     fetchMock(s, { ok: true, status: 200, text: "<html>oops</html>" });
     const out = await s.hrd.apiPost("/api/x", {});
@@ -55,7 +55,7 @@ describe("apiPost", () => {
     s.dispose();
   });
 
-  it("fetch itself rejecting (offline): the error bubbles up unchanged", async () => {
+  it("should bubble the error up unchanged when fetch itself rejects", async () => {
     const s = createSandbox();
     Object.assign(s.window, {
       fetch: vi.fn(() => Promise.reject(new Error("connection refused"))),
@@ -66,21 +66,21 @@ describe("apiPost", () => {
 });
 
 describe("bridgeNavigate", () => {
-  it("issues an hr-desktop.local bridge navigation carrying the session token", () => {
+  it("should issue an hr-desktop.local bridge navigation carrying the session token", () => {
     const s = createSandbox({ ctx: { bridgeToken: "tok-9" } });
     s.hrd.bridgeNavigate("/drag");
     expect(s.window.location.href).toBe("http://hr-desktop.local/drag?t=tok-9");
     s.dispose();
   });
 
-  it("appends the token with & when the path already carries a query", () => {
+  it("should append the token with & when the path already carries a query", () => {
     const s = createSandbox({ ctx: { bridgeToken: "t" } });
     s.hrd.bridgeNavigate("/open?doc=a%20b.html");
     expect(s.window.location.href).toBe("http://hr-desktop.local/open?doc=a%20b.html&t=t");
     s.dispose();
   });
 
-  it("/pick-folder also clears the sidebar's sessionStorage memory", () => {
+  it("should also clear the sidebar's sessionStorage memory for /pick-folder", () => {
     const s = createSandbox();
     s.window.sessionStorage.setItem("hrd_sidebar_tab", "toc");
     s.window.sessionStorage.setItem("hrd_auto_outline", "1");
@@ -92,7 +92,7 @@ describe("bridgeNavigate", () => {
 });
 
 describe("preference read/write", () => {
-  it("with nothing stored gives defaults; stored fields merge into the default set", () => {
+  it("should give defaults when nothing is stored and merge stored fields into the default set", () => {
     const s = createSandbox();
     expect(s.hrd.state.prefs.uiTheme).toBe("light");
     s.dispose();
@@ -112,7 +112,7 @@ describe("preference read/write", () => {
     s2.dispose();
   });
 
-  it("migrates v2 prefs when v3 is missing; broken JSON falls back to defaults", () => {
+  it("should migrate v2 prefs when v3 is missing and fall back to defaults on broken JSON", () => {
     const s = createSandbox({
       beforeLoad: (win) => {
         win.localStorage.setItem(
@@ -134,7 +134,7 @@ describe("preference read/write", () => {
     s2.dispose();
   });
 
-  it("savePrefs writes back to localStorage and syncs state", () => {
+  it("should write back to localStorage and sync state in savePrefs", () => {
     const s = createSandbox();
     s.hrd.savePrefs({ ...s.hrd.state.prefs, uiTheme: "paper" });
     const raw = s.window.localStorage.getItem("hr_desktop_prefs_v3");
@@ -147,7 +147,7 @@ describe("preference read/write", () => {
 });
 
 describe("document context parsing", () => {
-  it('escapeHtmlText escapes &<>"', () => {
+  it("should escape &<>\"' in escapeHtmlText", () => {
     const s = createSandbox();
     expect(s.hrd.escapeHtmlText('<a href="x">&"y"</a>')).toBe(
       "&lt;a href=&quot;x&quot;&gt;&amp;&quot;y&quot;&lt;/a&gt;",
@@ -155,7 +155,7 @@ describe("document context parsing", () => {
     s.dispose();
   });
 
-  it("currentDocId：?doc > /s/<id> > ctx.docId", () => {
+  it("should resolve currentDocId as ?doc > /s/<id> > ctx.docId", () => {
     const byQuery = createSandbox({ url: "http://127.0.0.1:8123/?doc=q%20doc.html" });
     expect(byQuery.hrd.currentDocId()).toBe("q doc.html");
     byQuery.dispose();
@@ -169,7 +169,7 @@ describe("document context parsing", () => {
     byCtx.dispose();
   });
 
-  it("isEmptyMode is true when there is no docId", () => {
+  it("should report isEmptyMode true when there is no docId", () => {
     const s = createSandbox({ ctx: { docId: "" } });
     expect(s.hrd.isEmptyMode()).toBe(true);
     s.dispose();

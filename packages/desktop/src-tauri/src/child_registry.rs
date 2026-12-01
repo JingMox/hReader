@@ -17,7 +17,7 @@ impl ChildRegistry {
         }
     }
 
-    /// Bookkept but not owned: a pid read from `daemon.json` goes through here and never enters the kill list (first-come-first-served, no demotion).
+    /// Recorded but not owned: a pid read from `daemon.json` goes through here and never enters the kill list (first-come-first-served, no demotion).
     pub fn adopt_external(&mut self, pid: u32) {
         if !self.own.contains(&pid) && !self.external.contains(&pid) {
             self.external.push(pid);
