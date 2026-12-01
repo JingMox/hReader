@@ -289,6 +289,14 @@ const relocate = (view: DocView, annotation: SidecarAnnotation): RelocateResult 
  * this document's bytes — model ids for managed docs, `data-hr-id` scan for the rest,
  * then the selector path, then the body text. `body` is always implied by the parser;
  * an empty document's fallback text is the empty string.
+ *
+ * Text domain: matching reads `body.text` — the raw concatenation of text nodes
+ * under `<body>` (no whitespace normalization, script/style/template/noscript
+ * subtrees skipped). The old lost view (`lostOf` in server/annotation-replies.ts)
+ * matches against the model's whitespace-normalized `node.text` instead: the same
+ * `exact` can relocate here and read lost there (or the reverse) whenever the
+ * recorded spacing differs from the source's. The divergence is documented, not
+ * unified.
  */
 export const docRelocatorOf = (
   html: string,
