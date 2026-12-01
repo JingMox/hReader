@@ -138,7 +138,10 @@ describe("MCP sweep · every tool under missing-file and outside-path failures",
   it("should keep host paths out of hr_get_template / hr_create_from_template / hr_save_template / hr_undo", async () => {
     const session = await sessionOf();
     await call(session, "hr_get_template", { id: "ghost-template" });
-    await call(session, "hr_create_from_template", { target: "sub/ghost-x.html", id: "blank-html" });
+    await call(session, "hr_create_from_template", {
+      target: "sub/ghost-x.html",
+      id: "blank-html",
+    });
     await call(session, "hr_create_from_template", { target: "../x.html", id: "blank-html" });
     await call(session, "hr_save_template", { file: "missing.html", id: "x-t" });
     await call(session, "hr_save_template", { file: "../missing.html", id: "x-t" });
@@ -152,7 +155,10 @@ describe("MCP sweep · broken template diagnostics follow the decided rule", () 
   it("should show a workspace-tier broken template dir as workspace-relative", async () => {
     await mkdir(join(workspace, ".hreader", "templates", "broken-x"), { recursive: true });
     const session = await sessionOf();
-    const result = await session.client.callTool({ name: "hr_get_template", arguments: { id: "broken-x" } });
+    const result = await session.client.callTool({
+      name: "hr_get_template",
+      arguments: { id: "broken-x" },
+    });
     const text = textOf(result);
 
     expect(isErrorResultOf(result)).toBe(true);

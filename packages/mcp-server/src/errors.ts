@@ -96,19 +96,27 @@ export const elidedOf = (message: string, roots: readonly string[]): string =>
  * Fold absolute paths that leak out of core/dependency layers. **Only used at the spots where the wording is not ours** (core ops, style resolution,
  * resource reads): the `filePath` the user gave us must echo back verbatim, so this must not degrade into a global fallback inside
  * `humanMessageOf` — that would fold `/ws/a.html` into `a.html`, echoing a path the host never sent.
+ * Declared paths go through the shared display rule first (outside-workspace paths — e.g. user-tier
+ * `~/.hreader` — hide even though they sit under no foldable root); only then do leftover cwd-rooted
+ * spellings elide.
  */
 export const foldedOf = (error: unknown): unknown =>
   error instanceof HrError
-    ? new HrError(error.code, elidedOf(error.message, rootsOf(process.cwd())), {
-        cause: error,
-      })
+    ? new HrError(
+        error.code,
+        elidedOf(
+          substituteErrorPaths(error.message, errorPathsOf(error), pathDisplayOf),
+          rootsOf(process.cwd()),
+        ),
+        { cause: error },
+      )
     : error;
 
 /** The session workspace is the server's cwd (`--workspace` chdir's there at startup): inside it, a path renders
  * workspace-relative; outside it the model sees the shared hidden-path token, never the host spelling.
  * Error text (`humanMessageOf`) and path fields of success payloads (`patch`/`undo` report absolute realpaths
  * in core's contract) share this one rule. */
-const pathDisplayOf = (resolved: string): string =>
+export const pathDisplayOf = (resolved: string): string =>
   workspaceRelativeOf(resolved, rootsOf(process.cwd())) ?? PATH_HIDDEN;
 
 /** Apply the display rule to named payload fields (`path`/`historyPath`/`restoredFrom`): `null`s and

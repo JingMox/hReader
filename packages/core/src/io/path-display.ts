@@ -54,35 +54,78 @@ export const errorPathsOf = (error: unknown): readonly ErrorPath[] => {
 const WINDOWS_ABSOLUTE = /^[A-Za-z]:[\\/]|^\\\\/u;
 
 /**
+ * What may stand next to a path token in prose: letters, digits and the usual filename punctuation count as
+ * "still the same token". Everything else — whitespace, quotes, brackets, CJK punctuation (`：`, `）`, `，`),
+ * `=` after `key=` — is a boundary. `/` and `\` are separators: they end the current token but continue the
+ * path itself.
+ */
+const PATH_CHAR = /[\p{L}\p{N}._~+@%-]/u;
+const PATH_SEPARATOR = /[/\\]/u;
+
+const boundaryBefore = (text: string, index: number): boolean =>
+  index === 0 ||
+  (!PATH_CHAR.test(text.charAt(index - 1)) && !PATH_SEPARATOR.test(text.charAt(index - 1)));
+
+/**
+ * Where a match may end: a declared path spelled inside a longer token (`/w` inside `/w2/doc`) is not a
+ * match at all — splicing there would corrupt a path nobody declared. Trailing separators belong to the
+ * path spelling itself (`/w/` is still the path `/w`), so they are consumed and the boundary is judged
+ * after them; a separator followed by another token char means the match was only a directory prefix.
+ */
+const boundaryAfter = (text: string, end: number): number | undefined => {
+  let index = end;
+  while (index < text.length && PATH_SEPARATOR.test(text.charAt(index))) index += 1;
+  return index === text.length || !PATH_CHAR.test(text.charAt(index)) ? index : undefined;
+};
+
+/**
  * Replace each declared path occurrence in `message` with its display spelling. Only entries whose
- * `resolved` is absolute(-looking) participate — relative spellings are already user-facing and stay verbatim.
- * Two passes: embeddeds (longest first, so a nested path cannot lose to its parent's match) go out as
- * NUL-delimited tokens first — a display spelling that happens to contain another declared substring is
- * never rescanned — then the tokens become displays. NUL cannot appear in a real path or message, so the
- * tokens cannot collide with user text.
+ * `resolved` is absolute(-looking) participate — relative spellings are already user-facing and stay
+ * verbatim. One left-to-right scan: at every position bounded by non-path text, the longest declared
+ * embedded spelling wins and its display is emitted verbatim — a display that happens to contain another
+ * declared substring is never rescanned, and replacements can never splice mid-token. Matching compares
+ * NFC forms: macOS answers `readdir`/`realpath` decomposed while argv stays composed — the two spellings
+ * are the same path.
  */
 export const substituteErrorPaths = (
   message: string,
   paths: readonly ErrorPath[],
   displayOf: (resolved: string) => string,
 ): string => {
+  const text = message.normalize("NFC");
   const seen = new Set<string>();
   const entries: { embedded: string; display: string }[] = [];
   for (const entry of paths) {
     if (!isAbsolute(entry.resolved) && !WINDOWS_ABSOLUTE.test(entry.resolved)) continue;
-    const embedded = entry.embedded ?? entry.resolved;
+    const embedded = (entry.embedded ?? entry.resolved).normalize("NFC");
     if (embedded === "" || seen.has(embedded)) continue;
     seen.add(embedded);
     entries.push({ embedded, display: displayOf(entry.resolved) });
   }
   entries.sort((left, right) => right.embedded.length - left.embedded.length);
-  const tokenOf = (index: number): string => `\u0000${String(index)}\u0000`;
-  let text = message;
-  entries.forEach(({ embedded }, index) => {
-    text = text.split(embedded).join(tokenOf(index));
-  });
-  entries.forEach(({ display }, index) => {
-    text = text.split(tokenOf(index)).join(display);
-  });
-  return text;
+  let output = "";
+  let index = 0;
+  while (index < text.length) {
+    let end: number | undefined;
+    let display = "";
+    if (boundaryBefore(text, index)) {
+      for (const entry of entries) {
+        if (!text.startsWith(entry.embedded, index)) continue;
+        const matchEnd = boundaryAfter(text, index + entry.embedded.length);
+        if (matchEnd !== undefined) {
+          end = matchEnd;
+          display = entry.display;
+          break;
+        }
+      }
+    }
+    if (end === undefined) {
+      output += text.charAt(index);
+      index += 1;
+    } else {
+      output += display;
+      index = end;
+    }
+  }
+  return output;
 };

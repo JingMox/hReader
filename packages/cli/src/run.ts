@@ -48,7 +48,7 @@ import { EXIT_FAILURE, EXIT_INTERNAL, EXIT_OK, EXIT_USAGE, exitCodeOf } from "./
 import { sourceText } from "./input";
 import { LLM_TIMEOUT_MS, createLlmClient, type LlmPort } from "./llm/client";
 import { apiKeyOf, baseUrlOf, modelOf, normalizeBaseUrl, sessionIdOf } from "./llm/session";
-import { bounded, displayedPathOf, jsonError, term } from "./output";
+import { bounded, jsonError, term } from "./output";
 import { serveCommandOf } from "./run-serve";
 import { isDiscoveredStylePath, undiscoveredHint } from "./style-out";
 import { createThumbRender } from "./thumbs/service";
@@ -173,6 +173,7 @@ const withinWorkspace = (input: {
 const runPatch = async (
   intent: Extract<Runnable, { kind: "patch" }>,
   io: CliIo,
+  display: (resolved: string) => string,
 ): Promise<string> => {
   const html = intent.html === undefined ? undefined : await sourceText(intent.html, io.readStdin);
   if (intent.html?.kind === "stdin" && html === "") {
@@ -187,20 +188,20 @@ const runPatch = async (
     html,
     workspace: paths.workspace,
     json: intent.json,
-    displayPath: displayedPathOf(intent.path, io.cwd),
+    displayPath: display(intent.path),
   });
 };
 
 const runUndo = async (
   intent: Extract<Runnable, { kind: "undo" }>,
-  cwd: string,
+  display: (resolved: string) => string,
 ): Promise<string> => {
   const paths = withinWorkspace({ workspace: intent.workspace, absolute: intent.path });
   return undoCommand({
     path: paths.file,
     workspace: paths.workspace,
     json: intent.json,
-    displayPath: displayedPathOf(intent.path, cwd),
+    displayPath: display(intent.path),
   });
 };
 
@@ -212,15 +213,14 @@ const hintIfUndiscovered = (
   id: string,
   workspace: string,
   io: CliIo,
+  display: (resolved: string) => string,
 ): void => {
   if (out === undefined) return;
   const deps = nodeStyleDeps(workspace);
-  if (!isDiscoveredStylePath(out, id, deps)) io.stderr(undiscoveredHint(out, id, deps));
+  if (!isDiscoveredStylePath(out, id, deps)) {
+    io.stderr(undiscoveredHint(out, id, deps, display));
+  }
 };
-
-/** The hint displays from the user's view (relative to cwd); the check still runs on the canonical string — display and judgment do not affect each other. */
-const displayedOutOf = (out: string | undefined, cwd: string): string | undefined =>
-  out === undefined ? undefined : relative(cwd, out);
 
 /** The transport is built only here: `commands/*` must not touch env, and the network implementation should not know where flags come from. */
 const llmOf = (
@@ -241,6 +241,7 @@ const llmOf = (
 const runExtract = async (
   intent: Extract<Runnable, { kind: "styleExtract" }>,
   io: ResolvedIo,
+  display: (resolved: string) => string,
 ): Promise<string> => {
   const env = io.env;
   const key = apiKeyOf(env);
@@ -263,15 +264,16 @@ const runExtract = async (
     force: intent.force,
     json: intent.json,
     llm,
-    displayOut: intent.out === undefined ? undefined : displayedPathOf(intent.out, io.cwd),
+    displayOut: intent.out === undefined ? undefined : display(intent.out),
   });
-  hintIfUndiscovered(displayedOutOf(intent.out, io.cwd), intent.id, workspace, io);
+  hintIfUndiscovered(intent.out, intent.id, workspace, io, display);
   return written;
 };
 
 const runExport = async (
   intent: Extract<Runnable, { kind: "export" }>,
   io: CliIo,
+  display: (resolved: string) => string,
 ): Promise<string> => {
   const paths = withinWorkspace({ workspace: intent.workspace, absolute: intent.path });
   const out = intent.out === undefined ? undefined : realpathThroughAncestors(intent.out);
@@ -283,17 +285,20 @@ const runExport = async (
     workspace: paths.workspace,
     json: intent.json,
     warn: io.stderr,
-    displayOut: intent.out === undefined ? undefined : displayedPathOf(intent.out, io.cwd),
+    displayOut: intent.out === undefined ? undefined : display(intent.out),
   });
 };
 
 /** The new document's destination follows `--out`'s convention: both sides realpath, out-of-bounds belongs to the command layer. */
-const runNew = (intent: Extract<Runnable, { kind: "new" }>, cwd: string): Promise<string> =>
+const runNew = (
+  intent: Extract<Runnable, { kind: "new" }>,
+  display: (resolved: string) => string,
+): Promise<string> =>
   newDocCommand({
     ...intent,
     path: realpathThroughAncestors(intent.path),
     workspace: workspaceRealpathOf(intent.workspace),
-    displayPath: displayedPathOf(intent.path, cwd),
+    displayPath: display(intent.path),
   });
 
 /**
@@ -349,24 +354,26 @@ const resolvedIoOf = (io: CliIo): ResolvedIo => ({
 const runServe = async (
   intent: Extract<Runnable, { kind: "serve" }>,
   io: ResolvedIo,
+  display: (resolved: string) => string,
 ): Promise<string> =>
   serveCommandOf(intent, withinWorkspace({ workspace: intent.workspace, absolute: intent.path }), {
     home: intent.home === undefined ? io.home : homeRealpathOf(intent.home),
     env: io.env,
-    cwd: io.cwd,
     stop: io.stop,
     launchParentPid: io.launchParentPid,
     diagnose: io.stderr,
-    displayPath: displayedPathOf(intent.path, io.cwd),
+    display,
+    displayPath: display(intent.path),
   });
 
-/** The dispatch layer's normalized trio: display convention (`cwd`), stop handle, env snapshot; `warn` is stderr's non-fatal channel. `home` feeds the foreign-doc permission lookup in pdf/png. */
+/** The dispatch layer's normalized set: display convention (`cwd` + the typed-echo display rule), stop handle, env snapshot; `warn` is stderr's non-fatal channel. `home` feeds the foreign-doc permission lookup in pdf/png. */
 interface ProductIo {
   readonly cwd: string;
   readonly stop: Promise<void>;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly home: string;
   readonly warn: (message: string) => void;
+  readonly display: (resolved: string) => string;
 }
 
 /** Fields like paper/timeout/outline share names between intent and command layers: pass through wholesale; only the three path-related ones are converted. */
@@ -382,7 +389,7 @@ const pdfOf = (
     workspace: paths.workspace,
     home: io.home,
     warn: io.warn,
-    displayOut: displayedPathOf(intent.out, io.cwd),
+    displayOut: io.display(intent.out),
     render: (renderInput) =>
       renderPdfOf({ ...renderInput, stop: io.stop, deps: chromeDepsOf(io.env) }),
   });
@@ -400,18 +407,19 @@ const pngOf = (
     workspace: paths.workspace,
     home: io.home,
     warn: io.warn,
-    displayOut: displayedPathOf(intent.out, io.cwd),
+    displayOut: io.display(intent.out),
     render: (renderInput) =>
       renderPngOf({ ...renderInput, stop: io.stop, deps: chromeDepsOf(io.env) }),
   });
 
-/** Injection surface for product commands: the four fields sourced from `ResolvedIo`, exposing only what the command layer may see. */
-const productIoOf = (io: ResolvedIo): ProductIo => ({
+/** Injection surface for product commands: the fields sourced from `ResolvedIo` plus the display rule, exposing only what the command layer may see. */
+const productIoOf = (io: ResolvedIo, display: (resolved: string) => string): ProductIo => ({
   cwd: io.cwd,
   stop: io.stop,
   env: io.env,
   home: io.home,
   warn: io.stderr,
+  display,
 });
 
 /** `hr thumb` needs everything pdf/png do plus the stdout boundary (binary write + TTY check) — same surface, two more fields. */
@@ -425,7 +433,7 @@ const thumbOf = (
     path: join(paths.workspace, paths.file),
     out: intent.out === undefined ? undefined : realpathThroughAncestors(intent.out),
     workspace: paths.workspace,
-    displayOut: intent.out === undefined ? undefined : displayedPathOf(intent.out, io.cwd),
+    displayOut: intent.out === undefined ? undefined : io.display(intent.out),
     isStdoutTty: io.isStdoutTty,
     stdoutBytes: io.stdoutBytes,
     // The whole pipeline (queue + cache + Chrome) is the injected `render`: one service per invocation.
@@ -443,7 +451,7 @@ const thumbOf = (
 /** The source resolves like a read command (reads outside workspace are allowed); `--out`'s bounds check is the command layer's, same set as `hr export`. */
 const runImport = async (
   intent: Extract<Runnable, { kind: "import" }>,
-  io: CliIo,
+  display: (resolved: string) => string,
 ): Promise<string> => {
   const paths = withinWorkspace({ workspace: intent.workspace, absolute: intent.path });
   return importDocCommand({
@@ -454,7 +462,7 @@ const runImport = async (
     workspace: paths.workspace,
     force: intent.force,
     json: intent.json,
-    displayOut: displayedPathOf(intent.out, io.cwd),
+    displayOut: display(intent.out),
   });
 };
 
@@ -464,6 +472,7 @@ type TemplateKind = "templateList" | "templateShow" | "templateNew" | "templateS
 const runTemplate = async (
   intent: Extract<Runnable, { kind: TemplateKind }>,
   io: ResolvedIo,
+  display: (resolved: string) => string,
 ): Promise<string> => {
   const home = intent.home === undefined ? io.home : homeRealpathOf(intent.home);
   if (intent.kind === "templateList") {
@@ -472,6 +481,7 @@ const runTemplate = async (
       home,
       json: intent.json,
       warn: io.stderr,
+      display,
     });
   }
   if (intent.kind === "templateShow") {
@@ -491,7 +501,7 @@ const runTemplate = async (
         workspace: paths.workspace,
         home,
         json: intent.json,
-        displayPath: displayedPathOf(intent.path, io.cwd),
+        displayPath: display(intent.path),
       })
     : templateSaveCommand({
         file: paths.file,
@@ -502,7 +512,7 @@ const runTemplate = async (
         workspace: paths.workspace,
         home,
         json: intent.json,
-        cwd: io.cwd,
+        displayDir: display,
       });
 };
 
@@ -558,44 +568,50 @@ const runInstallBrowserHost = (
 const runRemaining = async (
   intent: Extract<Runnable, { kind: RemainingKind }>,
   io: ResolvedIo,
+  display: (resolved: string) => string,
 ): Promise<string> => {
   if (intent.kind === "normalize" || intent.kind === "style") {
     const paths = withinWorkspace({ workspace: intent.workspace, absolute: intent.path });
-    const displayPath = displayedPathOf(intent.path, io.cwd);
+    const displayPath = display(intent.path);
     return intent.kind === "normalize"
       ? normalizeCommand({ ...intent, path: paths.file, workspace: paths.workspace, displayPath })
       : styleCommand({ ...intent, path: paths.file, workspace: paths.workspace, displayPath });
   }
   if (intent.kind === "pdf" || intent.kind === "png" || intent.kind === "thumb") {
     const paths = withinWorkspace({ workspace: intent.workspace, absolute: intent.path });
-    if (intent.kind === "thumb") return thumbOf(intent, paths, { ...productIoOf(io), ...io });
+    if (intent.kind === "thumb")
+      return thumbOf(intent, paths, { ...productIoOf(io, display), ...io });
     return intent.kind === "pdf"
-      ? pdfOf(intent, paths, productIoOf(io))
-      : pngOf(intent, paths, productIoOf(io));
+      ? pdfOf(intent, paths, productIoOf(io, display))
+      : pngOf(intent, paths, productIoOf(io, display));
   }
-  if (intent.kind === "serve") return runServe(intent, io);
-  if (intent.kind === "undo") return runUndo(intent, io.cwd);
-  if (intent.kind === "import") return runImport(intent, io);
-  if (intent.kind === "styleExtract") return runExtract(intent, io);
+  if (intent.kind === "serve") return runServe(intent, io, display);
+  if (intent.kind === "undo") return runUndo(intent, display);
+  if (intent.kind === "import") return runImport(intent, display);
+  if (intent.kind === "styleExtract") return runExtract(intent, io, display);
   if (intent.kind === "nativeHost") return runNativeHost(io, intent);
   if (intent.kind === "installBrowserHost") return runInstallBrowserHost(intent, io);
-  return runPatch(intent, io);
+  return runPatch(intent, io, display);
 };
 
-const runIntent = async (intent: Runnable, io: ResolvedIo): Promise<string> => {
+const runIntent = async (
+  intent: Runnable,
+  io: ResolvedIo,
+  display: (resolved: string) => string,
+): Promise<string> => {
   if (intent.kind === "outline")
     return outlineCommand({
       ...intent,
-      displayPath: displayedPathOf(intent.path, io.cwd),
+      displayPath: display(intent.path),
       warn: io.stderr,
     });
   if (intent.kind === "read") return readCommand(intent);
   if (intent.kind === "check") {
-    return checkCommand({ ...intent, displayPath: displayedPathOf(intent.path, io.cwd) });
+    return checkCommand({ ...intent, displayPath: display(intent.path) });
   }
   if (intent.kind === "annotationsList" || intent.kind === "annotationsMigrate") {
     const paths = withinWorkspace({ workspace: intent.workspace, absolute: intent.path });
-    const displayPath = displayedPathOf(intent.path, io.cwd);
+    const displayPath = display(intent.path);
     return intent.kind === "annotationsList"
       ? annotationsListCommand({
           path: paths.file,
@@ -635,16 +651,18 @@ const runIntent = async (intent: Runnable, io: ResolvedIo): Promise<string> => {
       warn: io.stderr,
     });
   }
-  if (intent.kind === "new") return runNew(intent, io.cwd);
+  if (intent.kind === "new") return runNew(intent, display);
   if (
     intent.kind === "templateList" ||
     intent.kind === "templateShow" ||
     intent.kind === "templateNew" ||
     intent.kind === "templateSave"
   ) {
-    return runTemplate(intent, io);
+    return runTemplate(intent, io, display);
   }
-  return intent.kind === "export" ? runExport(intent, io) : await runRemaining(intent, io);
+  return intent.kind === "export"
+    ? runExport(intent, io, display)
+    : await runRemaining(intent, io, display);
 };
 
 const usageFailure = (
@@ -711,7 +729,7 @@ export const run = async (argv: readonly string[], io: CliIo): Promise<number> =
     raw: parsed.raw,
   });
   try {
-    io.stdout(await runIntent(parsed.intent, resolvedIoOf(io)));
+    io.stdout(await runIntent(parsed.intent, resolvedIoOf(io), displayPath));
     return EXIT_OK;
   } catch (error: unknown) {
     if (error instanceof UsageError) {

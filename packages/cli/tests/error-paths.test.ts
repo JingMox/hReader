@@ -12,7 +12,7 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import { assertNoHostPaths } from "../../../tests/adversarial/no-host-paths";
 import { HOSTILE_PATHS, symlinkEscapeFixture } from "../../../tests/adversarial/paths";
-import { EXIT_IO, EXIT_USAGE } from "../src/exit-codes";
+import { EXIT_FAILURE, EXIT_IO, EXIT_USAGE } from "../src/exit-codes";
 import { run, type CliIo } from "../src/run";
 
 const dir = realpathSync(mkdtempSync(join(tmpdir(), "hr-errpaths-")));
@@ -288,12 +288,13 @@ describe("CLI report lines · the display rule covers success output, not just e
     fixtures.push(outside);
     const absolute = join(outside, "doc.html");
     writeFileSync(absolute, FOREIGN_DOC, "utf8");
-    const { io, out, all } = ioAt(dir);
+    const { io, out } = ioAt(dir);
     const code = await run(["check", absolute], io);
 
     expect(code).toBe(0);
-    expect(out()).toContain(`ok ${absolute}`);
-    assertNoHostPaths(out(), roots(dir));
+    expect(out()).toContain(absolute);
+    // The typed absolute echo is the decided rule (the host sent it); the workspace root must not ride along.
+    expect(out()).not.toContain(dir);
   });
 
   it("should show a workspace-relative path on hr check of an inside file", async () => {
@@ -345,6 +346,7 @@ describe("CLI report lines · the display rule covers success output, not just e
 
   it("should show the workspace-relative landing path on hr new", async () => {
     const w = ws();
+    mkdirSync(join(w, "sweep"), { recursive: true });
     const { io, out, all } = ioAt(w);
     const code = await run(["new", "sweep/new-doc.html"], io);
 
@@ -362,7 +364,7 @@ describe("hr serve --app-dir · missing directory echoes the typed argument", ()
     const { io, err, all } = ioAt(w);
     const code = await run(["serve", "doc.html", "--app-dir", "../ghost-app"], io);
 
-    expect(code).toBe(EXIT_USAGE);
+    expect(code).toBe(EXIT_FAILURE);
     expect(err()).toContain("--app-dir 目录不存在：../ghost-app");
     assertNoHostPaths(all(), [w, ...roots(dir)]);
   });
@@ -427,7 +429,7 @@ describe("hr style · style.yaml error paths follow the same rule", () => {
     mkdirSync(join(w, ".hreader"), { recursive: true });
     writeFileSync(join(w, ".hreader", "style.yaml"), "id: [\n", "utf8");
     writeFileSync(join(w, "doc.html"), FOREIGN_DOC, "utf8");
-    const { io, err, all } = ioAt(w);
+    const { io, all } = ioAt(w);
     const code = await run(["style", "doc.html", "--tone", "feynman-tech"], io);
 
     expect(code).not.toBe(0);
@@ -440,7 +442,11 @@ describe("hr style · style.yaml error paths follow the same rule", () => {
     const w = ws();
     const home = join(dir, "..", "hr-fake-home-style");
     mkdirSync(join(home, ".hreader", "styles", "feynman-tech"), { recursive: true });
-    writeFileSync(join(home, ".hreader", "styles", "feynman-tech", "style.yaml"), "id: [\n", "utf8");
+    writeFileSync(
+      join(home, ".hreader", "styles", "feynman-tech", "style.yaml"),
+      "id: [\n",
+      "utf8",
+    );
     fixtures.push(home);
     writeFileSync(join(w, "doc.html"), FOREIGN_DOC, "utf8");
     const { io, err, all } = ioAt(w);

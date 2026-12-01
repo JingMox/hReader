@@ -1,5 +1,6 @@
 // This layer: the style engine's pure data types (spec, hits, diagnostics, load results); no logic, no IO.
 
+import type { ErrorPath } from "../hr-error";
 import type { PatchDeps } from "../io/ports";
 
 export interface SentenceRhythmSpec {
@@ -62,6 +63,9 @@ export interface LintReport {
 export interface StyleDiagnostic {
   readonly path: string;
   readonly reason: string;
+  /** Same contract as `HrError.paths`: declarations for any path `reason` embeds — non-enumerable at
+   * runtime so JSON surfaces never see it; the presentation boundary substitutes them on display. */
+  readonly paths?: readonly ErrorPath[] | undefined;
 }
 
 export type StyleSource = "explicit" | "project" | "user" | "builtin";

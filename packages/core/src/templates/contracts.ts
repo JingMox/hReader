@@ -1,6 +1,7 @@
 // This layer: template model vocabulary (manifest, sources, result and diagnostic types, capacity limits);
 // pure data types and constants, no logic, no IO.
 
+import type { ErrorPath } from "../hr-error";
 import type { PatchDeps } from "../io/ports";
 
 /** The legal template id shape: kebab-case. It is joined into disk paths, so anything containing `..`/`/`/`\`/NUL/uppercase/overlength fails. */
@@ -66,6 +67,10 @@ export interface TemplateDiagnostic {
   readonly id: string;
   readonly source: TemplateSource;
   readonly message: string;
+  /** Same contract as `HrError.paths`: the embedded-path declarations carried from the `invalid_template`
+   * this diagnostic flattened — non-enumerable at runtime, so JSON surfaces never see it; the presentation
+   * boundary substitutes them on display. */
+  readonly paths?: readonly ErrorPath[] | undefined;
 }
 
 export interface TemplateList {

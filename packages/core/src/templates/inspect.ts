@@ -40,10 +40,11 @@ export interface ScannedTemplate {
   readonly assets: readonly ScannedMember[];
 }
 
-const invalid = (message: string, cause?: unknown): HrError =>
-  cause === undefined
-    ? new HrError("invalid_template", message)
-    : new HrError("invalid_template", message, { cause });
+const invalid = (message: string, cause?: unknown, paths: readonly string[] = []): HrError =>
+  new HrError("invalid_template", message, {
+    ...(cause === undefined ? {} : { cause }),
+    ...(paths.length === 0 ? {} : { paths }),
+  });
 
 /** `lstat`/`readdir`/`realpath` failures are uniformly translated into "template broken": an unreadable member means the same thing as a malformed shape. */
 const memberFailure = (action: string, path: string, error: unknown): HrError =>
@@ -213,6 +214,7 @@ export const inspectTemplateDir = async (
         ? `缺少 ${MANIFEST_FILE}：${dir}`
         : `无法读取 ${MANIFEST_FILE}：${manifestPath}`,
       error,
+      [codeOf(error) === "ENOENT" ? dir : manifestPath],
     );
   }
   const manifest = parseManifestText(text, `${dirName}/${MANIFEST_FILE}`);
@@ -226,7 +228,7 @@ export const inspectTemplateDir = async (
   const guide = optionalMember("guide", manifest.guide, DEFAULT_GUIDE, members);
   const assetsEntry = members.get(ASSETS_DIR);
   if (assetsEntry !== undefined && !assetsEntry.isDirectory) {
-    throw invalid(`${ASSETS_DIR} 成员是文件不是目录：${dir}`);
+    throw invalid(`${ASSETS_DIR} 成员是文件不是目录：${dir}`, undefined, [dir]);
   }
   const assets = memberList
     .filter((member) => !member.isDirectory && member.rel.startsWith(`${ASSETS_DIR}/`))
@@ -251,7 +253,7 @@ export const listTemplateDirs = async (
     return await fsApi.readdir(root);
   } catch (error: unknown) {
     if (codeOf(error) === "ENOENT") return [];
-    throw invalid(`无法读取模板根目录：${root}`, error);
+    throw invalid(`无法读取模板根目录：${root}`, error, [root]);
   }
 };
 

@@ -7,8 +7,10 @@ import {
   createFromTemplate,
   listTemplates,
   nodeTemplateDeps,
+  PATH_HIDDEN,
   readTemplate,
   saveTemplate,
+  substituteErrorPaths,
   type TemplateDeps,
 } from "@hreader/core";
 
@@ -17,7 +19,6 @@ import {
   dataTemplateNew,
   dataTemplateSave,
   dataTemplateShow,
-  displayedPathOf,
   humanTemplateList,
   humanTemplateNew,
   humanTemplateSave,
@@ -37,14 +38,21 @@ export interface TemplateListInput {
   readonly json: boolean;
   /** stderr route for per-template diagnostics (broken/shadowed entries never sink the list). */
   readonly warn: (message: string) => void;
+  /** Display rule for paths embedded in diagnostics; unwired = every embedded path hides. */
+  readonly display?: ((resolved: string) => string) | undefined;
 }
 
 export const templateListCommand = async (input: TemplateListInput): Promise<string> => {
   const result = await listTemplates({ workspace: input.workspace }, depsOf(input.home));
+  const display = input.display ?? (() => PATH_HIDDEN);
   for (const diagnostic of result.diagnostics) {
     input.warn(
       term(
-        `warning: ${diagnostic.source} 层模板 ${diagnostic.id} 已跳过 — ${diagnostic.message}\n`,
+        `${substituteErrorPaths(
+          `warning: ${diagnostic.source} 层模板 ${diagnostic.id} 已跳过 — ${diagnostic.message}`,
+          diagnostic.paths ?? [],
+          display,
+        )}\n`,
       ),
     );
   }
@@ -112,8 +120,8 @@ export interface TemplateSaveInput {
   readonly workspace: string;
   readonly home: string;
   readonly json: boolean;
-  /** The user's cwd: the receipt prints the template dir from the user's view. */
-  readonly cwd: string;
+  /** The shared display rule for the saved dir (workspace-relative / typed echo / hidden). */
+  readonly displayDir: (resolved: string) => string;
 }
 
 export const templateSaveCommand = async (input: TemplateSaveInput): Promise<string> => {
@@ -130,5 +138,5 @@ export const templateSaveCommand = async (input: TemplateSaveInput): Promise<str
   );
   return input.json
     ? jsonOk(dataTemplateSave(saved))
-    : humanTemplateSave(saved, displayedPathOf(saved.dir, input.cwd));
+    : humanTemplateSave(saved, input.displayDir(saved.dir));
 };

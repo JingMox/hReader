@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { HrError } from "../hr-error";
 import { decodeUtf8 } from "../io/bytes";
 import { codeOf } from "../io/errors";
+import { errorPathsOf } from "../io/path-display";
 import { BUILTIN_TEMPLATES, type BuiltinTemplate } from "./builtin";
 import {
   TEMPLATES_DIRNAME,
@@ -218,7 +219,18 @@ export const listTemplates = async (
       if (candidate === undefined) continue;
       effective.set(name, { source: tier.source, candidate });
       if (candidate.kind === "broken") {
-        diagnostics.push({ id: name, source: tier.source, message: candidate.error.message });
+        const diagnostic: TemplateDiagnostic = {
+          id: name,
+          source: tier.source,
+          message: candidate.error.message,
+        };
+        // The error's path declarations ride along so the boundary can substitute them — non-enumerable,
+        // same contract as `HrError.paths` (JSON.stringify and `{...spread}` never see it).
+        Object.defineProperty(diagnostic, "paths", {
+          value: errorPathsOf(candidate.error),
+          enumerable: false,
+        });
+        diagnostics.push(diagnostic);
       }
     }
   }
