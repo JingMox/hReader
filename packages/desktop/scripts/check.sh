@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 allowed="src-tauri/src/lib.rs src-tauri/src/main.rs src-tauri/src/window.rs"
 leaked=$(grep -rl -E 'use tauri|tauri::|#\[tauri::command\]' src-tauri/src --include='*.rs' | grep -v -x -E "$(echo "$allowed" | tr ' ' '|')" || true)
 if [ -n "$leaked" ]; then
-  echo "层分界被打破：这些文件不该碰 tauri —— $leaked" >&2
+  echo "Layer boundary violated: these files must not touch tauri — $leaked" >&2
   exit 1
 fi
 

@@ -13,7 +13,7 @@ import { LLM_TIMEOUT_MS, createLlmClient } from "../src/llm/client";
 import { apiKeyOf, baseUrlOf, modelOf, sessionIdOf } from "../src/llm/session";
 
 const USAGE =
-  "用法：OPENCODE_API_KEY=… pnpm dlx tsx packages/cli/scripts/record-llm-fixture.ts <语料.md…> --out <fixture.json>";
+  "Usage: OPENCODE_API_KEY=… pnpm dlx tsx packages/cli/scripts/record-llm-fixture.ts <corpus.md…> --out <fixture.json>";
 
 const [, , ...argv] = process.argv;
 
@@ -57,5 +57,5 @@ if (out === undefined || files.length === 0 || apiKey === undefined) {
       fetch: recordingFetch,
     }),
   });
-  process.stdout.write(`已录制 ${out}：dropped ${String(result.dropped.length)} 条\n`);
+  process.stdout.write(`Recorded ${out}: dropped ${String(result.dropped.length)} item(s)\n`);
 }
