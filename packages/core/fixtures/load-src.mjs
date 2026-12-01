@@ -1,5 +1,7 @@
-// 这层管：让子进程夹具能加载 TS 源码（Node 只剥类型，不补无扩展名的相对导入）。
-// 子进程夹具必须跑真源码：拿一份重写的实现去测原子写，等于自己测自己。
+// Lets subprocess fixtures load the TS sources (Node strips types but does not
+// resolve extensionless relative imports). Fixtures must run the real sources:
+// testing atomic writes against a re-implemented copy would be testing
+// ourselves.
 
 import { existsSync } from "node:fs";
 import { registerHooks } from "node:module";
@@ -31,7 +33,7 @@ const registerTsResolution = () => {
   hooksRegistered = true;
 };
 
-/** `path` 相对本文件（`fixtures/`）解析；返回源码模块。 */
+/** `path` resolves relative to this file (`fixtures/`); returns the source module. */
 export const loadSrc = (path) => {
   registerTsResolution();
   return import(new URL(path, import.meta.url).href);

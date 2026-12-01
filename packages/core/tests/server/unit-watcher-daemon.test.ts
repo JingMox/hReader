@@ -1,6 +1,9 @@
-// 这层管：`watcher.ts`（去抖 / 回声窗口 / 去重）与 `daemon.ts`（daemon.json 的解析、原子写、只删自己的）。
+// This layer covers `watcher.ts` (debounce / echo window / dedup) and
+// `daemon.ts` (daemon.json parsing, atomic write, delete-only-own).
 //
-// watcher 用注入源 + 假时钟：事件手动派发、去抖用 advanceTimersByTime 驱动，与真盘时序无关。
+// The watcher runs on an injected source + fake clock: events fire manually
+// and debounce is driven by advanceTimersByTime, independent of real-disk
+// timing.
 
 import {
   chmodSync,
@@ -38,7 +41,7 @@ interface WatchCase {
   readonly fire: OnEvent;
 }
 
-/** 注入事件源：fire 手动派发 chokidar 归一化语义的事件，去抖定时器用 vi 推进。 */
+/** Injected event source: fire dispatches chokidar-normalized events by hand; the debounce timer is driven by vi. */
 const withWatcher = (run: (testCase: WatchCase) => void): void => {
   vi.useFakeTimers();
   const changes: string[] = [];
@@ -70,7 +73,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("createWatcher · 去抖与过滤", () => {
+describe("createWatcher · debounce and filtering", () => {
   it("should collapse a burst of writes into one change", () => {
     withWatcher(({ watcher, changes, fire }) => {
       watcher.add(DIR, "a.html");
@@ -95,7 +98,7 @@ describe("createWatcher · 去抖与过滤", () => {
   });
 });
 
-describe("createWatcher · 去抖与过滤（续）", () => {
+describe("createWatcher · debounce and filtering (2)", () => {
   it("should watch the whole directory when no filename is given", () => {
     withWatcher(({ watcher, changes, fire }) => {
       watcher.add(DIR, undefined);
@@ -104,7 +107,8 @@ describe("createWatcher · 去抖与过滤（续）", () => {
       fire("change", "b.html");
       vi.advanceTimersByTime(DEBOUNCE_MS * 2);
 
-      // 目录事件（addDir）不算"文件变了"；归一化在 attach 层做，注入源同样被过滤。
+      // Directory events (addDir) do not count as "a file changed"; normalization
+      // happens at the attach layer, so injected sources get filtered too.
       fire("addDir", "sub.d");
       vi.advanceTimersByTime(DEBOUNCE_MS * 2);
 
@@ -113,10 +117,12 @@ describe("createWatcher · 去抖与过滤（续）", () => {
   });
 });
 
-describe("createWatcher · 相邻改动不丢", () => {
+describe("createWatcher · adjacent changes are not lost", () => {
   it("should deliver every debounced change — no time-window drops", () => {
-    // 旧的自写回声窗会把窗口内的别进程写（MCP/CLI）整段吞掉；现在的契约是
-    // 相邻两次改动各自在去抖后都送达，"算不算改"由下游字节 sha 判定。
+    // The old self-write echo window would swallow another process's writes
+    // (MCP/CLI) inside the window wholesale; the contract now is that two
+    // adjacent changes are each delivered after debounce, and "did it change"
+    // is judged downstream by the byte sha.
     withWatcher(({ watcher, changes, fire }) => {
       const target = join(DIR, "a.html");
       watcher.add(DIR, "a.html");
@@ -140,7 +146,7 @@ describe("createWatcher · 相邻改动不丢", () => {
   });
 });
 
-describe("parseDaemon · 合法形状与向前兼容", () => {
+describe("parseDaemon · valid shape and forward compatibility", () => {
   const good = { port: 7420, token: "t", pid: 12, workspace: "/w" };
 
   it("should accept the exact shape", () => {
@@ -152,7 +158,7 @@ describe("parseDaemon · 合法形状与向前兼容", () => {
   });
 });
 
-describe("parseDaemon · 坏文件一律当“没有”", () => {
+describe('parseDaemon · bad files all count as "none"', () => {
   const good = { port: 7420, token: "t", pid: 12, workspace: "/w" };
 
   it.each([
@@ -171,7 +177,7 @@ describe("parseDaemon · 坏文件一律当“没有”", () => {
   });
 });
 
-describe("daemon.json 的读写删", () => {
+describe("daemon.json read/write/delete", () => {
   const info = { port: 7421, token: "tok", pid: 4242, workspace: "/w" };
   let home = "";
   beforeEach(() => {
@@ -205,7 +211,7 @@ describe("daemon.json 的读写删", () => {
   });
 });
 
-describe("daemon.json 只删自己的记录", () => {
+describe("daemon.json only deletes its own record", () => {
   const info = { port: 7421, token: "tok", pid: 4242, workspace: "/w" };
 
   it("should delete only when the pid matches", async () => {
@@ -223,7 +229,7 @@ describe("daemon.json 只删自己的记录", () => {
   });
 });
 
-describe("daemon 记录的进程存活判定", () => {
+describe("daemon record liveness", () => {
   const info = { port: 7421, token: "tok", pid: 4242, workspace: "/w" };
 
   it("should know whether the recorded pid is alive", () => {
@@ -248,7 +254,7 @@ const closedPort = async (): Promise<number> => {
   return port;
 };
 
-describe("portOpen · 真连接探活", () => {
+describe("portOpen · real-connect probing", () => {
   it("should see a listening port and a closed one", async () => {
     const server = createServer();
     await new Promise<void>((resolve) => {

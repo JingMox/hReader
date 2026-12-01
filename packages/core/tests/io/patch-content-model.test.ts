@@ -1,8 +1,10 @@
-// 这层管：`applyPatch` 的内容模型判定在**进程内**的两面——目标选错了（行内元素），
-// 以及片段装不进容器（只装行内内容的容器遇到块级片段）。
+// This layer: `applyPatch`'s content-model checks on the **in-process** side — a wrongly
+// chosen target (inline element), and a fragment that does not fit the container (an
+// inline-content-only container meets a block-level fragment).
 //
-// CLI 那侧的症状用例（退出码、磁盘字节、路径回显）在 `packages/cli/tests/content-model-conflict.test.ts`；
-// 这里只保证判定逻辑本身被真跑过，不重复黑盒断言。
+// The CLI-side symptom cases (exit code, disk bytes, path echo) live in
+// `packages/cli/tests/content-model-conflict.test.ts`; here we only guarantee the
+// judgement logic itself really runs, without repeating black-box assertions.
 
 import { describe, expect, it } from "vitest";
 
@@ -24,7 +26,7 @@ const codeOf = (run: () => unknown): string => {
 const containerDoc = (tag: string): string =>
   `<article data-hr-id="hr-a"><${tag} data-hr-id="hr-x">t</${tag}></article>`;
 
-describe("applyPatch · 目标必须是块级元素", () => {
+describe("applyPatch · the target must be a block-level element", () => {
   const INLINE_TARGET_DOC =
     '<article data-hr-id="hr-a"><p><b data-hr-id="hr-b">强调</b></p></article>';
 
@@ -37,19 +39,21 @@ describe("applyPatch · 目标必须是块级元素", () => {
       }),
     );
 
-    // 码是 `invalid_input`（不是 `content_model_conflict`）：父容器 `<p>` 装不下 `<div>` 这件事
-    // 根本轮不到判定——目标是行内的 `<b>`，patch 的最小改动单元是块。
+    // The code is `invalid_input` (not `content_model_conflict`): whether the parent `<p>`
+    // can hold a `<div>` never even gets judged — the target is the inline `<b>`, and
+    // patch's smallest unit of change is a block.
     expect(code).toBe("invalid_input");
   });
 });
 
-describe("applyPatch · 只装行内内容的容器", () => {
+describe("applyPatch · inline-content-only containers", () => {
   it("should reject a paragraph appended into a paragraph and name both tags", () => {
     const run = (): unknown =>
       applyPatch(containerDoc("p"), { targetId: "hr-x", action: "append", html: "<p>子</p>" });
 
     expect(codeOf(run)).toBe("content_model_conflict");
-    // 报文要用户能照着改：点出容器、点出片段，再给一条下一步。
+    // The message must let the user act on it: name the container, name the fragment,
+    // then give a next step.
     expect(() => run()).toThrow(/<p> 是段落（只装行内内容）.装不下子节点 <p>/u);
     expect(() => run()).toThrow(/article\/section\/div/u);
   });
@@ -82,10 +86,11 @@ describe("applyPatch · 只装行内内容的容器", () => {
   });
 });
 
-describe("assertFragmentFits · 兜底的容器名", () => {
+describe("assertFragmentFits · the fallback container name", () => {
   it("should describe a legend as a generic inline-content container", () => {
-    // `legend` 在规范里同属"只装行内内容"，但不是 `BLOCK_TAGS`，patch 选不中它；
-    // 报文只能给兜底说法（不点名具体标签），否则兜底分支就成了死代码。
+    // `legend` is also "inline-content only" in the spec but is not in `BLOCK_TAGS`, so
+    // patch can never select it; the message can only give the fallback phrasing (no
+    // concrete tag named), or the fallback branch becomes dead code.
     const error = fitsErrorOf("legend", "div");
 
     expect(error.code).toBe("content_model_conflict");
@@ -93,7 +98,7 @@ describe("assertFragmentFits · 兜底的容器名", () => {
   });
 });
 
-describe("applyPatch · replace 看的是直接父容器", () => {
+describe("applyPatch · replace looks at the direct parent", () => {
   const ARTICLE_DOC = '<article data-hr-id="hr-a"><p data-hr-id="hr-p">正文</p></article>';
 
   it("should allow replacing a paragraph with a div when the article can hold it", () => {
@@ -103,16 +108,18 @@ describe("applyPatch · replace 看的是直接父容器", () => {
       html: "<div>块</div>",
     });
 
-    // 父容器是 `<article>`：装得下块级就是合法改动，不查祖先链。
+    // The parent is `<article>`: being able to hold a block makes it a legal change;
+    // the ancestor chain is not checked.
     expect(outcome.changed).toBe(true);
-    // `replace` 的新根继承目标 id（`hr-p`），换标签也不换锚点。
+    // `replace`'s new root inherits the target id (`hr-p`) — the tag changes, the anchor
+    // does not.
     expect(outcome.html).toBe(
       '<article data-hr-id="hr-a"><div data-hr-id="hr-p">块</div></article>',
     );
   });
 });
 
-/** 直接调判定函数用的最小元素节点：这里只要 tag，不碰解析器。 */
+/** Minimal element node for calling the check directly: only the tag matters here; the parser is not involved. */
 const elementOf = (tag: string): HtmlElementNode => ({
   kind: "element",
   tag,
@@ -131,9 +138,10 @@ const fitsErrorOf = (containerTag: string, fragmentTag: string): HrError => {
 };
 
 /**
- * 这些容器标签不是 `BLOCK_TAGS`（`packages/core/src/html/constants.ts`），patch 选不中它们，
- * 所以经 `applyPatch` 永远走不到下面这些判定——直调 `assertFragmentFits` 是为了让这张表本身
- * 有测试守着：谁改表就得让这里跟着动。
+ * These container tags are not `BLOCK_TAGS` (`packages/core/src/html/constants.ts`), so
+ * patch can never select them and `applyPatch` never reaches the checks below — calling
+ * `assertFragmentFits` directly keeps this table itself under test: whoever changes the
+ * table must update this file too.
  */
 const FORBIDDEN_SUBTREE_CASES: readonly { readonly container: string; readonly child: string }[] = [
   { container: "li", child: "li" },
@@ -147,13 +155,14 @@ const FORBIDDEN_SUBTREE_CASES: readonly { readonly container: string; readonly c
   { container: "option", child: "option" },
 ];
 
-describe("assertFragmentFits · 解析器会改树的组合", () => {
+describe("assertFragmentFits · combinations the parser would reshape", () => {
   it.each(FORBIDDEN_SUBTREE_CASES)(
     "should reject <$child> inside <$container> because parsing would change the tree",
     ({ container, child }) => {
       const error = fitsErrorOf(container, child);
 
-      // 拒绝理由是"写出去解析回来不是同一棵树"，所以码是内容模型冲突，不是语法错。
+      // The rejection reason is "the written-out bytes parse back to a different tree",
+      // so the code is a content-model conflict, not a syntax error.
       expect(error.code).toBe("content_model_conflict");
       expect(error.message).toContain("会改结构");
       expect(error.message).toContain("<" + container + ">");
@@ -162,14 +171,15 @@ describe("assertFragmentFits · 解析器会改树的组合", () => {
   );
 
   it("should still accept a paragraph inside a list because it does not change the tree", () => {
-    // 内容模型边界：`<ul><p>` 只是内容模型不合规，解析器不重排，所以不登记、不拒。
+    // Content-model boundary: `<ul><p>` is merely model-noncompliant — the parser does
+    // not reorder it, so it is neither registered nor rejected.
     expect(() => {
       assertFragmentFits(elementOf("ul"), elementOf("p"));
     }).not.toThrow();
   });
 });
 
-describe("assertFragmentFits · select 只装 option/optgroup", () => {
+describe("assertFragmentFits · select holds only option/optgroup", () => {
   it("should reject a div inside a select", () => {
     const error = fitsErrorOf("select", "div");
 
@@ -185,13 +195,14 @@ describe("assertFragmentFits · select 只装 option/optgroup", () => {
   });
 });
 
-describe("assertFragmentFits · 结构容器只装固定几类子节点（②）", () => {
+describe("assertFragmentFits · structural containers hold only fixed child kinds (②)", () => {
   it("should reject a paragraph inside a table and explain foster parenting", () => {
     const error = fitsErrorOf("table", "p");
 
     expect(error.code).toBe("content_model_conflict");
     expect(error.message).toContain("目标 <table> 只装");
-    // `<table>` 的报文要比别的容器多一句：内容会被挪到表格之前，这是用户看不出症状的那一类。
+    // `<table>`'s message carries one extra sentence over other containers: the content is
+    // moved in front of the table — the kind whose symptom the user cannot see.
     expect(error.message).toContain("foster-parent");
   });
 
@@ -203,13 +214,13 @@ describe("assertFragmentFits · 结构容器只装固定几类子节点（②）
   });
 });
 
-describe("assertFragmentFits · 表格结构元素只能在表格上下文里（③）", () => {
+describe("assertFragmentFits · table-structure elements only inside table context (③)", () => {
   it("should reject a row whose container is not a table part", () => {
     const error = fitsErrorOf("section", "tr");
 
     expect(error.code).toBe("content_model_conflict");
     expect(error.message).toContain("表格结构元素 <tr>");
-    // 报文得给下一步：哪个容器收得下。
+    // The message must give a next step: which container can take it.
     expect(error.message).toContain("<table>/<tbody>/<tr>");
   });
 
@@ -226,7 +237,7 @@ describe("assertFragmentFits · 表格结构元素只能在表格上下文里（
   });
 });
 
-describe("assertFragmentFits · 内容按字面文本处理的容器", () => {
+describe("assertFragmentFits · containers whose content is treated as raw text", () => {
   it.each(["script", "style", "textarea", "title"])(
     "should reject a <b> inside <%s> because it comes back as text",
     (container) => {
@@ -238,16 +249,18 @@ describe("assertFragmentFits · 内容按字面文本处理的容器", () => {
   );
 });
 
-describe("assertFragmentFits · 非元素片段", () => {
+describe("assertFragmentFits · non-element fragments", () => {
   it("should skip the judgement when the fragment is not an element", () => {
-    // 片段根的合法性由 `parseFragment` 负责；这里遇到文本节点只跳过，不二次报错。
+    // Fragment-root legality is `parseFragment`'s job; a text node here is only skipped,
+    // not reported a second time.
     expect(() => {
       assertFragmentFits(elementOf("p"), { kind: "text", value: "纯文本" });
     }).not.toThrow();
   });
 });
 
-// PHRASING_TAGS 全成员：任一成员从表里划掉，对应标签塞进 <p> 就会被误拒。
+// Full PHRASING_TAGS membership: drop any member from the table and the corresponding tag
+// inside <p> gets wrongly rejected.
 const PHRASING_TAGS = [
   "a",
   "abbr",
@@ -302,7 +315,7 @@ const PHRASING_TAGS = [
 
 const INLINE_ONLY_CONTAINERS = ["p", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "legend"] as const;
 
-describe("assertFragmentFits · 只装行内内容的容器（⑤）", () => {
+describe("assertFragmentFits · inline-content-only containers (⑤)", () => {
   it.each(INLINE_ONLY_CONTAINERS)(
     "should reject a block-level div inside <%s> as phrasing-only",
     (container) => {
@@ -329,7 +342,7 @@ describe("assertFragmentFits · 只装行内内容的容器（⑤）", () => {
   });
 });
 
-describe("assertFragmentFits · 表格结构标签的完整成员", () => {
+describe("assertFragmentFits · complete table-structure tag membership", () => {
   it.each(["caption", "col", "colgroup", "thead", "tbody", "tfoot", "tr", "td", "th"])(
     "should reject table structure <%s> inside a non-table container",
     (child) => {
@@ -350,7 +363,7 @@ describe("assertFragmentFits · 表格结构标签的完整成员", () => {
   });
 });
 
-describe("assertFragmentFits · 结构容器成员覆盖", () => {
+describe("assertFragmentFits · structural container member coverage", () => {
   it.each(["dt", "dd", "div"])("should accept a %s inside a dl", (child) => {
     expect(() => {
       assertFragmentFits(elementOf("dl"), elementOf(child));
@@ -369,7 +382,7 @@ describe("assertFragmentFits · 结构容器成员覆盖", () => {
   );
 });
 
-describe("assertFragmentFits · 改树组合的完整成员", () => {
+describe("assertFragmentFits · complete tree-changing combinations", () => {
   it.each([
     { container: "table", child: "th" },
     { container: "dd", child: "dd" },
@@ -382,7 +395,8 @@ describe("assertFragmentFits · 改树组合的完整成员", () => {
 
       expect(error.code).toBe("content_model_conflict");
       expect(error.message).toContain("会改结构");
-      // 报文的后半截也要钉住：点明"解析回来的树"不一致 + 给出 append 的下一步。
+      // The second half of the message is pinned too: state that "the re-parsed tree"
+      // differs + give the append next step.
       expect(error.message).toContain("解析回来的树");
       expect(error.message).toContain("append");
     },

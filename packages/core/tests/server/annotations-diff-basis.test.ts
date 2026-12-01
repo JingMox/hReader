@@ -1,8 +1,12 @@
-// 这层管：`annotation-basis.ts` 里**没有现成快照可对**的几条边——它们决定用户看到的是
-// "整块都是新增"、"块没了"，还是"按槽位重识别"。`degradedReason` 是直接显示给人看的一句话，
-// 档位拿错时用户会被告知"历史里找不到该块"（正确是"看不出变化"），靠常规"改一次块再 diff"走不到。
+// This layer covers the edges in `annotation-basis.ts` that have **no existing
+// snapshot to compare against** — they decide whether the user sees "the whole
+// block is new", "the block is gone", or "re-identified by slot".
+// `degradedReason` is a sentence shown directly to humans; a wrong tier tells the
+// user "历史里找不到该块" when the right answer is "no visible change", and a
+// plain "patch once then diff" never reaches these paths.
 //
-// 夹具在 `diff-basis-support.ts`（共用，两边只差别在不同历史形状）。
+// Fixtures live in `diff-basis-support.ts` (shared; the sides differ only in
+// history shape).
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -21,9 +25,10 @@ import {
 } from "./diff-basis-support";
 import { withServer } from "./harness";
 
-describe("diff 基版 · 历史为空", () => {
+describe("diff basis · empty history", () => {
   it("should give only the current block text when the workspace has no snapshot at all", async () => {
-    // 没有基版就没有"变化"可言：`before` 空串、`degraded:false`，除非实现自己造了个假基版。
+    // No basis means no "change" to speak of: `before` is an empty string and
+    // `degraded:false`, unless the implementation invented a fake basis.
     await withServer(
       async (ctx) => {
         const body = await diffOf(ctx, "an-selfseeded");
@@ -41,12 +46,14 @@ describe("diff 基版 · 历史为空", () => {
   });
 });
 
-describe("diff 基版 · 基版取哪一份", () => {
+describe("diff basis · which basis is used", () => {
   it("should take before from the snapshot, not from the current file", async () => {
-    // “基版取自历史、不是当前文件”：手改过的正文不得当基版（`before` 必须是快照里的旧文本）。
+    // "The basis comes from history, not the current file": hand-edited text must not
+    // serve as the basis (`before` must be the old text from the snapshot).
     await withServer(async (ctx) => {
       const anId = await addAt(ctx, "hr-c", "主批注");
-      // 只改兄弟：先落一份“正文一”的快照，再绕过 hr 手改 `hr-c`。
+      // Patch only a sibling: first land a snapshot of "正文一", then bypass hr and
+      // hand-edit `hr-c`.
       await patchOf(ctx, "replace", "hr-b", "<p>标题改</p>");
       const current = readFileSync(ctx.file, "utf8");
       writeFileSync(ctx.file, current.replace("正文一", "手改的第三版"), "utf8");
@@ -56,14 +63,15 @@ describe("diff 基版 · 基版取哪一份", () => {
       expect(fieldOf(body, "nodeId")).toBe("hr-c");
       expect(fieldOf(body, "before")).toBe("正文一");
       expect(fieldOf(body, "after")).toBe("手改的第三版");
-      // wire 不再有 reason/originNodeId；degraded 才是契约。id 没变 ⇒ 不降级。
+      // The wire no longer carries reason/originNodeId; `degraded` is the
+      // contract. Same id ⇒ no degradation.
       expect(fieldOf(body, "reason")).toBeUndefined();
       expect(fieldOf(body, "degraded")).toBe(false);
     });
   });
 });
 
-/** 缩进一层与顶层的两个 `p`：同 tag、同样的"第几个段落"，只差嵌套层。 */
+/** Two `p`s, one nested a level deeper: same tag, same "nth paragraph", only the nesting level differs. */
 const DOC_NESTED = [
   "<!doctype html>",
   "<html><head><title>t</title></head><body>",
@@ -72,11 +80,12 @@ const DOC_NESTED = [
   "</body></html>",
 ].join("\r\n");
 
-describe("diff 基版 · 批注指向的块在工作区外被删掉", () => {
+describe("diff basis · annotated block deleted outside the workspace", () => {
   it("should report block_missing when the block is gone and no snapshot exists", async () => {
-    // 用户在 hreader 之外编辑文件、把带批注的块删了，而工作区还没生成任何快照。
-    // 两侧都没有文本可比（`before`/`after` 都是空串），但这**不是**"没有变化"——
-    // 块已经不存在了，必须按 `block_missing` 降级告知。
+    // The user edited the file outside hreader and deleted the annotated block
+    // before the workspace produced any snapshot. Neither side has text to compare
+    // (`before`/`after` are empty), but this is **not** "no change" — the block is
+    // gone and must degrade as `block_missing`.
     await withServer(
       async (ctx) => {
         const body = await diffOf(ctx, "an-gone");
@@ -84,7 +93,7 @@ describe("diff 基版 · 批注指向的块在工作区外被删掉", () => {
         expect(fieldOf(body, "nodeId")).toBe("hr-gone");
         expect(fieldOf(body, "before")).toBe("");
         expect(fieldOf(body, "after")).toBe("");
-        // wire 不再有 reason/originNodeId；degraded 才是契约。
+        // The wire no longer carries reason/originNodeId; `degraded` is the contract.
         expect(fieldOf(body, "reason")).toBeUndefined();
         expect(fieldOf(body, "degraded")).toBe(true);
         expect(chunkTextOf(body)).toBe("");
@@ -96,9 +105,10 @@ describe("diff 基版 · 批注指向的块在工作区外被删掉", () => {
   });
 });
 
-describe("diff 基版 · 同 tag 但不同层", () => {
+describe("diff basis · same tag, different level", () => {
   it("should not hand a shallow block the identity of a deleted nested one", async () => {
-    // 位置兜底里 `depth` 的那一半：只比 tag 会把"深块"认成"前移上来的浅块"。
+    // The `depth` half of the positional fallback: matching only on tag would mistake
+    // "深块" for a "浅块 that moved up".
     await withServer(
       async (ctx) => {
         const anId = await addAt(ctx, "hr-deep", "深块批注");
@@ -107,7 +117,7 @@ describe("diff 基版 · 同 tag 但不同层", () => {
         const body = await diffOf(ctx, anId);
 
         expect(fieldOf(body, "nodeId")).toBe("hr-deep");
-        // wire 不再有 reason/originNodeId；degraded 才是契约。
+        // The wire no longer carries reason/originNodeId; `degraded` is the contract.
         expect(fieldOf(body, "reason")).toBeUndefined();
         expect(fieldOf(body, "degraded")).toBe(true);
         expect(fieldOf(body, "before")).toBe("深块");
@@ -119,9 +129,10 @@ describe("diff 基版 · 同 tag 但不同层", () => {
   });
 });
 
-describe("diff 基版 · 槽位在更新的快照里已就地改过", () => {
+describe("diff basis · slot edited in place in a newer snapshot", () => {
   it("should take before from the latest snapshot text at that slot", async () => {
-    // `beforeOfSlot` 的一侧：同槽位还能在新快照里找到时，基版取那份快照的文本（此处 `hr-d`）。
+    // One side of `beforeOfSlot`: when the same slot is still findable in a newer
+    // snapshot, the basis is that snapshot's text (here `hr-d`).
     let body: unknown = null;
     await withServer(async (ctx) => {
       const anId = await addAt(ctx, "hr-c", "主批注");
@@ -129,7 +140,8 @@ describe("diff 基版 · 槽位在更新的快照里已就地改过", () => {
       await patchOf(ctx, "replace", "hr-d", "<p>后来的段落</p>");
       body = await diffOf(ctx, anId);
     });
-    // 重识别成功：`nodeId` 给那一槽位真实的 id；`before` 是新快照里的文本，不是锚定的旧文本。
+    // Re-identification succeeded: `nodeId` is the slot's real id; `before` is the
+    // newer snapshot's text, not the anchored old text.
     expect(fieldOf(body, "nodeId")).toBe("hr-d");
     expect(fieldOf(body, "before")).toBe("正文二");
     expect(fieldOf(body, "after")).toBe("后来的段落");
@@ -137,12 +149,14 @@ describe("diff 基版 · 槽位在更新的快照里已就地改过", () => {
   });
 });
 
-describe("diff 基版 · 块在正文里但历史里没有", () => {
+describe("diff basis · block in the doc but not in history", () => {
   it("should report block_missing when the block only exists in the current file", async () => {
-    // “正文里有、历史里没有”：必须报缺基版，且 `before` 是空串而不是正文本身。
+    // "In the doc but not in history": must report missing basis, and `before` is
+    // an empty string, not the doc text itself.
     await withServer(
       async (ctx) => {
-        // 先造出历史：一次 patch 就会落快照，而这份快照里根本没有 `hr-hand`（它只在手改后的文件里）。
+        // Build history first: one patch lands a snapshot, and that snapshot has no
+        // `hr-hand` at all (it only exists in the hand-edited file).
         await patchOf(ctx, "replace", "hr-b", "<p>标题改</p>");
         const current = readFileSync(ctx.file, "utf8");
         expect(current).not.toContain('data-hr-id="hr-hand"');
@@ -174,9 +188,10 @@ describe("diff 基版 · 块在正文里但历史里没有", () => {
   });
 });
 
-describe("diff 基版 · 历史被裁空", () => {
+describe("diff basis · history trimmed empty", () => {
   it("should report block_missing once every snapshot containing the block has been pruned", async () => {
-    // 块删掉之后又写了十几次，`HISTORY_LIMIT` 把带块的那份挤掉了：不能崩，也不能假装重识别成功。
+    // A dozen writes after the block was deleted: `HISTORY_LIMIT` has pushed out the
+    // snapshot that still had it — must not crash, nor pretend re-identification worked.
     await withServer(async (ctx) => {
       const anId = await addAt(ctx, "hr-c", "主批注");
       await patchOf(ctx, "delete", "hr-c");
@@ -187,7 +202,7 @@ describe("diff 基版 · 历史被裁空", () => {
       const body = await diffOf(ctx, anId);
 
       expect(fieldOf(body, "nodeId")).toBe("hr-c");
-      // wire 不再有 reason/originNodeId；degraded 才是契约。
+      // The wire no longer carries reason/originNodeId; `degraded` is the contract.
       expect(fieldOf(body, "originNodeId")).toBeUndefined();
       expect(fieldOf(body, "before")).toBe("");
       expect(fieldOf(body, "after")).toBe("");
@@ -198,20 +213,24 @@ describe("diff 基版 · 历史被裁空", () => {
   });
 });
 
-describe("diff 基版 · 槽位在更新的快照里已被别的块顶掉", () => {
+describe("diff basis · slot taken by another block in a newer snapshot", () => {
   it("should fall back to the anchored old text when the latest slot no longer holds it", async () => {
-    // `beforeOfSlot` 的另一侧：块在**最新**快照的那个先序槽位上已经不是同一个 tag 了
-    // （前面的 `<p>` 全换成 `<h2>`），基版只能回到还留着它自己那份快照里的旧文本。
+    // The other side of `beforeOfSlot`: the block's document-order slot in the
+    // **latest** snapshot is no longer the same tag (the earlier `<p>`s all became
+    // `<h2>`s), so the basis must fall back to its own old text in the last snapshot
+    // that still had it.
     let body: unknown = null;
     await withServer(async (ctx) => {
       const anId = await addAt(ctx, "hr-c", "主批注");
       await patchOf(ctx, "delete", "hr-c");
       await patchOf(ctx, "replace", "hr-d", "<h2>后来的段落</h2>");
-      // 快照是"改之前"的副本：再改一次兄弟，最新快照里那个槽位才真的变成 `<h2>`。
+      // Snapshots are "before the change" copies: patch a sibling once more so the slot
+      // in the latest snapshot really is an `<h2>`.
       await patchOf(ctx, "replace", "hr-b", "<h2>标题改</h2>");
       body = await diffOf(ctx, anId);
     });
-    // 槽位对不上 ⇒ block_missing：`before` 是锚定块自己的旧文本，不是占了那个槽位的 `<h2>`。
+    // Slot mismatch ⇒ block_missing: `before` is the anchored block's own old text,
+    // not the `<h2>` that took the slot.
     expect(fieldOf(body, "nodeId")).toBe("hr-c");
     expect(fieldOf(body, "before")).toBe("正文一");
     expect(fieldOf(body, "after")).toBe("");

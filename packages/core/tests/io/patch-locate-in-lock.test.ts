@@ -1,10 +1,15 @@
-// 定位在锁内：`patch` 的 target 必须在**本次要写的那份字节**上定位。
-// ① 一次 patch 对目标文件只 `readFile` **一次**——读两次就有"定位用 A、写回用 B"的窗口；
-// ② 取锁前文件被别人 `mv` 换掉时，定位看到的是**锁内那份新字节**：要么改到新树里的节点，
-//    要么 `node_not_found`；**永远不会**"改了旧树那个"。时序用 `open` 端口钩子制造（锁的 `open`
-//    必先于锁内的 `readFile`），不用 sleep，所以是确定性的。
+// Locating happens inside the lock: `patch`'s target must be located on **the very bytes
+// being written this time**.
+// ① One patch `readFile`s the target file exactly **once** — reading twice would open a
+//    "locate on A, write back B" window;
+// ② when the file is `mv`-swapped before the lock is taken, locating sees **the new bytes
+//    inside the lock**: it either patches a node in the new tree or fails with
+//    `node_not_found`; it can **never** "patch the one in the old tree". The timing is
+//    built with the `open` port hook (the lock's `open` must precede the in-lock
+//    `readFile`), no sleeps — so it is deterministic.
 //
-// 断言钉外部可观察物：端口上的 `readFile` 调用次数、请求函数收到的字节、落盘字节。
+// Assertions pin externally observable things: the `readFile` call count on the port, the
+// bytes the request function receives, and the landed bytes.
 
 import { renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -24,13 +29,13 @@ const docWith = (body: string): string =>
     "</body></html>",
   ].join("\n");
 
-/** 旧树只有 `p1`；新树的段落 id 是 `p9`——定位若发生在锁外，就必然落空或改错。 */
+/** The old tree has only `p1`; the new tree's paragraph id is `p9` — if locating happened outside the lock it would necessarily miss or patch the wrong node. */
 const OLD_TREE = docWith('<p data-hr-id="p1">旧树</p>');
 const NEW_TREE = docWith('<p data-hr-id="p9">新树</p>');
 
 const depsWith = (fs: FileSystem): PatchDeps => ({ ...nodePatchDeps, fs });
 
-/** 记下每次 `readFile` 的路径：`patch` 对目标文件的读次数就是"定位用哪份字节"的判据。 */
+/** Record every `readFile` path: the number of times `patch` reads the target file is the criterion for "which bytes locating uses". */
 const countingDeps = (reads: string[]): PatchDeps => {
   const base = nodePatchDeps;
   return depsWith({
@@ -42,7 +47,7 @@ const countingDeps = (reads: string[]): PatchDeps => {
   });
 };
 
-/** 在 `open(lock)` 那一刻把文档整个换掉：这正是"取锁前被 mv 换掉"的时序。 */
+/** Swap the whole document at the moment of `open(lock)`: this is exactly the "swapped by mv before the lock" timing. */
 const swappingDeps = (staging: string, file: string, swapped: () => void): PatchDeps => {
   const base = nodePatchDeps;
   return depsWith({
@@ -103,7 +108,7 @@ describe("patch · mv-swapped before locking: the locator must see the bytes ins
         }),
       );
 
-      // 钩子确实开过火，否则这条用例是空转的。
+      // The hook must actually have fired, or this case runs on nothing.
       expect(swaps).toBeGreaterThan(0);
       expect(seen).toHaveLength(1);
       expect(seen[0]).toContain("新树");

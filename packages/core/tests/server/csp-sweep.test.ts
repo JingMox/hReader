@@ -1,6 +1,8 @@
-// 这层管：CSP/沙箱的系统扫查——逐档核对 `sandbox` 指令、
-// `allow-scripts` 与 `allow-same-origin` 永不同现、`frame-src 'self'` 在 APP_CSP 里。
-// `/s/` 302 到的 `/f/<cap>/<doc>` 被顶层直接打开时下发的头与 iframe 内是同一份：隔离由 `sandbox` 指令兜住。
+// This layer is a systematic sweep of CSP/sandbox: per-trust-tier checks of the
+// `sandbox` directive, `allow-scripts` and `allow-same-origin` never co-occurring,
+// and `frame-src 'self'` in APP_CSP. When the `/f/<cap>/<doc>` that `/s/`
+// 302-redirects to is opened top-level, the delivered headers are the same set as
+// inside the iframe: isolation is backstopped by the `sandbox` directive.
 
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -59,7 +61,7 @@ const grant = (port: number, token: string, docId: string, level: string): Promi
     body: JSON.stringify({ level }),
   }).then((response) => response.status);
 
-/** 通用不变量：任何文档页 CSP 的 sandbox 段都不许带回同源身份。 */
+/** Universal invariant: no doc-page CSP sandbox section may carry same-origin identity back. */
 const assertSandboxIsolated = (csp: string): void => {
   const sandbox = /sandbox ([^;]*)/u.exec(csp)?.[1] ?? "";
   expect(sandbox).not.toContain("allow-same-origin");
@@ -68,7 +70,7 @@ const assertSandboxIsolated = (csp: string): void => {
   }
 };
 
-describe("CSP · 外来文档按信任档", () => {
+describe("CSP · foreign docs by trust tier", () => {
   it("should serve the off CSP (bare sandbox, no allow-scripts) before any grant", async () => {
     await withServer(async (ctx) => {
       const { status, csp } = await cspOf(ctx.port, ctx.token, "/s/foreign.html");
@@ -101,23 +103,25 @@ describe("CSP · 外来文档按信任档", () => {
   });
 });
 
-describe("CSP · 顶层直接打开 /f/", () => {
+describe("CSP · top-level direct /f/ open", () => {
   it("should keep the sandbox CSP when the doc page is the top-level navigation", async () => {
     await withServer(async (ctx) => {
-      // 顶层打开没有 iframe sandbox 属性可依赖：沙箱只剩响应头这一条防线，必须原地生效。
+      // A top-level open has no iframe sandbox attribute to lean on: the response
+      // header is the only line of defense left and must take effect as-is.
       const { status, csp } = await cspOf(ctx.port, ctx.token, "/s/foreign.html");
 
       expect(status).toBe(200);
       expect(csp).toContain("sandbox");
       expect(csp).not.toContain("allow-same-origin");
       expect(csp).toContain("default-src 'none'");
-      // 脚本关档不下发 connect-src 'self'：页面跑不了 fetch，给出这个源只是徒增表面。
+      // With scripts off, no connect-src 'self' is sent: the page cannot run fetch
+      // anyway, so granting that source would only add surface.
       expect(csp).not.toContain("connect-src 'self'");
     }, foreignSeed);
   });
 });
 
-describe("CSP · 首页与构建产物", () => {
+describe("CSP · index page and build artifacts", () => {
   it("should serve the tightened fallback CSP on the unbuilt home", async () => {
     await withServer(async (ctx) => {
       const { status, csp } = await cspOf(ctx.port, ctx.token, "/");

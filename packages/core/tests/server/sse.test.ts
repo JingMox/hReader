@@ -1,4 +1,5 @@
-// 这层管：SSE 帧的逐字节形状——id 单调、data 单行、Last-Event-ID 两路、第 65 个连接 429。
+// This layer covers the byte-level shape of SSE frames — monotonic ids,
+// single-line data, both Last-Event-ID paths, and the 65th connection's 429.
 
 import { connect } from "node:net";
 import { writeFileSync } from "node:fs";
@@ -9,8 +10,10 @@ import { describe, expect, it } from "vitest";
 import { cookieOf, httpCall, openSse, type SseFrame, withServer } from "./harness";
 import { withPost } from "./wire";
 
-// 追加到 <p>（hr-d）的片段必须是行内内容：块级子节点会被内容模型校验拒掉，
-// 而本文件的用例只关心“帧的形状”，不关心插进去的是段落还是强调。
+// The fragment appended to <p> (hr-d) must be inline content: block-level
+// children would be rejected by content-model validation, and this file's cases
+// only care about "the frame's shape", not whether a paragraph or an emphasis
+// was inserted.
 const bodyOf = (fragment: string): string =>
   JSON.stringify({ docId: "doc.html", action: "append", targetId: "hr-d", fragment });
 
@@ -24,7 +27,7 @@ const send = async (port: number, token: string, fragment: string): Promise<numb
   return response.status;
 };
 
-/** 有界轮询：等条件成立（10ms 间隔，默认 3s 上界），超时把当前帧表打出来。 */
+/** Bounded polling: wait for the condition (10ms interval, 3s default ceiling); on timeout dump the current frame table. */
 const untilFrames = async (
   sse: { frames: readonly SseFrame[] },
   predicate: (frames: readonly SseFrame[]) => boolean,
@@ -41,7 +44,7 @@ const untilFrames = async (
 
 const isDocChanged = (frame: SseFrame): boolean => frame.data.includes('"type":"doc.changed"');
 
-/** doc.changed 只增不减（library.changed 可能插在中间，所以只看过滤后的 id 序列）。 */
+/** doc.changed ids only increase (library.changed may interleave, so only look at the filtered id sequence). */
 const expectMonotonic = (frames: readonly SseFrame[]): void => {
   const changed = frames.filter(isDocChanged);
   expect(changed.length).toBeGreaterThanOrEqual(2);
@@ -52,7 +55,7 @@ const expectMonotonic = (frames: readonly SseFrame[]): void => {
   for (const frame of changed) expect(frame.data).toContain('"docId":"doc.html"');
 };
 
-/** 帧类型只能来自已知集合；library.changed 必带 path（一次写入同时产生两种事件是事实）。 */
+/** Frame types come only from the known set; library.changed always carries path (one write producing both event kinds is a fact). */
 const expectKnownKinds = (frames: readonly SseFrame[]): void => {
   const known = new Set(["ready", "doc.changed", "library.changed"]);
   for (const frame of frames) expect(known.has(frame.event)).toBe(true);
@@ -61,7 +64,7 @@ const expectKnownKinds = (frames: readonly SseFrame[]): void => {
   }
 };
 
-describe("sse · ready 与事件", () => {
+describe("sse · ready and events", () => {
   it("should emit the byte-exact ready frame first", async () => {
     await withServer(async (ctx) => {
       const sse = openSse(ctx.port, "/api/events", { Cookie: cookieOf(ctx.token) });
@@ -73,7 +76,7 @@ describe("sse · ready 与事件", () => {
   });
 });
 
-describe("sse · patch 事件与转义", () => {
+describe("sse · patch events and escaping", () => {
   it("should publish one doc.changed per write with strictly increasing ids", async () => {
     await withServer(async (ctx) => {
       const sse = openSse(ctx.port, "/api/events", { Cookie: cookieOf(ctx.token) });
@@ -83,21 +86,23 @@ describe("sse · patch 事件与转义", () => {
       await untilFrames(sse, (frames) => frames.filter(isDocChanged).length >= 2);
       sse.close();
 
-      // 一次写入会同时触发 doc.changed 与 library.changed（工作区清单变了），所以只对 doc.changed 断言数量与单调。
+      // One write fires both doc.changed and library.changed (the workspace listing
+      // changed), so only doc.changed gets count and monotonicity asserted.
       expectMonotonic(sse.frames);
       expectKnownKinds(sse.frames);
     });
   });
 });
 
-describe("sse · 外部文件与转义", () => {
+describe("sse · external files and escaping", () => {
   it("should keep the two event kinds independent when an external file appears", async () => {
     await withServer(async (ctx) => {
       const sse = openSse(ctx.port, "/api/events", { Cookie: cookieOf(ctx.token) });
       await sse.waitFor(1);
       expect(await send(ctx.port, ctx.token, "<b>x</b>")).toBe(200);
       writeFileSync(join(ctx.workspace, "extra.html"), "<article><p>y</p></article>");
-      // 去抖后才会把新文件报出来：等"含 extra.html 的 library.changed"出现，而不是等任意一条。
+      // New files are only reported after debounce: wait for "a library.changed
+      // containing extra.html", not just any event.
       await untilFrames(sse, (frames) =>
         frames.some(
           (frame) => frame.event === "library.changed" && frame.data.includes("extra.html"),
@@ -124,7 +129,7 @@ describe("sse · 外部文件与转义", () => {
   });
 });
 
-describe("sse · 帧转义（换行不能伪造新帧）", () => {
+describe("sse · frame escaping (newlines cannot forge frames)", () => {
   it("should escape a newline in the file name so it cannot forge a second frame", async () => {
     await withServer(async (ctx) => {
       const sse = openSse(ctx.port, "/api/events", { Cookie: cookieOf(ctx.token) });
@@ -147,7 +152,7 @@ describe("sse · 帧转义（换行不能伪造新帧）", () => {
   });
 });
 
-describe("sse · Last-Event-ID 命中", () => {
+describe("sse · Last-Event-ID hit", () => {
   it("should backfill only the missed event on a hit (no reset)", async () => {
     await withServer(async (ctx) => {
       await send(ctx.port, ctx.token, "<b>一</b>");
@@ -160,7 +165,8 @@ describe("sse · Last-Event-ID 命中", () => {
       await untilFrames(sse, (frames) => frames.filter(isDocChanged).length >= 1);
       sse.close();
 
-      // 命中：不出现 reset，且补发/后续至少有一条 doc.changed 的 id > 1（中间可能混入 library.changed）。
+      // A hit: no reset appears, and at least one replayed/subsequent doc.changed has
+      // id > 1 (library.changed may interleave).
       expect(sse.frames.some((frame) => frame.data.includes('"reset"'))).toBe(false);
       expect(sse.frames[0]?.id ?? -1).toBe(0);
       const changed = sse.frames.filter(isDocChanged);
@@ -169,8 +175,9 @@ describe("sse · Last-Event-ID 命中", () => {
   });
 });
 
-describe("sse · Last-Event-ID 过期", () => {
-  // 环容量 256（`createServerHub`）：推 258 条后 id=1 的补齐粒度已过期。
+describe("sse · Last-Event-ID expired", () => {
+  // Ring capacity is 256 (`createServerHub`): after 258 pushes, id=1's backfill
+  // granularity has expired.
   it(
     "should send reset(events_expired) when the id fell out of the ring",
     { timeout: 90_000 },
@@ -194,7 +201,7 @@ describe("sse · Last-Event-ID 过期", () => {
   );
 });
 
-describe("sse · 连接上限", () => {
+describe("sse · connection limit", () => {
   it("should answer the 65th concurrent stream with 429 too_many_clients", async () => {
     await withServer(async (ctx) => {
       const sockets = await Promise.all(

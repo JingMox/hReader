@@ -1,5 +1,6 @@
-// 这层管：权限模型存取——路径键授权、损坏回落、旧 sha 键迁移、全局模式读写；
-// 不测 HTTP 路由与 CSP（那是 server 层的事）。
+// This layer: permission-model storage — path-keyed grants, corruption fallback, legacy
+// sha-key migration, and global mode read/write; HTTP routes and CSP are not tested here
+// (that is the server layer's job).
 
 import { describe, expect, it } from "vitest";
 
@@ -53,7 +54,7 @@ interface World {
   readonly targetOf: (doc: string) => ReturnType<typeof resolveTarget>;
 }
 
-/** 假 fs 里的最小世界：workspace + 外来文档，读/写都走 `readDocGrant`/`writeDocGrant`。 */
+/** A minimal world in the fake fs: workspace + a foreign document, with reads/writes going through `readDocGrant`/`writeDocGrant`. */
 const worldOf = (
   seed: Readonly<Record<string, string>>,
   docs: readonly string[] = [DOC],
@@ -75,14 +76,14 @@ const worldOf = (
   };
 };
 
-/** 假 home：种子文件把 `/home` 钉成已存在目录，否则 `realpath(home)` 先倒。 */
+/** Fake home: the seed file pins `/home` as an existing directory, or `realpath(home)` fails first. */
 const homeWorldOf = (seed: Readonly<Record<string, string>>) => {
   const fs = fakeFs({ [`${HOME}/keep`]: "", ...seed });
   const deps = depsOf(fs.port, fixedClock(0).clock, recordingSleep().sleep);
   return { fs, deps };
 };
 
-describe("readDocGrant · 读取回落", () => {
+describe("readDocGrant · read fallback", () => {
   it.each([
     ["trust.json does not exist", {}],
     ["trust.json is not valid JSON", { [TRUST_PATH]: "{oops" }],
@@ -126,7 +127,7 @@ describe("readDocGrant · 读取回落", () => {
   });
 });
 
-describe("readDocGrant/writeDocGrant · 路径键语义", () => {
+describe("readDocGrant/writeDocGrant · path-key semantics", () => {
   it("should persist the grant keyed by workspace-relative path", async () => {
     const world = worldOf({});
 
@@ -179,7 +180,7 @@ describe("readDocGrant/writeDocGrant · 路径键语义", () => {
   });
 });
 
-describe("readDocGrant · 旧 sha 键迁移", () => {
+describe("readDocGrant · legacy sha-key migration", () => {
   it("should migrate a matching legacy sha grant to the path key", async () => {
     const world = worldOf({
       [TRUST_PATH]: JSON.stringify({ [sha256Of(DOC_BYTES)]: "local" }),
@@ -188,7 +189,8 @@ describe("readDocGrant · 旧 sha 键迁移", () => {
     expect(await world.read()).toEqual({ scripts: true, network: false });
     const table = JSON.parse(world.fs.textAt(TRUST_PATH)) as Record<string, unknown>;
     expect(table[DOC]).toEqual({ scripts: true, network: false });
-    // 旧键保留：另一份内容相同的文档共享同一 sha 授权，删掉会让它丢档。
+    // The old key is kept: another document with identical content shares the same sha
+    // grant, and deleting it would strip that document's grant.
     expect(table[sha256Of(DOC_BYTES)]).toBe("local");
   });
 
@@ -201,7 +203,7 @@ describe("readDocGrant · 旧 sha 键迁移", () => {
     world.fs.state.log.length = 0;
     expect(await world.read()).toEqual({ scripts: true, network: false });
 
-    // 命中路径键的直查不应再触发写——迁移只发生一次。
+    // A direct hit on the path key must not trigger a write — migration happens once.
     expect(world.fs.state.log.some((line) => line.startsWith("writeFileAtomic"))).toBe(false);
   });
 
@@ -219,7 +221,8 @@ describe("readDocGrant · 旧 sha 键迁移", () => {
     const world = worldOf({
       [TRUST_PATH]: JSON.stringify({ [sha256Of(DOC_BYTES)]: "local" }),
     });
-    // 首轮读到旧键后，另一客户端抢先写入路径键（这里是收回档）——锁内重读必须看到并放弃迁移。
+    // After the first read sees the legacy key, another client writes the path key first
+    // (a revocation here) — the in-lock re-read must see it and give up migrating.
     world.fs.once(
       "readFile",
       (path) => path === TRUST_PATH,
@@ -237,7 +240,8 @@ describe("readDocGrant · 旧 sha 键迁移", () => {
     const world = worldOf({
       [TRUST_PATH]: JSON.stringify({ [sha256Of(DOC_BYTES)]: "local" }),
     });
-    // 首轮读到旧键后，旧键被整表重写抹掉——锁内重读对不上就必须停手，不写盘。
+    // After the first read sees the legacy key, that key is erased by a whole-table
+    // rewrite — the in-lock re-read must stop when it no longer matches, and not write.
     world.fs.once(
       "readFile",
       (path) => path === TRUST_PATH,
@@ -276,12 +280,13 @@ describe("readDocGrant · 旧 sha 键迁移", () => {
       }),
     });
 
-    // 路径键是权威：旧 sha 授权不得复活已被收回的文档。
+    // The path key is authoritative: a legacy sha grant must not resurrect a revoked
+    // document.
     expect(await world.read()).toEqual(DENIED);
   });
 });
 
-describe("readGlobalModes · 读取回落", () => {
+describe("readGlobalModes · read fallback", () => {
   it("should report per-doc/per-doc when the settings file is missing", async () => {
     const { deps } = homeWorldOf({});
 
@@ -327,7 +332,7 @@ describe("readGlobalModes · 读取回落", () => {
   });
 });
 
-describe("writeGlobalModes · 读写", () => {
+describe("writeGlobalModes · read/write", () => {
   it("should round-trip a full write", async () => {
     const { deps } = homeWorldOf({});
 
@@ -361,7 +366,8 @@ describe("writeGlobalModes · 读写", () => {
   it("should propagate a missing home as not_a_file, never write outside it", async () => {
     const { fs, deps } = homeWorldOf({});
 
-    // failureOf 的口径：ENOENT = 调用方指错了路（not_a_file），非盘故障（io_failure）。
+    // failureOf's reading: ENOENT = the caller pointed at the wrong path (not_a_file), not
+    // a disk failure (io_failure).
     const code = await codeOfAsync(() =>
       writeGlobalModes({ home: "/missing-home", modes: { scripts: "allow" } }, deps),
     );
@@ -371,7 +377,7 @@ describe("writeGlobalModes · 读写", () => {
   });
 });
 
-describe("permissions · 真盘路径语义", () => {
+describe("permissions · real-disk path semantics", () => {
   it("should invalidate the grant after rename/move and keep it after content edits", async () => {
     await withWorkspace(async (dir) => {
       const workspace = await realDirOf(dir);
@@ -380,14 +386,16 @@ describe("permissions · 真盘路径语义", () => {
       const target = await resolveTarget({ workspace, file: "doc.html" }, nodePatchDeps.fs);
 
       await writeDocGrant({ target, grant: { scripts: true, network: true } }, nodePatchDeps);
-      // 内容改动不丢授权（含 hReader 自己的 style 写入——字节换、路径不换）。
+      // Content edits do not lose the grant (including hReader's own style writes —
+      // bytes change, the path does not).
       await writeFile(docPath, "<div>v2</div>");
       expect(await readDocGrant({ target, bytes: encodeUtf8("v2") }, nodePatchDeps)).toEqual({
         scripts: true,
         network: true,
       });
 
-      // 改名 = 新地址：旧路径不再有文件，目标按新路径解析是另一条记录。
+      // A rename = a new address: the old path no longer has a file, and resolving the
+      // target by the new path is a different record.
       const moved = await resolveTarget({ workspace, file: "moved.html" }, nodePatchDeps.fs).catch(
         () => undefined,
       );
@@ -400,10 +408,11 @@ describe("permissions · 真盘路径语义", () => {
   });
 });
 
-describe("permissions · 表污染回归", () => {
+describe("permissions · table pollution regression", () => {
   it("should not leak one world's grants into another world's reads", async () => {
-    // 世界一的写入会改 trust.json；世界二根本没有这个文件，读必须回落成 DENIED——
-    // 如果回落路径复用了被写侧 mutate 过的共享表，授权就跨界泄漏了。
+    // World one's write changes trust.json; world two does not have that file at all, so
+    // the read must fall back to DENIED — if the fallback path reused a shared table
+    // mutated by the writer side, grants would leak across worlds.
     const first = worldOf({});
     await first.write({ scripts: true, network: false });
 
@@ -507,7 +516,7 @@ describe("patchDocGrant · in-lock partial merge", () => {
   });
 });
 
-describe("permissions · 迁移与怪异但合法的路径", () => {
+describe("permissions · migration and odd but legal paths", () => {
   it("should migrate each path independently when two docs share one legacy sha grant", async () => {
     // Two identical files share one legacy sha key: each read migrates only its
     // own path, and the shared sha stays for any doc that has not migrated yet.
@@ -543,7 +552,7 @@ describe("permissions · 迁移与怪异但合法的路径", () => {
   });
 });
 
-describe("readGlobalModes · 对抗形状", () => {
+describe("readGlobalModes · adversarial shapes", () => {
   it("should ignore a __proto__ payload in the settings file", async () => {
     // Same attack as the trust table: a shipped `{ "__proto__": {...} }` entry
     // must not surface through the prototype chain as a mode.
@@ -558,7 +567,7 @@ describe("readGlobalModes · 对抗形状", () => {
   });
 });
 
-describe("effectiveOf · 3×3×2×2 合成矩阵", () => {
+describe("effectiveOf · 3×3×2×2 composition matrix", () => {
   const modes: readonly PermissionMode[] = ["allow", "deny", "per-doc"];
   const grants: readonly DocGrant[] = [
     { scripts: false, network: false },

@@ -1,5 +1,6 @@
-// 这层管：docId 编码面的对抗——合法形态要通（子目录、Unicode、字面 `+`/`%`/点文件），
-// `.hreader` 存储区与写路由上的穿越要拒。
+// This layer covers docId encoding adversaries: valid forms must pass (subdirs,
+// Unicode, literal `+`/`%`/dotfiles); `.hreader` store and write-route traversal
+// must be rejected.
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -19,7 +20,7 @@ const richSeed = (workspace: string): void => {
   writeFileSync(join(workspace, ".dot.html"), DOC, "utf8");
 };
 
-/** `.hreader` 里放个长得像文档的陷阱：存在 ≠ 可读，命中它必须 403 而不是把字节服务出去。 */
+/** A doc-like trap inside `.hreader`: existing is not readable — hitting it must 403, not serve bytes. */
 const storeSeed = (workspace: string): void => {
   defaultSeed(workspace);
   mkdirSync(join(workspace, ".hreader", "locks"), { recursive: true });
@@ -45,7 +46,7 @@ const modelOf = async (
 const appendBody = (docId: string): string =>
   JSON.stringify({ docId, action: "append", targetId: "hr-d", fragment: "<b>t</b>" });
 
-describe("docId · 合法形态照过", () => {
+describe("docId · valid forms pass", () => {
   it("should serve a subdirectory doc through %2F", async () => {
     await withServer(async (ctx) => {
       const slash = await modelOf(ctx.port, ctx.token, "sub%2Finner.html");
@@ -70,7 +71,7 @@ describe("docId · 合法形态照过", () => {
       const spaced = await modelOf(ctx.port, ctx.token, "a%20b.html");
 
       expect(plus.status).toBe(200);
-      // `a+b.html` 与 `a b.html` 是两个名字：路径里的 `+` 不解成空格。
+      // `a+b.html` and `a b.html` are two names: `+` in a path does not decode to a space.
       expect(spaced.status).toBe(404);
     }, richSeed);
   });
@@ -92,7 +93,7 @@ describe("docId · 合法形态照过", () => {
   });
 });
 
-describe("docId · `.hreader` 存储区", () => {
+describe("docId · `.hreader` store", () => {
   it.each([".hreader", ".hreader%2Ftrap.html", ".hreader%2Flocks%2Fheld.lock"])(
     "should refuse docId %s with path_outside_workspace even though it exists",
     async (pathDocId) => {
@@ -109,8 +110,8 @@ describe("docId · `.hreader` 存储区", () => {
     await withServer(async (ctx) => {
       const response = await modelOf(ctx.port, ctx.token, ".HREADER%2Ftrap.html");
 
-      // 大小写不敏感 fs：realpath 归一化出 `.hreader` → storeError 403；
-      // 大小写敏感 fs：`.HREADER` 根本不存在 → 404。两条路字节都出不去。
+      // Case-insensitive fs: realpath normalizes to `.hreader` → storeError 403;
+      // case-sensitive fs: `.HREADER` does not exist → 404. Either way no bytes get out.
       expect([403, 404]).toContain(response.status);
     }, storeSeed);
   });
@@ -124,7 +125,7 @@ describe("docId · `.hreader` 存储区", () => {
   });
 });
 
-describe("docId · 写路由上的穿越", () => {
+describe("docId · traversal on write routes", () => {
   it("should refuse body.docId ../evil.html on /api/patch with path_outside_workspace", async () => {
     await withServer(async (ctx) => {
       const response = await httpCall(ctx.port, {
@@ -166,7 +167,7 @@ describe("docId · 写路由上的穿越", () => {
   });
 });
 
-describe("docId · /s/ 文档页", () => {
+describe("docId · /s/ doc page", () => {
   it("should reject an encoded traversal docId on /s/ with 403", async () => {
     await withServer(async (ctx) => {
       const response = await httpCall(ctx.port, {

@@ -1,4 +1,5 @@
-// 这层管：真实子进程 SIGKILL 的崩溃现场——原文件 sha 不变、tmp 残留、下一次写入清掉它。
+// This layer: the crash scene of a real subprocess SIGKILL — the original file's sha
+// unchanged, the tmp left behind, and the next write sweeping it.
 
 import { join } from "node:path";
 
@@ -30,7 +31,7 @@ const rewrite = (dir: string): Promise<unknown> =>
     deps,
   );
 
-describe("kill · 写到 tmp 后被 SIGKILL", () => {
+describe("kill · SIGKILL after writing the tmp", () => {
   it("should leave the target byte-identical with the tmp still on disk", async () => {
     await withWorkspace(async (dir) => {
       const file = join(dir, DOC_FILE);
@@ -67,7 +68,7 @@ describe("kill · 写到 tmp 后被 SIGKILL", () => {
   });
 });
 
-describe("kill · barrier 确实挡在 rename 之前（对照组）", () => {
+describe("kill · the barrier does block before rename (control group)", () => {
   it("should change the file when the barrier is released instead of killing", async () => {
     await withWorkspace(async (dir) => {
       const file = join(dir, DOC_FILE);

@@ -1,5 +1,6 @@
-// 这层管：**新接口的静态响应**——`GET /`、`/assets/**`、`/api/theme`、`/api/theme/<id>`。
-// 全部走真实文件系统（`mkdtemp`）与真 `styleDeps`，不在假 fs 上断言路径拼接。
+// This layer covers the **new interface's static responses** — `GET /`,
+// `/assets/**`, `/api/theme`, `/api/theme/<id>`. All on the real filesystem
+// (`mkdtemp`) with real `styleDeps`; no path-joining is asserted on a fake fs.
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -60,7 +61,7 @@ const ctxOf = (appDir: string): HandlerContext => ({
   annotateTokens: createAnnotateTokenBook(nodeStyleDeps(fx.workspace).clock),
 });
 
-describe("indexReply · 构建产物与未构建回退", () => {
+describe("indexReply · built artifacts and unbuilt fallback", () => {
   it("should 302 to /?doc= when the app is built and no doc query is given", async () => {
     const reply = await indexReply(ctxOf(fx.appDir), "doc.html", false);
     expect(reply.status).toBe(302);
@@ -88,7 +89,8 @@ describe("indexReply · 构建产物与未构建回退", () => {
   });
 
   it("should keep 200 with an empty body when the doc is no longer a document", async () => {
-    // 文档在启动后被换成“不是文档”的东西：首页是 `hr serve` 的自检入口，不该因此变 5xx。
+    // The document got swapped for "not a document" after startup: the index is
+    // `hr serve`'s self-check entry and must not turn 5xx over it.
     writeFileSync(join(fx.workspace, "plain.html"), "<p>随手记一段</p>", "utf8");
     const reply = await indexReply(ctxOf(""), "plain.html", false);
 
@@ -98,7 +100,7 @@ describe("indexReply · 构建产物与未构建回退", () => {
   });
 });
 
-describe("assetReply · 白名单与越界", () => {
+describe("assetReply · whitelist and out-of-bounds", () => {
   it.each([["../secret.js"], ["/abs.js"], ["a\\b.js"], [""], ["a".repeat(9000)]])(
     "should 404 for the illegal asset path %s",
     async (raw) => {
@@ -133,7 +135,7 @@ describe("assetReply · 白名单与越界", () => {
   });
 });
 
-describe("themesReply · 内建清单", () => {
+describe("themesReply · built-in listing", () => {
   it("should list the builtin theme", async () => {
     const reply = await themesReply(ctxOf(fx.appDir));
     expect(reply.status).toBe(200);
@@ -144,7 +146,7 @@ describe("themesReply · 内建清单", () => {
   });
 });
 
-describe("themesReply · 用户主题", () => {
+describe("themesReply · user themes", () => {
   it("should list a user theme alongside builtin themes", async () => {
     const home = mkdtempSync(join(tmpdir(), "hr-useronly-"));
     mkdirSync(join(home, ".hreader", "styles", "mine"), { recursive: true });
@@ -162,7 +164,7 @@ describe("themesReply · 用户主题", () => {
   });
 });
 
-describe("themesReply · 同名主题只出现一次", () => {
+describe("themesReply · a same-named theme appears once", () => {
   it("should dedupe a user theme that shadows a builtin id", async () => {
     const home = mkdtempSync(join(tmpdir(), "hr-shadow-"));
     mkdirSync(join(home, ".hreader", "styles", "atelier-editorial"), { recursive: true });
@@ -183,7 +185,7 @@ describe("themesReply · 同名主题只出现一次", () => {
   });
 });
 
-describe("themesReply · 清单为空时的默认名", () => {
+describe("themesReply · default name with an empty listing", () => {
   it("should fall back to the default name when no theme directory is usable", async () => {
     const empty = mkdtempSync(join(tmpdir(), "hr-nostyles-"));
     const ctx = {
@@ -199,7 +201,7 @@ describe("themesReply · 清单为空时的默认名", () => {
   });
 });
 
-describe("themeReply · CSS 与未知 id", () => {
+describe("themeReply · CSS and unknown ids", () => {
   it("should return the CSS of a builtin theme", async () => {
     const reply = await themeReply(ctxOf(fx.appDir), "atelier-editorial");
     expect(reply.status).toBe(200);

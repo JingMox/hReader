@@ -1,7 +1,10 @@
-// 这层管：新增权限 HTTP 面——`POST /api/doc/:docId/permissions`、`GET/POST /api/permissions`、
-// `permissions.changed` 广播、2×2 CSP 矩阵、畸形请求体、路径键语义、旧 sha 键迁移。
-// 组合矩阵（全局模式 × 单文档授权 × 文档类型）见本文件各 describe；
-// 对抗脚本能不能碰到本机 API 归 tests/integration 与 e2e（真浏览器）验证。
+// This layer covers the new permissions HTTP surface —
+// `POST /api/doc/:docId/permissions`, `GET/POST /api/permissions`, the
+// `permissions.changed` broadcast, the 2×2 CSP matrix, malformed bodies,
+// path-key semantics, and old sha-key migration. The combination matrix
+// (global mode × per-doc grant × doc type) is the describes in this file;
+// whether adversarial scripts can reach the local API is covered by
+// tests/integration and e2e (real browsers).
 
 import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -23,7 +26,8 @@ import { withPost } from "./wire";
 const FOREIGN =
   '<!doctype html><html><body><div class="app"><script>1</script>外来</div></body></html>';
 
-// 四档生效组合对应的精确 CSP（与 handlers.ts 的 FOREIGN_CSP 表逐字同构）。
+// The exact CSP for each of the four effective combinations (character-for-
+// character isomorphic with handlers.ts's FOREIGN_CSP table).
 const CSP = {
   "off|off":
     "default-src 'none'; script-src 'none'; style-src 'self' 'unsafe-inline'; " +
@@ -106,7 +110,7 @@ const postModes = (
 
 const settingsFileOf = (home: string): string => join(home, ".hreader", "permissions.json");
 
-describe("doc permissions · 2×2 CSP 矩阵", () => {
+describe("doc permissions · 2×2 CSP matrix", () => {
   it("should serve the matching CSP for each scripts×network grant combination", async () => {
     await withServer(async (ctx) => {
       expect(await cspOf(ctx.port, ctx.token)).toBe(CSP["off|off"]);
@@ -154,7 +158,7 @@ describe("doc permissions · 2×2 CSP 矩阵", () => {
   });
 });
 
-describe("doc permissions · 拒绝面", () => {
+describe("doc permissions · rejection surface", () => {
   it.each([
     ["empty object", {}],
     ["wrong type", { scripts: "yes" }],
@@ -247,7 +251,7 @@ describe("doc permissions · 拒绝面", () => {
   });
 });
 
-describe("global permissions · 读写与生效", () => {
+describe("global permissions · read/write and effect", () => {
   it("should read back the per-doc defaults when no settings file exists", async () => {
     await withServer(async (ctx) => {
       const { status, body } = await getModes(ctx.port, ctx.token);
@@ -263,7 +267,8 @@ describe("global permissions · 读写与生效", () => {
       const { body } = await getModes(ctx.port, ctx.token);
 
       expect(body).toEqual({ modes: { scripts: "deny", network: "per-doc" } });
-      // 落盘面也要核：写的是用户级 ~/.hreader/permissions.json，不是工作区。
+      // The disk side gets checked too: the write goes to the user-level
+      // ~/.hreader/permissions.json, not the workspace.
       expect(JSON.parse(readFileSync(settingsFileOf(ctx.home), "utf8"))).toEqual({
         scripts: "deny",
         network: "per-doc",
@@ -347,7 +352,7 @@ describe("global permissions · 读写与生效", () => {
   });
 });
 
-describe("global permissions · 模式 × 单文档合成", () => {
+describe("global permissions · mode × per-doc composition", () => {
   it.each([
     ["allow", CSP["on|off"]],
     ["deny", CSP["off|off"]],
@@ -367,14 +372,15 @@ describe("global permissions · 模式 × 单文档合成", () => {
         permissions: { scriptsSource: "global", networkSource: "global" },
       });
 
-      // 单文档记录保留在存储里，但被全局模式忽略。
+      // The per-doc record stays in storage but is ignored by the global mode.
       await postDocPermissions(ctx.port, ctx.token, { scripts: false, network: false });
       expect(await cspOf(ctx.port, ctx.token)).toBe(CSP["on|on"]);
 
       await postModes(ctx.port, ctx.token, { scripts: "deny", network: "deny" });
       expect(await cspOf(ctx.port, ctx.token)).toBe(CSP["off|off"]);
 
-      // 切回 per-doc：写过的记录重新生效（scripts:false,network:false → 仍全关）。
+      // Switch back to per-doc: the written record takes effect again
+      // (scripts:false, network:false → still fully off).
       await postModes(ctx.port, ctx.token, { scripts: "per-doc", network: "per-doc" });
       expect(await cspOf(ctx.port, ctx.token)).toBe(CSP["off|off"]);
     }, foreignSeed());
@@ -392,13 +398,14 @@ describe("global permissions · 模式 × 单文档合成", () => {
   });
 });
 
-describe("doc permissions · 路径键语义", () => {
+describe("doc permissions · path-key semantics", () => {
   it("should lose the grant after the file is renamed (a new address)", async () => {
     await withServer(async (ctx) => {
       await postDocPermissions(ctx.port, ctx.token, { scripts: true });
       renameSync(ctx.file, join(ctx.workspace, "renamed.html"));
 
-      // 新路径没有记录 → 回落全关；旧路径已无文件。
+      // No record for the new path → falls back to fully-off; the old path no longer
+      // has a file.
       expect(await cspOf(ctx.port, ctx.token, "renamed.html")).toBe(CSP["off|off"]);
     }, foreignSeed());
   });
@@ -409,7 +416,8 @@ describe("doc permissions · 路径键语义", () => {
       renameSync(ctx.file, join(ctx.workspace, "moved-away.html"));
       writeFileSync(ctx.file, FOREIGN, "utf8");
 
-      // 同路径重建继承授权——已拍板接受（按路径记授权的固有语义）。
+      // Rebuilding at the same path inherits the grant — an accepted decision (the
+      // inherent semantics of path-keyed grants).
       expect(await cspOf(ctx.port, ctx.token)).toBe(CSP["on|off"]);
     }, foreignSeed());
   });
@@ -420,7 +428,7 @@ describe("doc permissions · 路径键语义", () => {
       symlinkSync(ctx.file, join(ctx.workspace, "alias.html"));
       await postDocPermissions(ctx.port, ctx.token, { scripts: true }, "alias.html");
 
-      // docId 经 realpath 归一：链接与目标是同一条记录。
+      // docId normalizes via realpath: the link and its target share one record.
       expect(await cspOf(ctx.port, ctx.token)).toBe(CSP["on|off"]);
       expect(await cspOf(ctx.port, ctx.token, "alias.html")).toBe(CSP["on|off"]);
     }, foreignSeed());
@@ -447,10 +455,12 @@ describe("doc permissions · 路径键语义", () => {
       await postDocPermissions(ctx.port, ctx.token, { scripts: true });
 
       if (upper.status === 302) {
-        // 大小写不敏感卷（macOS 默认 APFS）：DOC.HTML 与 doc.html 同一条记录。
+        // Case-insensitive volume (macOS default APFS): DOC.HTML and doc.html share
+        // one record.
         expect(await cspOf(ctx.port, ctx.token, "DOC.HTML")).toBe(CSP["on|off"]);
       } else {
-        // 大小写敏感卷：DOC.HTML 是另一条路径（且不存在），授权天然不适用。
+        // Case-sensitive volume: DOC.HTML is another (nonexistent) path, so the grant
+        // naturally does not apply.
         expect(upper.status).toBe(404);
       }
     }, foreignSeed());
@@ -502,10 +512,11 @@ describe("doc permissions · 路径键语义", () => {
   });
 });
 
-describe("doc permissions · 旧 sha 键迁移（HTTP 级）", () => {
+describe("doc permissions · old sha-key migration (HTTP level)", () => {
   it("should migrate a matching legacy sha record on first read and keep serving local", async () => {
     await withServer(async (ctx) => {
-      // 手写一份"旧版本"的 trust.json：键是内容 sha256，值是字符串档。
+      // Hand-write an "old version" trust.json: keys are content sha256s, values are
+      // string tiers.
       const sha = createHash("sha256").update(readFileSync(ctx.file)).digest("hex");
       mkdirSync(join(ctx.workspace, ".hreader"), { recursive: true });
       writeFileSync(
@@ -516,7 +527,8 @@ describe("doc permissions · 旧 sha 键迁移（HTTP 级）", () => {
 
       expect(await cspOf(ctx.port, ctx.token)).toBe(CSP["on|off"]);
 
-      // 迁移落盘：路径键 + 旧 sha 键并存（幂等，对不上的旧键不动）。
+      // Migration on disk: the path key coexists with the old sha key (idempotent;
+      // unmatched old keys are left alone).
       const table: unknown = JSON.parse(
         readFileSync(join(ctx.workspace, ".hreader", "trust.json"), "utf8"),
       );

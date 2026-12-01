@@ -1,4 +1,6 @@
-// 这层管：SSE 的三条防线——首帧注释、429 自带重试间隔并关连接、5xx 广播成 error 事件。
+// This layer covers SSE's three defenses — a comment first frame, 429 carrying
+// a retry interval and closing the connection, and 5xx broadcasting as an
+// error event.
 
 import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:net";
@@ -51,7 +53,7 @@ const bootOf = async (): Promise<{
   };
 };
 
-describe("首帧是注释心跳", () => {
+describe("the first frame is a comment heartbeat", () => {
   it("should write a comment frame before the ready event", async () => {
     const boot = await bootOf();
     const sse = openSse(boot.port, "/api/events", { Cookie: cookieOf(boot.token) });
@@ -74,7 +76,7 @@ describe("首帧是注释心跳", () => {
   });
 });
 
-describe("第 65 个连接", () => {
+describe("the 65th connection", () => {
   it("should answer 429 with retryAfterMs and close the socket", async () => {
     const boot = await bootOf();
     const clients = Array.from({ length: MAX_CLIENTS }, () =>
@@ -102,7 +104,7 @@ describe("第 65 个连接", () => {
   }, 30_000);
 });
 
-describe("5xx 广播成 error 事件", () => {
+describe("5xx broadcasts as an error event", () => {
   it("should broadcast an error frame instead of silently dropping the stream", async () => {
     const boot = await bootOf();
     const sse = openSse(boot.port, "/api/events", { Cookie: cookieOf(boot.token) });
@@ -118,7 +120,8 @@ describe("5xx 广播成 error 事件", () => {
       });
       const location = String(entry.headers["location"] ?? "");
       const failed = await httpCall(boot.port, { path: location });
-      // 5xx 由 fs.chmod 触发，watcher 可能额外插 `doc.error` / `library.changed`：只等 `error` 事件，不数帧。
+      // The 5xx is triggered by fs.chmod, and the watcher may interleave `doc.error`
+      // / `library.changed`: wait for the `error` event, do not count frames.
       const errorFrame = await sse.waitForEvent("error");
       const errorFrames = sse.frames.filter((frame) => frame.event === "error");
 
@@ -132,7 +135,7 @@ describe("5xx 广播成 error 事件", () => {
   });
 });
 
-describe("事件类型里的换行", () => {
+describe("newlines inside the event type", () => {
   it("should escape CR/LF inside the type so the data line stays one JSON line", () => {
     const frames: string[] = [];
     const hub = createHub({ ring: createEventRing(2), heartbeatMs: 60_000 });
@@ -181,20 +184,24 @@ const portOf = (server: Server): number => {
   return address.port;
 };
 
-describe("兜底定时器与断连自证", () => {
+describe("the backstop timer and disconnect self-reporting", () => {
   it("should clear one socket life timer per connection on close", async () => {
     const boot = await bootOf();
-    // 只 fake 定时器：socket 的真实事件不受影响，本用例也不靠真实时钟等帧。
+    // Only timers are faked: real socket events are unaffected, and this case does
+    // not wait for frames on the real clock.
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       const baseline = vi.getTimerCount();
       const clients = Array.from({ length: 3 }, () =>
         openSse(boot.port, "/api/events", { Cookie: cookieOf(boot.token) }),
       );
-      // 每条连接一个 `SOCKET_LIFE_MS` 兜底定时器；deadline 定时器只在 `waitFor` 里建，这里不 waitFor。
+      // One `SOCKET_LIFE_MS` backstop timer per connection; deadline timers are only
+      // built inside `waitFor`, which this case never calls.
       expect(vi.getTimerCount() - baseline).toBe(3);
       for (const client of clients) client.close();
-      // 看的是**效果**不是调用：`close()` 里没 clearTimeout 的话，三条 60s 兜底定时器还挂着，计数回不到基线。
+      // Assert the **effect**, not the call: if `close()` did not clearTimeout, three
+      // 60s backstop timers would still hang and the count would not return to
+      // baseline.
       expect(vi.getTimerCount()).toBe(baseline);
     } finally {
       vi.useRealTimers();
@@ -203,7 +210,7 @@ describe("兜底定时器与断连自证", () => {
   });
 });
 
-/** 服务端收到首帧请求就关流：制造「服务端先断连」的确定性场景（两条断连用例共用）。 */
+/** The server closes the stream the moment the first-frame request arrives: a deterministic "server disconnects first" scenario (shared by the two disconnect cases). */
 const withEndingServer = async (run: (port: number) => Promise<void>): Promise<void> => {
   const server = createServer((socket) => {
     socket.once("data", () => socket.end());
@@ -220,12 +227,14 @@ const withEndingServer = async (run: (port: number) => Promise<void>): Promise<v
   }
 };
 
-describe("断连自证", () => {
+describe("disconnect self-reporting", () => {
   it("should reject with the socket error instead of waiting out the deadline", async () => {
-    // 连保留端口 1：内核不会把 1 分给临时 server，比「bind 后立即 close」少一个复用窗口。
+    // Connect to reserved port 1: the kernel never hands 1 to an ephemeral server,
+    // leaving one reuse window fewer than "bind then immediately close".
     const sse = openSse(1, "/api/events");
     try {
-      // 不锚死 `ECONNREFUSED`：具体 errno 随内核/平台不同，但都走同一条 `error` 分支。
+      // Do not pin `ECONNREFUSED`: the exact errno varies by kernel/platform, but all
+      // take the same `error` branch.
       await expect(sse.waitFor(1)).rejects.toThrow(/连接已关闭（socket 错误：/u);
     } finally {
       sse.close();
@@ -237,11 +246,14 @@ describe("断连自证", () => {
       const sse = openSse(port, "/api/events");
       try {
         await expect(sse.waitFor(1)).rejects.toThrow("连接已关闭（socket 已关闭）");
-        // 幂等：服务端已关，`close()` 连调两次不把第一次的原因覆盖成显式关闭（`""`）。
+        // Idempotent: with the server already closed, calling `close()` twice must not
+        // overwrite the first reason with an explicit close (`""`).
         sse.close();
         sse.close();
-        // 这里只有一条断言：幂等性由下面这条 `waitFor` 的状态断言覆盖；`not.toThrow()` 恒真（`close()` 只做
-        // `shutdown("")` + `socket.destroy()`，两者都不抛）、`frames` 长度也恒为 0（该场景服务端从不下发帧），故都不写。
+        // Only one assertion here: idempotency is covered by the `waitFor` state
+        // assertion below; `not.toThrow()` is trivially true (`close()` only runs
+        // `shutdown("")` + `socket.destroy()`, neither throws), and `frames` is
+        // trivially 0 (this server never sends a frame), so neither is written.
         await expect(sse.waitFor(1)).rejects.toThrow("连接已关闭（socket 已关闭）");
       } finally {
         sse.close();

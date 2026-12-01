@@ -1,6 +1,8 @@
-// 这层管：`listen.ts` 的两道端口探测（身份、IPv6 占用）与 `server.ts` 里那条"v6 被占只提示"的臂。
+// This layer covers `listen.ts`'s two port probes (identity, IPv6 occupancy)
+// and `server.ts`'s "v6 busy only warns" arm.
 //
-// 都是"端口的另一头不由我们控制"的分支：真实反弹一个监听器比 mock `node:http` 更能表达症状。
+// All are branches where "the other end of the port is not ours": really
+// bouncing a listener expresses the symptom better than mocking `node:http`.
 
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
@@ -40,7 +42,7 @@ const close = (server: Server): Promise<void> =>
     });
   });
 
-describe("ownerOfPort · 答了但不是我们的 /healthz", () => {
+describe("ownerOfPort · answers but not our /healthz", () => {
   it("should answer other when the health body is not JSON at all", async () => {
     const server = createServer((_req, res) => {
       res.writeHead(200, { "content-type": "text/plain" });
@@ -53,7 +55,8 @@ describe("ownerOfPort · 答了但不是我们的 /healthz", () => {
     const port = typeof address === "object" && address !== null ? address.port : 0;
 
     try {
-      // 非 JSON = 不是我们的 `/healthz`（pidOfHealth 的 catch 臂），可以断言"不是你"。
+      // Non-JSON = not our `/healthz` (pidOfHealth's catch arm), so "not you" is
+      // safe to assert.
       expect(await ownerOfPort({ port, token: "t".repeat(32), pid: 12345, workspace: "/ws" })).toBe(
         "other",
       );
@@ -63,7 +66,7 @@ describe("ownerOfPort · 答了但不是我们的 /healthz", () => {
   });
 });
 
-describe("ownerOfPort · 开着但没在听（或听的不是 http）", () => {
+describe("ownerOfPort · open but not listening (or not listening HTTP)", () => {
   it("should answer other when the health body is JSON but not an object (e.g. a bare number)", async () => {
     const server = createServer((_req, res) => {
       res.writeHead(200, { "content-type": "application/json" });
@@ -76,7 +79,8 @@ describe("ownerOfPort · 开着但没在听（或听的不是 http）", () => {
     const port = typeof address === "object" && address !== null ? address.port : 0;
 
     try {
-      // 合法 JSON 但没有 pid 字段：另一个工具也可能回 JSON，不能因此认成"是我们的"。
+      // Valid JSON but no pid field: another tool can answer JSON too, so it must
+      // not be taken for "ours".
       expect(await ownerOfPort({ port, token: "t".repeat(32), pid: 12345, workspace: "/ws" })).toBe(
         "other",
       );
@@ -85,7 +89,7 @@ describe("ownerOfPort · 开着但没在听（或听的不是 http）", () => {
     }
   });
 
-  it("should answer unknown when nothing is listening (timeout/连不上都不删记录)", async () => {
+  it("should answer unknown when nothing is listening (timeout/unreachable never deletes the record)", async () => {
     const probe = await listen(0);
     const address = probe.address();
     const port = typeof address === "object" && address !== null ? address.port : 0;
@@ -97,7 +101,7 @@ describe("ownerOfPort · 开着但没在听（或听的不是 http）", () => {
   });
 });
 
-describe("ipv6Occupied · 只是补充信息", () => {
+describe("ipv6Occupied · informational only", () => {
   it("should be false when the port is free", async () => {
     const probe = await listen({ port: 0, host: "127.0.0.1" });
     const address = probe.address();
@@ -120,7 +124,7 @@ describe("ipv6Occupied · 只是补充信息", () => {
   });
 });
 
-describe("server · :: 上已有监听时只提示不拦", () => {
+describe("server · existing :: listener only warns", () => {
   it("should start on v4 and print the IPv6 advisory row", async () => {
     const workspace = tmp("hr-v6-ws-");
     writeFileSync(
@@ -129,7 +133,8 @@ describe("server · :: 上已有监听时只提示不拦", () => {
       "utf8",
     );
     const home = tmp("hr-v6-home-");
-    // v6-only 先占住这个端口：v4 仍能绑（探测的前提），但经 IPv6 访问的流量会被它接走。
+    // A v6-only listener holds the port first: v4 can still bind (the probe's
+    // premise), but IPv6 traffic gets picked up by it.
     const v6 = await listen({ port: 0, host: "::", ipv6Only: true });
     const address = v6.address();
     const port = typeof address === "object" && address !== null ? address.port : 0;

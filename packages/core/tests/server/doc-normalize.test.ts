@@ -1,5 +1,6 @@
-// 这层管：`POST /api/doc/:docId/normalize`——normalizable 一键托管（留快照可 undo）、
-// managed no-op、foreign 422、csrf 门禁与并发写串行。
+// This layer covers `POST /api/doc/:docId/normalize` — one-shot management of a
+// normalizable doc (snapshot left for undo), managed no-op, foreign 422, the
+// csrf gate, and serialized concurrent writes.
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -144,7 +145,7 @@ describe("doc normalize · foreign", () => {
   });
 });
 
-describe("doc normalize · 鉴权", () => {
+describe("doc normalize · auth", () => {
   it("should answer 403 without the csrf header", async () => {
     await withServer(async (ctx) => {
       const response = await httpCall(ctx.port, {

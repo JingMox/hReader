@@ -1,4 +1,6 @@
-// 这层管：node-fs 端口的真实行为（wx 独占、sync、关闭幂等、writeFileAtomic 落盘）与默认 deps 的形状；不测业务编排。
+// This layer: the real behavior of the node-fs port (wx exclusivity, sync, close
+// idempotence, writeFileAtomic landing) and the shape of the default deps; business
+// orchestration is not tested here.
 
 import { chmodSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -22,7 +24,7 @@ import {
 
 const fsApi = nodePatchDeps.fs;
 
-describe("nodePatchDeps · 默认依赖", () => {
+describe("nodePatchDeps · default deps", () => {
   it("should expose the full port and a real clock and sleep", async () => {
     expect(Object.keys(fsApi).sort()).toEqual([
       "chmod",
@@ -53,7 +55,7 @@ describe("nodePatchDeps · 默认依赖", () => {
   });
 });
 
-describe("node-fs · 独占打开", () => {
+describe("node-fs · exclusive open", () => {
   it("should create, fsync and close a file exactly once", async () => {
     await withWorkspace(async (dir) => {
       const file = join(dir, "a.html");
@@ -88,7 +90,8 @@ describe("node-fs · writeFileAtomic", () => {
       await fsApi.writeFileAtomic(file, encodeUtf8("落盘"));
 
       expect(await readTextAt(file)).toBe("落盘");
-      // write-file-atomic 的 tmp 是 `a.html.<数字>`：落盘成功后必须清干净。
+      // write-file-atomic's tmp is `a.html.<digits>`: it must be cleaned up after a
+      // successful landing.
       expect(readdirSync(dir)).toEqual(["a.html"]);
     });
   });
@@ -107,7 +110,7 @@ describe("node-fs · writeFileAtomic", () => {
   });
 });
 
-describe("node-fs · 其余端口", () => {
+describe("node-fs · remaining ports", () => {
   it("should pass through writeFile/readFile/rename/unlink/mkdir/lstat/readdir/realpath", async () => {
     await withWorkspace(async (dir) => {
       const nested = join(dir, "a", "b");

@@ -1,5 +1,6 @@
-// 这层管：HTTP 形状对抗——畸形 body、大小边界、方法面、重复 query、
-// 鉴权参数错位置（?t= 只在 token 路由上有效）。
+// This layer covers HTTP-shape adversaries: malformed bodies, size bounds,
+// the method surface, duplicate queries, and auth params in the wrong place
+// (?t= only works on token routes).
 
 import { describe, expect, it } from "vitest";
 
@@ -9,7 +10,7 @@ import { rawRequest, withCookie, withPost } from "./wire";
 const appendBody = (): string =>
   JSON.stringify({ docId: "doc.html", action: "append", targetId: "hr-d", fragment: "<b>t</b>" });
 
-describe("body · 形状", () => {
+describe("body · shape", () => {
   it.each([
     { name: "truncated JSON", body: `{"docId":` },
     { name: "a JSON array", body: `[1,2]` },
@@ -62,8 +63,8 @@ describe("body · 形状", () => {
         listen: 20_000,
       });
 
-      // 边界内：字节数过关才轮到 JSON 解析 → 400 invalid_request；
-      // 越界：413，连 JSON 都不看。
+      // In-bounds: byte count passes, then JSON parse fails → 400 invalid_request;
+      // out-of-bounds: 413 without ever looking at the JSON.
       expect(at.status).toBe(400);
       expect(over.status).toBe(413);
     });
@@ -83,7 +84,7 @@ describe("body · 形状", () => {
   });
 });
 
-describe("method · 面", () => {
+describe("method · surface", () => {
   it.each([
     { method: "HEAD", path: "/healthz", allow: "GET" },
     { method: "OPTIONS", path: "/healthz", allow: "GET" },
@@ -119,7 +120,7 @@ describe("method · 面", () => {
   });
 });
 
-describe("query · 重复与错位", () => {
+describe("query · duplicates and misplacement", () => {
   it("should honor the first ?t= and reject a forged one that precedes the real one", async () => {
     await withServer(async (ctx) => {
       const real = await httpCall(ctx.port, {
@@ -143,7 +144,8 @@ describe("query · 重复与错位", () => {
         body: appendBody(),
       });
 
-      // 200 还是 401？cookie+csrf 都齐了 → 200；?t= 不参与这条路线的鉴权。
+      // 200 or 401? cookie+csrf are both present → 200; ?t= plays no part in this
+      // route's auth.
       expect(response.status).toBe(200);
     });
   });
@@ -173,7 +175,7 @@ describe("query · 重复与错位", () => {
   });
 });
 
-describe("wire · 其它形状", () => {
+describe("wire · other shapes", () => {
   it("should serve an absolute-form request-target like origin-form", async () => {
     await withServer(async (ctx) => {
       const response = await httpCall(ctx.port, {

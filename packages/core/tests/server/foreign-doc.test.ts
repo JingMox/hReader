@@ -1,5 +1,6 @@
-// 这层管：外来文档（无 / 多 <article>）——`hr serve` 能起来、`/s/` 302 进 `/f/` 照出 HTML、
-// model/outline 仍 422、变更照推 doc.changed。
+// This layer covers foreign documents (zero or multiple <article>) — `hr serve`
+// still starts, `/s/` 302s into `/f/` and serves the HTML, model/outline still
+// 422, and changes still push doc.changed.
 
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -18,7 +19,7 @@ const foreignSeed = (workspace: string): void => {
   writeFileSync(join(workspace, "doc.html"), FOREIGN, "utf8");
 };
 
-describe("foreign doc · 启动", () => {
+describe("foreign doc · startup", () => {
   it("should start and answer /healthz when docId is a foreign document", async () => {
     await withServer(async (ctx) => {
       const response = await httpCall(ctx.port, { path: "/healthz" });
@@ -50,7 +51,7 @@ describe("foreign doc · 启动", () => {
   });
 });
 
-describe("foreign doc · 冻结读面", () => {
+describe("foreign doc · frozen read surface", () => {
   it("should keep /api/model at 422 invalid_document for a foreign doc", async () => {
     await withServer(async (ctx) => {
       const response = await httpCall(ctx.port, {

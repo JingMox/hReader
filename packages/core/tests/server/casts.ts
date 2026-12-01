@@ -1,5 +1,7 @@
-// 这层管：测试替身的类型出口——用"真类 + Object.assign"构造成真 `ServerResponse`/`IncomingMessage`，
-// 全程不写 `as`（仓库同时禁断言与禁 disable），替身的方法仍由传入的结构化对象提供。
+// This layer is the type exit for test doubles: "real class + Object.assign"
+// constructs genuine `ServerResponse`/`IncomingMessage` instances, no `as`
+// anywhere (the repo bans both assertions and disables), and the double's
+// methods come from the structured object passed in.
 
 import { mkdtempSync, watch, type FSWatcher } from "node:fs";
 import { IncomingMessage, ServerResponse } from "node:http";
@@ -10,15 +12,15 @@ import { rmSync } from "node:fs";
 
 const watched: { readonly dir: string; readonly watcher: FSWatcher }[] = [];
 
-/** 真 `ServerResponse` 外壳（`instanceof` 成立），`write/writeHead/end` 由 `stub` 覆盖。 */
+/** A real `ServerResponse` shell (`instanceof` holds); `write`/`writeHead`/`end` are overridden by `stub`. */
 export const responseLike = (stub: object): ServerResponse =>
   Object.assign(new ServerResponse(new IncomingMessage(new Socket())), stub);
 
-/** 真 `IncomingMessage` 外壳，事件/数据由 `stub`（或调用方 push）提供。 */
+/** A real `IncomingMessage` shell; events/data come from `stub` (or are pushed by the caller). */
 export const requestLike = (stub: object): IncomingMessage =>
   Object.assign(new IncomingMessage(new Socket()), stub);
 
-/** `WatchFn` 的返回类型是 `FSWatcher` 且不可 new：开一个空临时目录真监听，用完统一关。 */
+/** `WatchFn`'s return type is `FSWatcher` and cannot be newed: really watch an empty temp dir, closed centrally when done. */
 export const watcherLike = (): FSWatcher => {
   const dir = mkdtempSync(join(tmpdir(), "hr-watch-"));
   const watcher = watch(dir, { persistent: false });

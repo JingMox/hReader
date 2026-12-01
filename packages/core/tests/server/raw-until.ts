@@ -1,4 +1,5 @@
-// 这层管：原始字节级别的"等到条件成立"交换——有界轮询，条件满足立刻返回，超时才失败。
+// Raw-bytes "wait until the condition holds" exchange — bounded polling that
+// returns the moment the condition is met and fails only on timeout.
 
 import type { Socket } from "node:net";
 import { connect } from "node:net";
@@ -9,21 +10,21 @@ interface Drive {
   readonly settle: (ok: boolean, seen: string, reason?: string) => void;
 }
 
-/** 把一块数据推进累积器：条件成立就结算成功。 */
+/** Feed a chunk into the accumulator: settle success the moment the condition holds. */
 const onChunk = (drive: Drive, chunk: Buffer): void => {
   drive.chunks.push(chunk);
   const seen = Buffer.concat(drive.chunks).toString("latin1");
   if (drive.until(seen)) drive.settle(true, seen);
 };
 
-/** 连接收尾：条件成立算成功，否则带原文失败。 */
+/** Connection wrap-up: success if the condition held, otherwise fail with the raw bytes. */
 const onEnd = (drive: Drive): void => {
   const seen = Buffer.concat(drive.chunks).toString("latin1");
   if (drive.until(seen)) drive.settle(true, seen);
   else drive.settle(false, seen, "连接结束但条件未成立");
 };
 
-/** 挂监听 + 超时：这是唯一"等时间"的地方，而且只在条件始终不成立时触发。 */
+/** Arm listeners + timeout: this is the only place that "waits", and it fires only if the condition never holds. */
 const drive = (socket: Socket, state: Drive, timeoutMs: number): void => {
   const raw = (): string => Buffer.concat(state.chunks).toString("latin1");
   setTimeout(() => {

@@ -1,5 +1,7 @@
-// 这层管：真实子进程的 kill 试验体——用真实 wx 写 tmp 后停在 IPC barrier，等父进程 go 才 rename。
-// 停在这里被 SIGKILL，能真实复现"tmp 残留、原文件未动"的崩溃现场；不许 mock。
+// Kill-test subject as a real subprocess — does a real wx tmp write, parks at
+// an IPC barrier, and only renames once the parent says go. Getting SIGKILLed
+// at that point reproduces the real crash scene — "tmp residue, original file
+// untouched"; no mocks allowed.
 
 import { randomBytes } from "node:crypto";
 import { basename, dirname, join } from "node:path";

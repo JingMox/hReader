@@ -1,4 +1,5 @@
-// 这层管：事件环 / 帧格式 / revision / 状态码映射 / 模型差异——全是纯函数，不碰 socket 与文件。
+// This layer covers the event ring / frame format / revision / status-code
+// mapping / model diff — all pure functions; no sockets or files touched.
 
 import { describe, expect, it } from "vitest";
 
@@ -24,7 +25,7 @@ const node = (
   children,
 });
 
-describe("createEventRing · 单调 id", () => {
+describe("createEventRing · monotonic ids", () => {
   it("should start empty and hand out increasing ids", () => {
     const ring = createEventRing(4);
 
@@ -43,7 +44,7 @@ describe("createEventRing · 单调 id", () => {
   });
 });
 
-describe("createEventRing · 容量与补齐", () => {
+describe("createEventRing · capacity and backfill", () => {
   it("should backfill only ids strictly newer than the requested one", () => {
     const ring = createEventRing(4);
     ring.push("a", {});
@@ -75,14 +76,14 @@ describe("createEventRing · 容量与补齐", () => {
   });
 });
 
-describe("帧文本 · ready 与 keep-alive", () => {
+describe("frame text · ready and keep-alive", () => {
   it("should pin the exact bytes", () => {
     expect(READY_FRAME).toBe('retry: 2000\nid: 0\ndata: {"type":"ready"}\n\n');
     expect(KEEP_ALIVE_FRAME).toBe(": keep-alive\n\n");
   });
 });
 
-describe("帧文本 · data 内的换行必须被转义", () => {
+describe("frame text · newlines inside data must be escaped", () => {
   it("should not let a payload forge extra frames", () => {
     const frame = frameOf({ id: 7, type: "doc.changed", payload: { id: "a\nid: 8\n\n" } });
 
@@ -93,7 +94,7 @@ describe("帧文本 · data 内的换行必须被转义", () => {
   });
 });
 
-describe("revisionOf · 内容哈希前缀", () => {
+describe("revisionOf · content-hash prefix", () => {
   it("should be a stable 16-char lowercase hex prefix of sha256", () => {
     const revision = revisionOf(new TextEncoder().encode("hello"));
 
@@ -136,7 +137,7 @@ const STATUS_CASES: readonly (readonly [ServerCode, number])[] = [
   ["nothing_to_undo", 409],
 ];
 
-describe("statusOf · 冻结错误码 → HTTP 状态", () => {
+describe("statusOf · frozen error code → HTTP status", () => {
   it.each(STATUS_CASES)("should map %s to %i", (code, status) => {
     expect(statusOf(code)).toBe(status);
   });
@@ -147,7 +148,7 @@ describe("statusOf · 冻结错误码 → HTTP 状态", () => {
   });
 });
 
-describe("diffNodes · 先序新增/变化 + 旧序删除", () => {
+describe("diffNodes · pre-order adds/changes + old-order removals", () => {
   it("should list new nodes first and deleted nodes last", () => {
     const prev: DocumentModel = {
       ...node("root", ""),

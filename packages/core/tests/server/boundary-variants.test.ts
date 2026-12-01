@@ -1,8 +1,10 @@
-// 对抗面：HTTP 边界的变体面——姊妹用例已钉 ?t= 首值、method 大小写、重复 cookie、
-// allow-host、.hreader、../、%2F、dotfile。本文件专打**当时没钉住的等价形态**：
-// loopback 的其它拼写（FQDN 尾点/缩写 IPv4/IPv6/0.0.0.0——全是 DNS rebinding 的常见皮）、
-// Origin 的更多形态、Set-Cookie 属性、CSRF 头变体、NUL/超长名、符号链接逃逸、
-// SSE 的 Origin 闸与断连存活。
+// Adversarial surface: HTTP-boundary variants — the sibling cases already pin
+// ?t= first-value, method casing, duplicate cookies, allow-host, .hreader, ../,
+// %2F, and dotfiles. This file hits **the equivalent forms left unpinned back
+// then**: other loopback spellings (trailing-dot FQDN / shorthand IPv4 / IPv6 /
+// 0.0.0.0 — all common DNS-rebinding skins), more Origin shapes, Set-Cookie
+// attributes, CSRF-header variants, NUL/overlong names, symlink escapes, and the
+// SSE Origin gate plus disconnect survival.
 
 import { writeFileSync, symlinkSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -30,14 +32,14 @@ const getDoc = (port: number, headers: Readonly<Record<string, string>>): Promis
     "HTTP/1.1",
   );
 
-describe("host · loopback 的等价拼写一律 403", () => {
+describe("host · equivalent loopback spellings all 403", () => {
   it.each([
-    "127.0.0.1.", // 尾点 FQDN：DNS 照样解析回环
+    "127.0.0.1.", // trailing-dot FQDN: DNS still resolves to loopback
     "localhost.",
-    "0.0.0.0", // 连得上（INADDR_ANY 语义）但不是合法 Host
-    "127.1", // 缩写 IPv4
+    "0.0.0.0", // connectable (INADDR_ANY semantics) but not a legal Host
+    "127.1", // shorthand IPv4
     "127.0.1.1",
-    "2130706433", // 127.0.0.1 的十进制
+    "2130706433", // decimal form of 127.0.0.1
     "0x7f000001",
     "[::1]",
     "[::ffff:127.0.0.1]",
@@ -80,7 +82,7 @@ describe("host · loopback 的等价拼写一律 403", () => {
   });
 });
 
-describe("origin · 跨源形态", () => {
+describe("origin · cross-origin shapes", () => {
   const withOrigin = async (
     ctx: { port: number; token: string },
     origin: string,
@@ -92,16 +94,16 @@ describe("origin · 跨源形态", () => {
     );
 
   it.each([
-    "http://127.0.0.1", // 无端口：origin 必带端口（非默认）
-    "https://127.0.0.1:PORT", // 本服务没有 TLS
+    "http://127.0.0.1", // no port: an origin must carry the (non-default) port
+    "https://127.0.0.1:PORT", // this server has no TLS
     "http://0.0.0.0:PORT",
     "http://127.1:PORT",
     "http://[::1]:PORT",
     "http://127.0.0.1:PORT.evil.example",
     "http://evil.example@127.0.0.1:PORT",
-    "null", // 沙箱 opaque origin / file:// 页发来的都是这个
+    "null", // what sandboxed opaque origins / file:// pages send
     "file://",
-    "http://127.0.0.1:PORT/path", // origin 从不带 path
+    "http://127.0.0.1:PORT/path", // an origin never carries a path
   ])("should 403 Origin: %s on SSE subscribe", async (template) => {
     await withServer(async (ctx) => {
       const raw = await withOrigin(ctx, template.replaceAll("PORT", String(ctx.port)));
@@ -131,7 +133,7 @@ describe("origin · 跨源形态", () => {
   });
 });
 
-describe("token · 重定向与 cookie", () => {
+describe("token · redirects and cookies", () => {
   it("should 302 /?t= to bare /, set HttpOnly+SameSite=Strict cookie, and not echo the token", async () => {
     await withServer(async (ctx) => {
       const response = await httpCall(ctx.port, { path: `/?t=${ctx.token}` });
@@ -141,7 +143,8 @@ describe("token · 重定向与 cookie", () => {
       expect(cookie).toContain(`hr=${ctx.token}`);
       expect(cookie.toLowerCase()).toContain("httponly");
       expect(cookie.toLowerCase()).toContain("samesite=strict");
-      // token 绝不许出现在 location/set-cookie 之外的任何头里（Referer 面在浏览器侧由 302 天然清掉）。
+      // The token must never appear in any header other than location/set-cookie
+      // (the Referer side is naturally cleared browser-side by the 302).
       for (const [name, value] of Object.entries(response.headers)) {
         if (name === "set-cookie") continue;
         expect(String(value)).not.toContain(ctx.token);
@@ -200,7 +203,7 @@ const patchBody = (): string =>
     fragment: "<b>x</b>",
   });
 
-describe("csrf · 写面", () => {
+describe("csrf · write surface", () => {
   it.each(["0", "yes", "2", "true"])(
     "should 403 x-hr-csrf: %s even with a valid cookie",
     async (value) => {
@@ -260,7 +263,7 @@ describe("csrf · 写面", () => {
   });
 });
 
-describe("docId · NUL / 超长 / 符号链接", () => {
+describe("docId · NUL / overlong / symlink", () => {
   it("should 400 a NUL docId on /s/ before any fs call", async () => {
     await withServer(async (ctx) => {
       const response = await httpCall(ctx.port, {
@@ -312,8 +315,9 @@ describe("docId · NUL / 超长 / 符号链接", () => {
         path: "/s/link/leak.html",
         headers: { cookie: cookieOf(ctx.token) },
       });
-      // 目录符号链接走 not_a_file(404)、文件符号链接走 path_outside_workspace(403)：
-      // 两条都拦在服务边界外——钉住"绝不 200"即可，具体码属实现细节。
+      // A directory symlink hits not_a_file(404); a file symlink hits
+      // path_outside_workspace(403). Both are stopped at the service boundary —
+      // pinning "never 200" suffices; the exact code is an implementation detail.
       expect([403, 404]).toContain(response.status);
       expect(response.body).not.toContain("机密");
     });
@@ -342,7 +346,7 @@ describe("docId · NUL / 超长 / 符号链接", () => {
   });
 });
 
-describe("sse · 订阅闸与断连存活", () => {
+describe("sse · subscription gate and disconnect survival", () => {
   it("should 403 an SSE subscribe carrying a hostile Origin (cross-origin EventSource)", async () => {
     await withServer(async (ctx) => {
       const response = await httpCall(ctx.port, {
@@ -361,7 +365,8 @@ describe("sse · 订阅闸与断连存活", () => {
     await withServer(async (ctx) => {
       const sse = openSse(ctx.port, "/api/events", { cookie: cookieOf(ctx.token) });
       await sse.waitForEvent("ready");
-      // 断开（内部 socket.destroy）：服务端下一次 publish 会写进死 socket。
+      // Disconnect (internal socket.destroy): the server's next publish writes into a
+      // dead socket.
       sse.close();
       await new Promise((resolve) => setTimeout(resolve, 50));
       const response = await httpCall(ctx.port, {
@@ -370,7 +375,8 @@ describe("sse · 订阅闸与断连存活", () => {
         headers: { cookie: cookieOf(ctx.token), "x-hr-csrf": "1" },
         body: patchBody(),
       });
-      // 服务端必须活着并完成这次写（写会触发 doc.changed → 向死 socket publish）。
+      // The server must stay alive and complete this write (the write fires
+      // doc.changed → publishes to the dead socket).
       expect(response.status).toBe(200);
       const health = await httpCall(ctx.port, { path: "/healthz" });
       expect(health.status).toBe(200);
@@ -378,7 +384,7 @@ describe("sse · 订阅闸与断连存活", () => {
   });
 });
 
-describe("foreign · 写入口的 derive gate", () => {
+describe("foreign · write-entry derive gate", () => {
   const FOREIGN = [
     "<!doctype html>",
     "<html><head><title>x</title><script>console.log(1)</script></head>",
@@ -409,8 +415,9 @@ describe("foreign · 写入口的 derive gate", () => {
           headers: { cookie: cookieOf(ctx.token), "x-hr-csrf": "1" },
           body: JSON.stringify(body),
         });
-        // derive gate 的具体码按入口分（patch→invalid_document/no_article 422、annotation→needs_normalize 409），
-        // 共同不变量：永不 2xx、永不写盘。
+        // The derive gate's exact code depends on the entry (patch→invalid_document/
+        // no_article 422, annotation→needs_normalize 409); the shared invariant is
+        // never 2xx, never written to disk.
         expect(response.status).toBeGreaterThanOrEqual(400);
         expect(response.status).toBeLessThan(500);
       }, foreignSeed);

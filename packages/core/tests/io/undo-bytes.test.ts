@@ -1,4 +1,5 @@
-// 这层管：undo 的字节级还原（BOM / CRLF / 非 ASCII / 无末尾换行）与 undo 的失败路径；不测历史裁剪。
+// This layer: undo's byte-level restore (BOM / CRLF / non-ASCII / no trailing newline)
+// and undo's failure paths; history pruning is not tested here.
 
 import { join } from "node:path";
 
@@ -50,7 +51,7 @@ const patchOne = (dir: string): ReturnType<typeof patchFile> =>
     deps,
   );
 
-describe("undo · 字节级还原", () => {
+describe("undo · byte-level restore", () => {
   it.each(BYTE_CASES)("should restore $name byte for byte", async ({ content }) => {
     await withWorkspace(async (dir) => {
       const file = join(dir, DOC_FILE);
@@ -75,7 +76,7 @@ describe("undo · 字节级还原", () => {
   });
 });
 
-describe("undo · 无快照与失败路径", () => {
+describe("undo · no snapshot and failure paths", () => {
   it("should report undo_unavailable and leave the file alone", async () => {
     await withWorkspace(async (dir) => {
       const file = join(dir, DOC_FILE);

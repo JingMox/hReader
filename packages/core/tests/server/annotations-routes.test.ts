@@ -1,5 +1,6 @@
-// 这层管：批注路由：正例 + 未鉴权/坏载荷/未知 docId 负例。
-// 走真 HTTP：断言 code 之外，负例还要断"文件字节没动"。
+// This layer covers the annotation routes: happy paths plus negative cases for
+// unauthenticated / bad payload / unknown docId. Real HTTP: beyond status codes,
+// negatives also assert "file bytes did not move".
 
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -17,7 +18,7 @@ const ANNOTATION = {
   note: "批注",
 };
 
-/** 写路由的 body 必须自带 `docId`（与路径段并行，见 `write-replies.ts:30`）。 */
+/** Write-route bodies must carry their own `docId` (parallel to the path segment, see `write-replies.ts:30`). */
 const bodyOf = (docId: string, patch: Readonly<Record<string, unknown>> = {}): string =>
   JSON.stringify({ docId, ...ANNOTATION, ...patch });
 
@@ -67,7 +68,7 @@ describe("GET /api/doc/:doc/annotations", () => {
   });
 });
 
-describe("POST /api/doc/:doc/annotations · 正例", () => {
+describe("POST /api/doc/:doc/annotations · happy path", () => {
   it("should write one annotation and report its id and revision", async () => {
     await withServer(async (ctx) => {
       const before = readFileSync(ctx.file);
@@ -83,7 +84,7 @@ describe("POST /api/doc/:doc/annotations · 正例", () => {
   });
 });
 
-describe("POST annotations · 鉴权与载荷拒绝", () => {
+describe("POST annotations · auth and payload rejection", () => {
   it("should reject a missing csrf token without touching the file", async () => {
     await withServer(async (ctx) => {
       const before = sha256Of(readFileSync(ctx.file));
@@ -100,7 +101,7 @@ describe("POST annotations · 鉴权与载荷拒绝", () => {
   });
 });
 
-describe("POST annotations · 载荷与目标校验", () => {
+describe("POST annotations · payload and target validation", () => {
   it("should reject a payload without anchor as invalid_payload", async () => {
     await withServer(async (ctx) => {
       const before = sha256Of(readFileSync(ctx.file));
@@ -157,7 +158,7 @@ describe("POST .../annotations/:an/resolve", () => {
   });
 });
 
-describe("POST annotations · 载荷注入", () => {
+describe("POST annotations · payload injection", () => {
   it("should store </script> escaped so the meta element still closes exactly once", async () => {
     await withServer(async (ctx) => {
       const response = await postTo(ctx, `/api/doc/${ctx.docId}/annotations`, {
@@ -191,7 +192,8 @@ describe("POST /api/doc/:doc/undo", () => {
   it("should rethrow a real failure instead of masking it as nothing_to_undo", async () => {
     await withServer(async (ctx) => {
       await addOne(ctx);
-      // 把快照内容改坏：哈希不符就是 `io_failure`，**不能**被翻成 `nothing_to_undo`（那会让人误去重写）。
+      // Corrupt the snapshot contents: a hash mismatch is `io_failure` and must **not**
+      // be mapped to `nothing_to_undo` (which would send people rewriting).
       const historyDir = join(ctx.workspace, ".hreader", "history");
       const [bucket] = readdirSync(historyDir);
       const bucketDir = join(historyDir, bucket ?? "");
@@ -220,7 +222,7 @@ describe("POST /api/doc/:doc/undo", () => {
   });
 });
 
-describe("POST /api/doc/:doc/undo · 恢复", () => {
+describe("POST /api/doc/:doc/undo · restore", () => {
   it("should restore the pre-annotation bytes", async () => {
     await withServer(async (ctx) => {
       const before = sha256Of(readFileSync(ctx.file));
@@ -234,7 +236,7 @@ describe("POST /api/doc/:doc/undo · 恢复", () => {
   });
 });
 
-describe("POST /api/doc/:doc/annotations · 载荷边界", () => {
+describe("POST /api/doc/:doc/annotations · payload boundaries", () => {
   it("should default the note to an empty string when the body omits it", async () => {
     await withServer(async (ctx) => {
       const response = await httpCall(ctx.port, {
@@ -265,7 +267,8 @@ describe("POST /api/doc/:doc/annotations · 载荷边界", () => {
         body: bodyOf("other.html"),
       });
 
-      // 路径段是唯一真相，body 不一致要报错，而不是静默用其中一个。
+      // The path segment is the single truth; a body disagreement must error, not
+      // silently use one of them.
       expect(response.status).toBe(400);
       expect(response.body).toContain("invalid_payload");
       expect(response.body).toContain("body.docId");

@@ -1,4 +1,5 @@
-// 这层管：docId 的路径逃逸面——四种编码都要落到 403/404，且**目标文件不得被创建**。
+// This layer covers docId's path-escape surface — all four encodings must land
+// on 403/404, and **the target file must not be created**.
 
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -16,7 +17,7 @@ const jsonCodeOf = (body: string): unknown => {
     : undefined;
 };
 
-describe("paths · 编码逃逸", () => {
+describe("paths · encoding escapes", () => {
   it.each([
     ["..%2Fsecret.html", "path_outside_workspace"],
     ["%2E%2E%2Fsecret.html", "path_outside_workspace"],
@@ -48,7 +49,7 @@ describe("paths · 编码逃逸", () => {
   });
 });
 
-describe("paths · 编码逃逸（续）", () => {
+describe("paths · encoding escapes (2)", () => {
   it("should treat a backslash as a normal name char (POSIX), not an escape (404)", async () => {
     await withServer(async (ctx) => {
       const response = await httpCall(ctx.port, {
@@ -85,7 +86,7 @@ describe("paths · 编码逃逸（续）", () => {
   });
 });
 
-describe("paths · 编码逃逸（续）（续）", () => {
+describe("paths · encoding escapes (3)", () => {
   it("should reject an 8 KiB name without touching the disk", async () => {
     await withServer(async (ctx) => {
       const response = await httpCall(ctx.port, {

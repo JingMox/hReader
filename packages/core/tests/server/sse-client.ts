@@ -1,29 +1,42 @@
-// 这层管：SSE 测试连接——按空行切帧、事件驱动等待、deadline 诊断。
+// SSE test connection — frames split on blank lines, event-driven waiting,
+// deadline diagnostics.
 //
-// 两个入口的分工：
-// - `waitFor(n)`：**帧数确定**时用（例如只等首帧 `ready`）；它等的是"至少 n 帧"，不认事件名。
-// - `waitForEvent(name)`：**等待某个事件**时用（例如 5xx 的 `error`），不要用帧数去等一个可能多帧的事件——
-//   事件之外还会插 `doc.error` / `library.changed`，数帧会把非确定量绑进用例。
-// 两者都靠 socket 的 `data` 事件驱动，等待上限是 `SSE_DEADLINE_MS`，超时由本模块抛出带帧清单的错误，
-// 绝不把超时留给 vitest 的 `Test timed out`。
+// The two entries divide the work as follows:
+// - `waitFor(n)`: use when the **frame count is known** (e.g. only the first
+//   `ready` frame); it waits for "at least n frames" and does not care about
+//   event names.
+// - `waitForEvent(name)`: use when **waiting for a specific event** (e.g. a
+//   5xx `error`) — never count frames for an event that may span several,
+//   because `doc.error` / `library.changed` can interleave and frame counting
+//   would bind a nondeterministic quantity into the case.
+// Both are driven by the socket's `data` event; the wait ceiling is
+// `SSE_DEADLINE_MS`, and a timeout throws an error with a frame listing from
+// this module — never left to vitest's `Test timed out`.
 //
-// 两个时钟，别混：
-// - `SSE_DEADLINE_MS`（3000）= **等帧上限**：必须严格小于 vitest 默认的 5000ms，否则 vitest 会先报
-//   `Test timed out`，帧清单出不来。
-// - `SOCKET_LIFE_MS`（60_000）= **socket 寿命兜底**：最后手段，不是等待上限；它只保证连接不会永久挂着，
-//   必须严格大于任何 per-test 预算（现为 30_000），否则用例被拖长时与 vitest 抢答；
-//   `close()` 里 clear 掉，所以活过 3s 的连接不会被等帧 deadline 连带杀掉。
-//   这个 clear 是否真的执行，由 `sse-v4.test.ts` 里 `vi.getTimerCount()` 的 delta 断言保证（本模块不自报计数）。
+// Two clocks — do not mix them up:
+// - `SSE_DEADLINE_MS` (3000) = **frame-wait ceiling**: must be strictly below
+//   vitest's 5000ms default, or vitest reports `Test timed out` first and the
+//   frame listing never prints.
+// - `SOCKET_LIFE_MS` (60_000) = **socket-lifetime backstop**: last resort, not
+//   a wait ceiling; it only guarantees a connection cannot hang forever. It
+//   must be strictly greater than any per-test budget (currently 30_000), or a
+//   dragged-out case races vitest to answer; `close()` clears it, so a
+//   connection that outlives 3s is not killed by the frame-wait deadline.
+//   Whether that clear really runs is asserted by `vi.getTimerCount()`'s delta
+//   in `sse-v4.test.ts` (this module does not self-report counts).
 //
-// `Date.now()` 仅用于诊断时间戳（订阅时刻、帧到达偏移），不参与断言（规范允许的例外）。
+// `Date.now()` is used only for diagnostic timestamps (subscription moment,
+// frame-arrival offsets) and never asserted on (a sanctioned exception).
 
 import { connect, type Socket } from "node:net";
 
-/** SSE 等待上限：必须严格小于 vitest 默认的 5000ms，否则 vitest 会先报 `Test timed out`，harness 的帧清单就出不来。 */
+/** SSE wait ceiling: strictly below vitest's 5000ms default, or vitest reports `Test timed out` first and harness's frame listing never prints. */
 export const SSE_DEADLINE_MS = 3000;
 
-/** socket 寿命兜底：最后手段，与等帧上限解耦（`timeoutMs` 收到 3s 也不会把活着的连接 3s 就销毁）。
- * 必须严格大于任何 per-test 预算（当前最长 `30_000`），否则用例被拖长时两个时钟同值抢答。 */
+/** Socket-lifetime backstop: last resort, decoupled from the frame-wait
+ *  ceiling (a 3s `timeoutMs` will not destroy a live connection at 3s). Must
+ *  be strictly greater than any per-test budget (currently `30_000` max), or a
+ *  dragged-out case makes the two clocks race to answer. */
 const SOCKET_LIFE_MS = 60_000;
 
 export interface SseFrame {
@@ -32,7 +45,7 @@ export interface SseFrame {
   readonly data: string;
 }
 
-/** `connectSse` 返回 socket 与 disarm 开关：兜底定时器用 `SOCKET_LIFE_MS`，`close()` 负责 clear，免得误伤。 */
+/** `connectSse` returns the socket and a disarm switch: the backstop timer uses `SOCKET_LIFE_MS`, and `close()` clears it so nothing else is hurt. */
 const connectSse = (
   port: number,
   path: string,
@@ -55,7 +68,7 @@ const connectSse = (
   };
 };
 
-/** 把缓冲区里所有完整帧吃掉，返回剩余的半帧（注释帧不是事件，不计数）；到达时刻另存在 `arrivals`。 */
+/** Consume all complete frames in the buffer, returning the partial remainder (comment frames are not events and do not count); arrival times go to `arrivals`. */
 const pumpSse = (input: string, frames: SseFrame[], arrivals: number[]): string => {
   let buffer = input;
   let end = buffer.indexOf("\n\n");
@@ -71,7 +84,7 @@ const pumpSse = (input: string, frames: SseFrame[], arrivals: number[]): string 
   return buffer;
 };
 
-/** 帧里没有 `event:` 头时，类型在 `data:` 的 JSON `type` 字段（见 event-ring.frameOf）。 */
+/** When a frame has no `event:` header, the type is the `type` field of the `data:` JSON (see event-ring.frameOf). */
 const eventOf = (lines: readonly string[]): string => {
   const explicit = lines.find((line) => line.startsWith("event: "))?.slice(7);
   if (explicit !== undefined) return explicit;
@@ -89,7 +102,7 @@ const frameOfRaw = (raw: string): SseFrame => {
   };
 };
 
-/** 超时文本：帧数、每帧 event 与到达偏移、订阅时刻、被等的 subject、以及"是不是换了个 event 名"的提示。 */
+/** Timeout text: frame count, each frame's event and arrival offset, the subscription moment, the awaited subject, and a "did you pick the wrong event name" hint. */
 const describeTimeout = (input: {
   readonly frames: readonly SseFrame[];
   readonly arrivals: readonly number[];
@@ -115,7 +128,7 @@ interface SseWaitContext {
   readonly subscriptionAt: number;
   readonly waiters: Set<() => void>;
   readonly isClosed: () => boolean;
-  /** 关闭原因（`""` = 显式 `close()`）：断连时让 reject 文本带上"为什么"。 */
+  /** The close reason (`""` = explicit `close()`): lets the reject text say "why" on disconnect. */
   readonly closeReason: () => string;
 }
 
@@ -126,7 +139,7 @@ interface SseConnection {
   readonly close: () => void;
 }
 
-/** deadline 到就 reject（带帧清单）；socket 有数据/关闭时由 `waiters` 叫醒重试。 */
+/** Reject at deadline (with the frame listing); socket data/close wakes `waiters` to retry. */
 const waitUntil = <T extends SseFrame | SseFrame[]>(
   context: SseWaitContext,
   accept: () => T | undefined,
@@ -164,7 +177,7 @@ const waitUntil = <T extends SseFrame | SseFrame[]>(
     settle();
   });
 
-/** 两个等待入口的构造：`waitFor` 看帧数，`waitForEvent` 看事件名。 */
+/** Build the two wait entries: `waitFor` counts frames, `waitForEvent` matches event names. */
 const waitersOf = (
   context: SseWaitContext,
   timeoutMs: number,
@@ -193,7 +206,7 @@ interface SseHandlers {
   readonly shutdown: (reason: string) => void;
 }
 
-/** socket 的三个事件：数据喂帧；出错/断连都要自己说话，否则 waiter 要等满 deadline 才报"超时"，裸错误还会炸 worker。 */
+/** The socket's three events: data feeds frames; error/close must speak for themselves, or a waiter would sit out the whole deadline before reporting "timeout", and a bare error would blow up the worker. */
 const wireSse = (socket: Socket, handlers: SseHandlers): void => {
   socket.on("data", handlers.onChunk);
   socket.on("error", (error: Error) => {
@@ -209,7 +222,7 @@ interface SseLink extends SseHandlers {
   readonly context: SseWaitContext;
 }
 
-/** 连接状态 + 关停：帧缓冲、waiter 表、关闭原因都只经这里改（`shutdown` 幂等：断开后的 `close` 事件直接返回）。 */
+/** Connection state + shutdown: the frame buffer, waiter table, and close reason are only mutated here (`shutdown` is idempotent: a `close` event after disconnect returns early). */
 const createSseLink = (disarm: () => void): SseLink => {
   const frames: SseFrame[] = [];
   const arrivals: number[] = [];
@@ -246,7 +259,7 @@ const createSseLink = (disarm: () => void): SseLink => {
   };
 };
 
-/** 一条 SSE 连接：按空行切帧；`close()` 后不再收，且让在等的 waiter 立刻 reject。 */
+/** One SSE connection: frames split on blank lines; nothing is received after `close()`, and any waiting waiter rejects immediately. */
 export const openSse = (
   port: number,
   path: string,

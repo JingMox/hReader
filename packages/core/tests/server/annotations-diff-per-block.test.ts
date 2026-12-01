@@ -1,6 +1,8 @@
-// `/diff` 必须给**这条批注所在块**的 diff，而不是全篇。
-// 全篇 diff 有两个可观察后果：两条不同块的批注拿到同一份结果；面板也没有 `nodeId` 可标块。
-// 另加一条短文档守门：`degraded` 不该在这种规模上为真（审计实测 2 000 字符 → false）。
+// `/diff` must return the diff of **the block this annotation sits on**, not the
+// whole document. A whole-document diff has two observable consequences: two
+// annotations on different blocks get the same result, and the panel has no
+// `nodeId` to mark a block with. Plus a short-document guard: `degraded` should
+// not be true at this scale (audit measured 2,000 chars → false).
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -80,7 +82,7 @@ const diffOf = async (ctx: TestServer, anId: string): Promise<unknown> => {
   return jsonBodyOf(response);
 };
 
-/** 当前文档里那块的真实 id：patch 会重算块 ID，旧 id 在正文里通常已经不在了（D.4）。 */
+/** The block's real id in the current document: patch recomputes block IDs, so the old id is usually gone from the doc (D.4). */
 const currentNodeIdOf = (ctx: TestServer, text: string): string => {
   const html = readFileSync(ctx.file, "utf8");
   const match = new RegExp(`data-hr-id="([^"]+)"[^>]*>${text}<`).exec(html);
@@ -88,7 +90,7 @@ const currentNodeIdOf = (ctx: TestServer, text: string): string => {
   return match[1];
 };
 
-/** 两条不同块的批注 + 两块都被改过：全篇 diff 会让它们拿到同一份结果。 */
+/** Two annotations on different blocks, both blocks changed: a whole-doc diff would give them the same result. */
 const twoBlockDiffs = async (
   ctx: TestServer,
 ): Promise<{
@@ -109,15 +111,16 @@ const twoBlockDiffs = async (
   };
 };
 
-/** 删掉被批注的块：`hr-d` 真没了（`hr-c` 还在，位置重识别不该把它当成 `hr-d`）。 */
+/** Delete the annotated block: `hr-d` is really gone (`hr-c` stays; positional re-identification must not mistake it for `hr-d`). */
 const diffOfDeletedBlock = async (ctx: TestServer): Promise<unknown> => {
   const anId = await addAt(ctx, "hr-d", "正文二");
   await deleteBlock(ctx, "hr-d");
   return diffOf(ctx, anId);
 };
 
-/** 判定“块粒度”：`nodeId` 是**自己的** id，`after` 只含自己那块的新文本。
- *  patch 保留目标 id ⇒ 直接命中，不降级（旧口径的“重识别”已无产生路径）。 */
+/** The "block granularity" check: `nodeId` is **its own** id and `after` holds
+ *  only its own new text. Patch keeps the target id ⇒ direct hit, no degradation
+ *  (the old "re-identification" reading has no remaining path). */
 const expectOwnBlockOnly = (
   left: unknown,
   right: unknown,
@@ -125,10 +128,11 @@ const expectOwnBlockOnly = (
 ): void => {
   expect(fieldOf(left, "nodeId")).toBe(ids.leftNodeId);
   expect(fieldOf(right, "nodeId")).toBe(ids.rightNodeId);
-  // id 归产品所有：`replace` 不再换锚点，所以盘中 id 就是批注写的那个。
+  // IDs belong to the product: `replace` no longer re-anchors, so the on-disk id is
+  // the one the annotation was written against.
   expect(ids.leftNodeId).toBe("hr-c");
   expect(ids.rightNodeId).toBe("hr-d");
-  // wire 不再有 reason/originNodeId；`degraded` 才是契约。
+  // The wire no longer carries reason/originNodeId; `degraded` is the contract.
   expect(fieldOf(left, "originNodeId")).toBeUndefined();
   expect(fieldOf(right, "originNodeId")).toBeUndefined();
   expect(fieldOf(left, "degraded")).toBe(false);
@@ -141,7 +145,7 @@ const expectOwnBlockOnly = (
   expect(fieldOf(left, "reason")).toBeUndefined();
 };
 
-describe("GET …/diff · 粒度是块", () => {
+describe("GET …/diff · granularity is the block", () => {
   it("should diff only the annotation's own block", async () => {
     await withServer(async (ctx) => {
       const { left, right, leftNodeId, rightNodeId } = await twoBlockDiffs(ctx);
@@ -153,7 +157,8 @@ describe("GET …/diff · 粒度是块", () => {
   it("should keep degraded false when the annotated block itself is untouched", async () => {
     await withServer(async (ctx) => {
       const anId = await addAt(ctx, "hr-c", "正文一");
-      // 只改另一块：批注块在快照与当前文档里都能按 ID 命中 ⇒ 不需要声明降级。
+      // Patch only the other block: the annotated block hits by ID in both snapshot
+      // and current doc ⇒ no degradation to declare.
       await patchBlock(ctx, "hr-d", '<p data-hr-id="hr-d">右块新说</p>');
 
       const body = await diffOf(ctx, anId);
@@ -162,28 +167,38 @@ describe("GET …/diff · 粒度是块", () => {
       expect(fieldOf(body, "after")).toBe("正文一");
       expect(fieldOf(body, "degraded")).toBe(false);
       expect(fieldOf(body, "reason")).toBeUndefined();
-      // 命中时新旧 id 相同，没必要多给一个字段（D.4：命中 → 无 `originNodeId`）。
+      // On a hit the old and new ids are the same, so no extra field is warranted
+      // (D.4: hit → no `originNodeId`).
       expect(fieldOf(body, "originNodeId")).toBeUndefined();
     });
   });
 });
 
-// 三档里的后两档（重识别 / 缺失）单独一个 `describe`：它们是 D.4 新补的字段语义，
-// 和“全篇 diff 变成块级 diff”是两件事，混在一个块里会超 `max-lines-per-function`。
-// “同位置”必须是**文档先序**，且 `flattenOf` 不能动模型本身：用 `reverse()` 而非 `toReversed()` 时
-// 子数组会被就地反转，同一模型第二次 flatten（`blockOf` 一次 + `findIndex` 一次）返回的顺序就和第一次不同，
-// 位置索引落到邻块 `hr-d`（同 tag、不同文本）→ `before` 取到别人的历史。所以这里必须连 `before` 一起断言。
+// The last two of three tiers (re-identify / missing) get their own `describe`:
+// they are the field semantics D.4 added, a different thing from "whole-doc diff
+// becomes block-level diff", and sharing a block would exceed
+// `max-lines-per-function`.
+// "Same position" must mean **document order**, and `flattenOf` must not mutate
+// the model: with `reverse()` instead of `toReversed()` the child arrays get
+// reversed in place, so a second flatten of the same model (one `blockOf` + one
+// `findIndex`) returns a different order, the positional index lands on the
+// neighbour `hr-d` (same tag, different text) → `before` picks up somebody
+// else's history. Hence `before` is asserted here too.
 //
-// 变异体表（M1 一族）：
-//   M1a `children.reverse()`（就地）      → KILLED（模型 children 被冻结，服务端 500）
-//   M1b `[...children].reverse()`（非就地）→ **等价变异体，不可杀**：与 `toReversed()` 同语义。
-//       若将来 `flattenOf` 改成复用可变数组（或用 `splice`/`sort` 原地操作），M1b 会变成可杀，
-//       届时把它升级为必杀（这条注释就是那天的线索）。
-//   M1c index 翻转（反文档序）             → KILLED（本用例 + `should diff only the annotation's own block`）
-describe("GET …/diff · 第二档：按文档先序重识别", () => {
+// Mutant table (the M1 family):
+//   M1a `children.reverse()` (in place)      → KILLED (model children frozen, server 500)
+//   M1b `[...children].reverse()` (copying)  → **equivalent mutant, unkillable**:
+//       same semantics as `toReversed()`. If `flattenOf` ever switches to a reused
+//       mutable array (or in-place `splice`/`sort`), M1b becomes killable —
+//       promote it then (this comment is the clue for that day).
+//   M1c index flip (reverse document order)  → KILLED (this case +
+//       `should diff only the annotation's own block`)
+describe("GET …/diff · tier two: re-identify by document order", () => {
   it("should reidentify by document-order position when only the fragment subtree's id was rebuilt", async () => {
-    // `replace` 保留片段根的 id，但**子树内部的 id 仍会重算**；批注锚在子树里时
-    // 老 id 就不在盘上了——这是现在唯一还能走到位置重识别（D.4 第二档）的路径。
+    // `replace` keeps the fragment root's id, but **ids inside the subtree are still
+    // recomputed** — when the annotation anchors inside a subtree, its old id is
+    // off disk. This is now the only path that still reaches positional
+    // re-identification (D.4 tier two).
     const NESTED = [
       "<!doctype html>",
       "<html><head><title>t</title></head><body>",
@@ -214,16 +229,17 @@ describe("GET …/diff · 第二档：按文档先序重识别", () => {
   });
 });
 
-describe("GET …/diff · 第三档：块缺失", () => {
+describe("GET …/diff · tier three: block missing", () => {
   it("should report block_missing when the annotated block is gone", async () => {
     await withServer(async (ctx) => {
       const body = await diffOfDeletedBlock(ctx);
       expect(fieldOf(body, "after")).toBe("");
       expect(fieldOf(body, "degraded")).toBe(true);
-      // wire 不再有 reason/originNodeId；degraded 才是契约。
+      // The wire no longer carries reason/originNodeId; `degraded` is the contract.
       expect(fieldOf(body, "reason")).toBeUndefined();
       expect(typeof fieldOf(body, "degradedReason")).toBe("string");
-      // 没有替身可给：`nodeId` 只能回旧 id（D.4）；旧 id 不再另起字段。
+      // No stand-in to give: `nodeId` can only echo the old id (D.4); the old id gets
+      // no separate field.
       expect(fieldOf(body, "nodeId")).toBe("hr-d");
       expect(fieldOf(body, "originNodeId")).toBeUndefined();
     });

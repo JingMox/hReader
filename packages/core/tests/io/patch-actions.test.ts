@@ -1,4 +1,5 @@
-// 这层管：纯层 `ops/patch-node` 的五种 action 与请求边界（直接 import 纯函数，不经过 io）；不测落盘。
+// This layer: the five actions of the pure-layer `ops/patch-node` and the request
+// boundary (imports the pure functions directly, not via io); landing is not tested.
 
 import { describe, expect, it } from "vitest";
 
@@ -33,7 +34,7 @@ const onlyNewId = (outcome: PatchOutcome): string => {
 
 const patch = (request: PatchRequest, html = DOC): PatchOutcome => applyPatch(html, request);
 
-/** 绕过类型层的"非法请求"入口：`action` 与 `html` 都要能传错值才测得到运行时校验。 */
+/** Entry point for "illegal requests" that bypasses the type layer: both `action` and `html` must be able to carry wrong values to reach the runtime validation. */
 const patchUnchecked = (request: unknown, html = DOC): unknown =>
   Reflect.apply(applyPatch, undefined, [html, request]);
 
@@ -47,7 +48,7 @@ const codeOf = (request: unknown, html = DOC): string => {
   return "no_throw";
 };
 
-describe("insert_after / insert_before · 兄弟位置", () => {
+describe("insert_after / insert_before · sibling positions", () => {
   it("should place the fragment right after the target as a sibling, not a child", () => {
     const outcome = patch({ targetId: "p1", action: "insert_after", html: "<p>新段落</p>" });
     const id = onlyNewId(outcome);
@@ -69,7 +70,7 @@ describe("insert_after / insert_before · 兄弟位置", () => {
   });
 });
 
-describe("append · 目标子节点末尾", () => {
+describe("append · end of the target's children", () => {
   it("should append into an empty block element", () => {
     const outcome = patch({ targetId: "empty", action: "append", html: "<p>追加</p>" });
     const id = onlyNewId(outcome);
@@ -89,7 +90,7 @@ describe("append · 目标子节点末尾", () => {
   });
 });
 
-describe("delete · 节点移除", () => {
+describe("delete · node removal", () => {
   it("should remove the target and allocate no new id", () => {
     const outcome = patch({ targetId: "p1", action: "delete" });
 
@@ -101,7 +102,7 @@ describe("delete · 节点移除", () => {
   });
 });
 
-describe("replace · 内容相同即幂等", () => {
+describe("replace · identical content is idempotent", () => {
   it("should report changed:false and return the input unchanged for identical content", () => {
     const outcome = patch({
       targetId: "p1",
@@ -115,7 +116,8 @@ describe("replace · 内容相同即幂等", () => {
   });
 
   it("should swap the subtree but keep the target's own id when content differs", () => {
-    // id 归产品所有：`replace` 的新根**继承目标自己的 id**，换内容不换锚点。
+    // The id belongs to the product: `replace`'s new root **inherits the target's own
+    // id** — swap the content, not the anchor.
     const outcome = patch({ targetId: "p1", action: "replace", html: "<p>换掉</p>" });
 
     expect(outcome.changed).toBe(true);
@@ -126,7 +128,7 @@ describe("replace · 内容相同即幂等", () => {
   });
 });
 
-describe("root 目标 · <article> 自身与属性", () => {
+describe("root target · <article> itself and its attributes", () => {
   it("should append inside <article> and keep every attribute", () => {
     const outcome = patch({ targetId: "root", action: "append", html: "<p>尾</p>" });
     const id = onlyNewId(outcome);
@@ -145,7 +147,7 @@ describe("root 目标 · <article> 自身与属性", () => {
   });
 });
 
-describe("root 目标 · 幂等判定与拒绝", () => {
+describe("root target · idempotence checks and rejections", () => {
   it("should be idempotent for a compact document with identical content", () => {
     const compact = '<article data-hr-id="root" class="post"><p data-hr-id="p1">x</p></article>';
 
@@ -178,7 +180,7 @@ describe("root 目标 · 幂等判定与拒绝", () => {
   });
 });
 
-describe("请求校验 · action 与 html 的配对", () => {
+describe("request validation · action/html pairing", () => {
   it("should reject an unknown action", () => {
     expect(codeOf({ targetId: "p1", action: "upsert", html: "<p>x</p>" })).toBe("invalid_input");
   });
@@ -208,9 +210,10 @@ describe("请求校验 · action 与 html 的配对", () => {
   });
 });
 
-describe("请求校验 · 未 normalize 的文档", () => {
+describe("request validation · unnormalized document", () => {
   it("should say needs_normalize when the document has no data-hr-id at all", () => {
-    // 全文一个 id 都没有不是“id 写错了”，是这份文档从没 normalize 过（B-03）：两条报错的后手不一样。
+    // A document with not a single id is not "the id is wrong" — it was never normalized
+    // (B-03): the two errors have different follow-ups.
     expect(
       codeOf(
         { targetId: "p1", action: "replace", html: "<p>新</p>" },
@@ -220,15 +223,16 @@ describe("请求校验 · 未 normalize 的文档", () => {
   });
 });
 
-describe("请求校验 · 非字符串 html", () => {
+describe("request validation · non-string html", () => {
   it("should reject a non-string html through the parser", () => {
     expect(codeOf({ targetId: "p1", action: "append", html: 42 })).toBe("invalid_html");
   });
 });
 
-describe("ID 分配 · 只补新的、可复现", () => {
+describe("id allocation · only new ids, reproducible", () => {
   it("should allocate one id per new element in document order, reusing the target's id", () => {
-    // `replace` 的新根继承目标 id（`empty`），只有片段内部的节点才算新 id。
+    // `replace`'s new root inherits the target id (`empty`); only nodes inside the
+    // fragment count as new ids.
     const outcome = patch({
       targetId: "empty",
       action: "replace",

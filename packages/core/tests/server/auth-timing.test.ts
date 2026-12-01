@@ -1,4 +1,6 @@
-// 这层管：cookie 比较的定长性——"长度不同"也必须真跑一次 `timingSafeEqual`（否则长度从耗时里漏出去）。
+// This layer covers the constant-timeness of cookie comparison — "different
+// lengths" must still run a real `timingSafeEqual` (otherwise length leaks
+// through timing).
 
 import type * as Crypto from "node:crypto";
 
@@ -19,7 +21,7 @@ vi.mock("node:crypto", async (importOriginal) => {
 
 const { tokenMatches } = await import("../../src/server/auth");
 
-describe("auth · 定长比较", () => {
+describe("auth · constant-time comparison", () => {
   it("should still call timingSafeEqual when the lengths differ", () => {
     calls.length = 0;
 

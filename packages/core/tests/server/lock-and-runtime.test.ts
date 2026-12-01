@@ -1,4 +1,6 @@
-// 这层管：锁的 CAS 防线与 runtime 的守门分支——锁的两处 CAS、无活动文档的库变更、默认文档回落、首次发布。
+// This layer covers the lock's CAS defenses and the runtime's gatekeeper
+// branches — the lock's two CAS sites, library changes with no active document,
+// the default-document fallback, and the first publish.
 
 import type { FileSystem } from "../../src/io/ports";
 import { mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -36,7 +38,7 @@ const tmp = (prefix: string): string => {
 const payloadText = (nonce: string, pid: number): string =>
   JSON.stringify({ pid, nonce, at: NOW - 60_000 });
 
-/** 包一层 fs：`rename` 之后把 `stealPath` 的内容换成别人的 nonce（模拟判定与移走之间被换锁）。 */
+/** Wraps fs: after `rename`, swap `stealPath`'s contents for somebody else's nonce (simulates the lock being swapped between check and move). */
 const fsWithSwap = (base: FileSystem, lock: string, stealNonce: string): FileSystem => ({
   ...base,
   rename: async (from, to) => {
@@ -63,7 +65,7 @@ const waitFor = async (ready: () => boolean, budgetMs = 3000): Promise<void> => 
   }
 };
 
-describe("lock · 抢锁副本的 CAS 不符", () => {
+describe("lock · stolen-copy CAS mismatch", () => {
   it("should drop the moved copy and re-create instead of writing the stale payload back", async () => {
     const fake = fakeFs({ "/ws/a.html": "x", [LOCK]: payloadText("staleaaa", 999_999) });
     const local = fixedClock(NOW);
@@ -74,7 +76,8 @@ describe("lock · 抢锁副本的 CAS 不符", () => {
       depsOf(fs, local.clock, recordingSleep(local).sleep),
     );
 
-    // 抢锁失败后回主循环：锁位置已被腾空，于是正常创建，写的是自己的 nonce。
+    // After the steal attempt fails, fall back to the main loop: the lock slot has
+    // been vacated, so the normal create proceeds and writes our own nonce.
     expect(fake.textAt(LOCK)).not.toContain("staleaaa");
     expect(fake.textAt(LOCK)).not.toContain(OTHERS);
     expect([...fake.state.files.keys()].some((path) => path.includes(".steal-"))).toBe(false);
@@ -82,7 +85,7 @@ describe("lock · 抢锁副本的 CAS 不符", () => {
   });
 });
 
-describe("lock · 取得后被接管", () => {
+describe("lock · taken over after acquisition", () => {
   it("should throw locked when the first read after create returns a foreign nonce", async () => {
     const fake = fakeFs({ "/ws/a.html": "x" });
     const local = fixedClock(NOW);
@@ -104,17 +107,20 @@ describe("lock · 取得后被接管", () => {
       depsOf(fs, local.clock, recordingSleep(local).sleep),
     );
 
-    // 拿到锁之后才发现 nonce 不是自己的：必须抛 locked，而不是把 release 交出去。
+    // Discovering a foreign nonce only after acquiring the lock: must throw locked,
+    // not hand out a release.
     await expect(attempt).rejects.toMatchObject({ code: "locked" });
     expect(reads).toBe(1);
     expect(fake.textAt(LOCK)).not.toContain(OTHERS);
   });
 });
 
-describe("runtime · workspace 经符号链接", () => {
+describe("runtime · workspace via symlink", () => {
   it("should report doc.changed — not library.changed — for the active doc", async () => {
-    // 目录监听的事件路径必须按解析后的 workspace 拼：把 workspace 换成一个软链，
-    // 事件落到的活跃文档不得被错报成 library.changed（MCP/CLI 的写会因此丢刷新）。
+    // Directory-watch event paths must be resolved against the real workspace:
+    // swap the workspace for a symlink, and an event landing on the active
+    // document must not be misreported as library.changed (MCP/CLI writes would
+    // lose their refresh).
     const realWs = tmp("hr-link-real-");
     writeFileSync(join(realWs, "doc.html"), DOC, "utf8");
     const linkRoot = realpathSync(mkdtempSync(join(tmpdir(), "hr-link-root-")));
@@ -136,9 +142,12 @@ describe("runtime · workspace 经符号链接", () => {
       hub,
     );
     try {
-      // 整目录监听与启动即挂的文件级监听共两路：都就绪（与挂载次序无关）再发事件。
-      // 没修错路由时目录监听的事件路径拼的是软链路径，active.realPath 对不上 →
-      // library.changed 与 doc.changed 并存；修好后两路都归 doc.changed（sha 去重剩一条）。
+      // Two watch paths — the whole-dir watch and the file-level watch armed at
+      // startup: wait for both to be ready (regardless of attach order) before
+      // firing events. Before the routing fix, dir-watch event paths were built
+      // on the symlink path, active.realPath mismatched → both library.changed
+      // and doc.changed fired; after the fix both route to doc.changed (sha
+      // dedup leaves one).
       await waitFor(() => fires.length >= 2);
       await runtime.remember("doc.html");
       writeFileSync(join(realWs, "doc.html"), DOC.replace("一", "二"), "utf8");
@@ -148,7 +157,8 @@ describe("runtime · workspace 经符号链接", () => {
       const types = events.map((event) => event.type);
       expect(types).toContain("doc.changed");
       expect(types).not.toContain("library.changed");
-      // docId 走 target.relative：软链 workspace 也不得漏成 ../private/... 前缀。
+      // docId comes from target.relative: a symlinked workspace must not leak into a
+      // ../private/... prefix.
       expect(JSON.stringify(events[0]?.payload)).toContain('"docId":"doc.html"');
     } finally {
       runtime.close();
@@ -157,9 +167,10 @@ describe("runtime · workspace 经符号链接", () => {
   });
 });
 
-describe("runtime · 活跃文档加载失败", () => {
+describe("runtime · active document fails to load", () => {
   it("should publish doc.error when changed bytes read fine but fail to load", async () => {
-    // readFile 成功 ≠ 加载成功：字节换成非法 UTF-8，load 必拒 → doc.error。
+    // readFile success ≠ load success: swap the bytes for invalid UTF-8 and load
+    // must reject → doc.error.
     const workspace = tmp("hr-loaderr-ws-");
     writeFileSync(join(workspace, "doc.html"), DOC, "utf8");
     const { ring, hub } = ringOf();
@@ -192,15 +203,18 @@ describe("runtime · 活跃文档加载失败", () => {
   });
 });
 
-describe("runtime · 在途事件与并写竞争", () => {
+describe("runtime · in-flight events vs concurrent writes", () => {
   it("should dedupe at publish time when state.revision already moved to the same sha", async () => {
-    // fs 事件的 sha 闸过了 ≠ 发布时还该发：闸门与发布之间 state.revision 被 noteWrite
-    // 推到同一 sha 的话，publishChanged 末道去重必须短路（两条 in-flight 事件同字节同理）。
+    // Passing the fs-event sha gate ≠ still needing to publish: if state.revision
+    // gets pushed to the same sha by noteWrite between gate and publish,
+    // publishChanged's last-mile dedup must short-circuit (same for two in-flight
+    // events with identical bytes).
     const workspace = tmp("hr-inflight-ws-");
     writeFileSync(join(workspace, "doc.html"), DOC, "utf8");
     const { ring, hub } = ringOf();
     const fires: ((event: string, name: string | undefined) => void)[] = [];
-    // 闸门：arm 后第 2 次 readFile（load 内部那次）挂住，给 noteWrite 留出插队窗口。
+    // The gate: hang the 2nd readFile after arm (the one inside load), leaving
+    // noteWrite a window to cut in.
     let held: (() => void) | undefined;
     let armed = false;
     let reads = 0;
@@ -251,7 +265,8 @@ describe("runtime · 在途事件与并写竞争", () => {
       held?.();
       await waitFor(() => ring.since(0).events.length > 0);
       const types = ring.since(0).events.map((event) => event.type);
-      // 只有 noteWrite 那一条：fs 在途事件在 publish 处被同-sha 去重，不补发第二条。
+      // Only the noteWrite one: the in-flight fs event is deduped at publish by
+      // same-sha, so no second event goes out.
       expect(types.filter((type) => type === "doc.changed")).toHaveLength(1);
     } finally {
       runtime.close();
@@ -260,7 +275,7 @@ describe("runtime · 在途事件与并写竞争", () => {
   });
 });
 
-describe("runtime · 没有活动文档时的库变更", () => {
+describe("runtime · library change with no active document", () => {
   it("should publish library.changed and never doc.changed before any document is opened", async () => {
     const workspace = tmp("hr-nodoc-ws-");
     writeFileSync(join(workspace, "loose.html"), DOC, "utf8");
@@ -282,7 +297,7 @@ describe("runtime · 没有活动文档时的库变更", () => {
     try {
       // The directory watcher attaches after realpath resolution: wait for the attach (an emit captured in fires) before firing.
       await waitFor(() => fires.length > 0);
-      for (const fire of fires) fire("change", "loose.html"); // 不调用 remember：active 仍是 undefined。
+      for (const fire of fires) fire("change", "loose.html"); // remember is never called: active stays undefined.
       await waitFor(() => ring.since(0).events.length > 0);
       const events: readonly SseEvent[] = ring.since(0).events;
 
@@ -296,7 +311,7 @@ describe("runtime · 没有活动文档时的库变更", () => {
   });
 });
 
-describe("runtime · 路由没带 docId 参数时回落默认文档", () => {
+describe("runtime · route without docId falls back to the default document", () => {
   it("should fall back to options.docId when params omit docId", async () => {
     const workspace = tmp("hr-docid-ws-");
     writeFileSync(join(workspace, "doc.html"), DOC, "utf8");
@@ -328,7 +343,8 @@ describe("runtime · 路由没带 docId 参数时回落默认文档", () => {
 const firstPublishEvents = async (workspace: string): Promise<readonly SseEvent[]> => {
   const { ring, hub } = ringOf();
   const fires: ((event: string, name: string | undefined) => void)[] = [];
-  // 第一次 readFile 失败：noteWrite 的 modelOfPath 建不出模型 → state.load 保持 undefined。
+  // First readFile fails: noteWrite's modelOfPath cannot build a model →
+  // state.load stays undefined.
   let reads = 0;
   const patch = {
     ...nodePatchDeps,
@@ -382,7 +398,7 @@ const publishFirstChange = async (
   return ring.since(0).events;
 };
 
-describe("runtime · 第一次发布（previous 还没有模型）", () => {
+describe("runtime · first publish (no model in previous yet)", () => {
   it("should use the empty changedNodes when the first publish has no previous model", async () => {
     const workspace = tmp("hr-first-ws-");
     writeFileSync(join(workspace, "doc.html"), DOC, "utf8");
@@ -394,7 +410,8 @@ describe("runtime · 第一次发布（previous 还没有模型）", () => {
     expect(changed.length).toBeGreaterThanOrEqual(2);
     const payload = JSON.stringify(changed[changed.length - 1]?.payload);
     expect(payload).toContain('"changedNodes":[]');
-    // 真 sha 前缀 ≠ noteWrite 的假 "000…"：证明这条是 publishChanged 发的，而不是自写回声。
+    // A real sha prefix ≠ noteWrite's fake "000…": proves this event came from
+    // publishChanged, not a self-write echo.
     expect(payload).not.toContain('"revision":"0000000000000000"');
   });
 });

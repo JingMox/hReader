@@ -1,12 +1,14 @@
-// 这层管：`server.ts` 两条"公开 API 到不了的兜底支"——抽成 `@internal` 导出后单测。
-// 从 `../../src/server/server` 直接引入（**不走** `@hreader/core` 公共面）：它们不属于对外契约，
-// 只是把 `req.url ?? "/"` 与 `address === null | string` 这两种解析器/运行时不变量提出来可测。
+// This layer unit-tests two `server.ts` fallback arms that the public API cannot
+// reach, exposed as `@internal` exports. Imported straight from
+// `../../src/server/server` (**not** via the `@hreader/core` public surface):
+// they are not external contract — this just makes the `req.url ?? "/"` and
+// `address === null | string` parser/runtime invariants testable.
 
 import { describe, expect, it } from "vitest";
 
 import { baseUrlOf, portFrom } from "../../src/server/server";
 
-describe("baseUrlOf · 请求行缺失时的基地址", () => {
+describe("baseUrlOf · base address with a missing request line", () => {
   it("should fall back to / when the raw url is undefined", () => {
     const url = baseUrlOf(undefined, 7421);
 
@@ -27,7 +29,7 @@ describe("baseUrlOf · 请求行缺失时的基地址", () => {
   });
 });
 
-describe("portFrom · 监听端口的三种形态", () => {
+describe("portFrom · the three shapes of a listening port", () => {
   it("should use the fallback when the server is not listening", () => {
     expect(portFrom(null, 9)).toBe(9);
   });

@@ -1,4 +1,5 @@
-// 这层管：测试侧的只读树查询（按 ID 定位、父链、子元素序列、文本）；不改树、不序列化、不做断言。
+// This layer: read-only tree queries for tests (locate by id, parent chain, child element
+// sequence, text); it does not modify trees, serialize, or assert.
 
 import type { HtmlElementNode, HtmlNode } from "../../src/html/constants";
 import { parseHtml } from "../../src/html/parse";
@@ -6,7 +7,7 @@ import { attributeValue } from "../../src/ops/patch-node/attrs";
 
 export interface LocatedElement {
   readonly node: HtmlElementNode;
-  /** 从最外层容器到父元素的元素链（不含自身）。 */
+  /** The element chain from the outermost container to the parent (excluding itself). */
   readonly chain: readonly HtmlElementNode[];
 }
 
@@ -61,7 +62,7 @@ export const childElementsOf = (html: string, parentId: string): readonly HtmlEl
   return parent.node.children.filter((child): child is HtmlElementNode => child.kind === "element");
 };
 
-/** 子元素上的 `data-hr-id` 序列（缺失时写 `<no-id>`）：位置断言用。 */
+/** The `data-hr-id` sequence on child elements (`<no-id>` when missing): for position assertions. */
 export const childIds = (html: string, parentId: string): readonly string[] =>
   childElementsOf(html, parentId).map(
     (child) => attributeValue(child.attrs, ID_ATTRIBUTE) ?? "<no-id>",

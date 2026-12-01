@@ -1,4 +1,5 @@
-// 这层管：`patchFile` 的落盘编排（真实 fs）——写盘、history 快照、幂等不写盘、undo 还原、目标拒绝。
+// This layer: `patchFile`'s landing orchestration (real fs) — writing, history snapshots,
+// idempotent no-write, undo restore, and target refusal.
 
 import { join } from "node:path";
 
@@ -44,7 +45,7 @@ const expectSnapshot = async (
 const patchOf = (dir: string, request: PatchRequest): ReturnType<typeof patchFile> =>
   patchFile({ workspace: dir, file: DOC_FILE, request }, deps);
 
-describe("patchFile · 写盘与快照", () => {
+describe("patchFile · writing and snapshots", () => {
   it("should rewrite the file and snapshot the original bytes", async () => {
     await withWorkspace(async (dir) => {
       const before = await seed(dir);
@@ -54,7 +55,7 @@ describe("patchFile · 写盘与快照", () => {
 
       expect(result.changed).toBe(true);
       expect(result.undoable).toBe(true);
-      // `replace` 的新根继承目标 id，所以这一条不再报新 id。
+      // `replace`'s new root inherits the target id, so this case reports no new id.
       expect(result.newIds).toEqual([]);
       expect(result.bytes).toBe(after.length);
       expect(result.path).toBe(join(realDir, DOC_FILE));
@@ -76,7 +77,7 @@ describe("patchFile · 写盘与快照", () => {
   });
 });
 
-describe("patchFile · 写盘与快照（续）", () => {
+describe("patchFile · writing and snapshots (cont.)", () => {
   it("should delete the target and allocate no id", async () => {
     await withWorkspace(async (dir) => {
       await seed(dir);
@@ -90,7 +91,7 @@ describe("patchFile · 写盘与快照（续）", () => {
   });
 });
 
-describe("patchFile · changed:false 不写盘", () => {
+describe("patchFile · changed:false does not write", () => {
   it("should leave bytes and history untouched for identical content", async () => {
     await withWorkspace(async (dir) => {
       const before = await seed(dir);

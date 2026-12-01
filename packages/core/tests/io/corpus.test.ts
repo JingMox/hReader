@@ -1,4 +1,5 @@
-// 这层管：仿真实文章的三种 action 落盘后，`hr_read_node` 仍能读到改后的节点（不是只看字节）。
+// This layer: after each of the three actions lands on a realistic article, `hr_read_node`
+// can still read the changed node (not just the bytes).
 
 import { join } from "node:path";
 
@@ -25,7 +26,7 @@ const patchIn = async (
 
 const seeded = async (dir: string): Promise<void> => writeTextAt(join(dir, DOC_FILE), CORPUS_DOC);
 
-describe("真实结构文章 · patch 后仍可读", () => {
+describe("real-structured article · still readable after patch", () => {
   it("should let readNode read the replaced paragraph by the target's own id", async () => {
     await withWorkspace(async (dir) => {
       await seeded(dir);
@@ -34,7 +35,8 @@ describe("真实结构文章 · patch 后仍可读", () => {
         action: "replace",
         html: "<p>改过</p>",
       });
-      // `replace` 的新根继承目标 id ⇒ 老 id 仍可寻址，且不产新 id。
+      // The new root of `replace` inherits the target id ⇒ the old id stays addressable
+      // and no new id is produced.
       const output = readAfter(html, "p1");
 
       expect(newIds).toEqual([]);
@@ -44,7 +46,7 @@ describe("真实结构文章 · patch 后仍可读", () => {
   });
 });
 
-describe("真实结构文章 · patch 后仍可读（续）", () => {
+describe("real-structured article · still readable after patch (cont.)", () => {
   it("should let readNode read an appended paragraph inside the component", async () => {
     await withWorkspace(async (dir) => {
       await seeded(dir);

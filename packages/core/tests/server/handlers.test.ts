@@ -1,4 +1,5 @@
-// 这层管：handler 的全部成功/失败分支（经真 HTTP 打进来）——每个错误码都对状态码 + 文件未变。
+// This layer covers every handler success/failure branch (driven over real
+// HTTP) — each error code asserts both the status code and an unchanged file.
 
 import { readFileSync } from "node:fs";
 
@@ -27,7 +28,7 @@ const get = async (port: number, token: string, path: string): Promise<number> =
   return response.status;
 };
 
-describe("handlers · 读路径", () => {
+describe("handlers · read paths", () => {
   it("should serve model with revision and model tree", async () => {
     await withServer(async (ctx) => {
       const response = await httpCall(ctx.port, {
@@ -67,7 +68,7 @@ describe("handlers · 读路径", () => {
   });
 });
 
-describe("handlers · 读路径（续）", () => {
+describe("handlers · read paths (continued)", () => {
   it("should map an escaping docId to 403 and never create the target", async () => {
     await withServer(async (ctx) => {
       const response = await httpCall(ctx.port, {
@@ -122,7 +123,7 @@ describe("handlers · patch", () => {
   });
 });
 
-describe("handlers · patch（续）", () => {
+describe("handlers · patch (continued)", () => {
   it("should report changed:false for an identical replace without touching history", async () => {
     await withServer(async (ctx) => {
       const before = readFileSync(ctx.file, "utf8");
@@ -161,7 +162,7 @@ describe("handlers · patch（续）", () => {
   });
 });
 
-describe("handlers · style 与 annotation", () => {
+describe("handlers · style and annotation", () => {
   it("should apply the builtin theme once, then report changed:false", async () => {
     await withServer(async (ctx) => {
       const first = await post(ctx.port, ctx.token, "/api/style", {
@@ -192,7 +193,7 @@ describe("handlers · style 与 annotation", () => {
   });
 });
 
-describe("handlers · style 与 annotation（续）", () => {
+describe("handlers · style and annotation (continued)", () => {
   it("should append an annotation with 201 and an id", async () => {
     await withServer(async (ctx) => {
       const response = await post(ctx.port, ctx.token, "/api/annotation", {

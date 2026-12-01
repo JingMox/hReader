@@ -1,10 +1,11 @@
-// 请求体解析：只接受 JSON 对象，其余一律 invalid_request。
+// Request-body parsing: only JSON objects are accepted; everything else is
+// invalid_request.
 import { describe, expect, it } from "vitest";
 
 import { bodyRecordOf } from "../../src/server/http-io";
 import { requestLike } from "./casts";
 
-describe("http-io · 请求体只接受 JSON 对象", () => {
+describe("http-io · request body accepts only JSON objects", () => {
   const bodyOf = (text: string): ReturnType<typeof bodyRecordOf> => {
     const req = {
       on: (event: string, handler: (chunk?: Buffer) => void) => {

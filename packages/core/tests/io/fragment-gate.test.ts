@@ -1,4 +1,5 @@
-// 这层管：纯层片段校验的对抗矩阵（只 import ops/patch-node，不经过 io）与"宽容边界"记录。
+// This layer: the adversarial matrix for pure-layer fragment validation (imports only
+// ops/patch-node, not via io) plus the "tolerance boundary" record.
 
 import { describe, expect, it } from "vitest";
 
@@ -7,7 +8,7 @@ import type { HtmlElementNode } from "../../src/html/constants";
 import { parseFragment } from "../../src/ops/patch-node";
 import { ACCEPTED_FRAGMENTS, REJECTED_FRAGMENTS, rejectedFragmentOf } from "./fragments";
 
-describe("parseFragment · 必须拒绝的片段", () => {
+describe("parseFragment · fragments that must be rejected", () => {
   it.each(REJECTED_FRAGMENTS)(
     "should reject $fragment with $code",
     ({ fragment, code, marker }) => {
@@ -24,7 +25,7 @@ const fragmentElementOf = (html: string): HtmlElementNode => {
   return node;
 };
 
-describe("parseFragment · 必须放行的片段", () => {
+describe("parseFragment · fragments that must be accepted", () => {
   it.each(ACCEPTED_FRAGMENTS)("should accept $fragment", ({ fragment, tag }) => {
     expect(fragmentElementOf(fragment).tag).toBe(tag);
   });
@@ -52,7 +53,7 @@ describe("parseFragment · 必须放行的片段", () => {
   });
 });
 
-describe("parseFragment · SVG 动画改写事件属性", () => {
+describe("parseFragment · SVG animation writing event attributes", () => {
   const rejects = (html: string): string => {
     try {
       parseFragment(html);
@@ -78,33 +79,35 @@ describe("parseFragment · SVG 动画改写事件属性", () => {
   });
 });
 
-describe("parseFragment · 解析器会吞掉/挪走的构造", () => {
-  // 这四类片段的共同点：解析器**不报错**，只是把元素忽略掉或挪到容器之外。
-  // 拦截它们的分别是片段校验的四条判定 —— 任何一条退化成 no-op，这里就会从 `invalid_*` 变回 `no_throw`。
+describe("parseFragment · constructs the parser swallows or moves", () => {
+  // What these four fragment kinds share: the parser **does not error**, it just ignores
+  // the element or moves it outside the container. What rejects them is the four checks of
+  // fragment validation — degrade any of them to a no-op and these go from `invalid_*`
+  // back to `no_throw`.
   const CASES: readonly { fragment: string; code: string; marker: string; why: string }[] = [
     {
       fragment: "<select><div>x</div></select>",
       code: "invalid_input",
       marker: "被丢弃（<div>）",
-      why: "`<select>` 里 `<div>` 被整类忽略（assertTokensSurvived）",
+      why: "`<div>` inside `<select>` is ignored wholesale (assertTokensSurvived)",
     },
     {
       fragment: "<td><tr>x</tr></td>",
       code: "invalid_input",
       marker: "移到了包装容器之外（<tr>/文本）",
-      why: "`<tr>` 不能嵌在 `<td>` 里，被挤到包装器之外（assertNothingEscaped）",
+      why: "`<tr>` cannot nest inside `<td>` and is pushed outside the wrapper (assertNothingEscaped)",
     },
     {
       fragment: "<table><p>x</p></table>",
       code: "invalid_fragment",
       marker: "恰好有一个根元素（实际 2 个根级内容节点）",
-      why: "`<p>` 被 foster-parent 到 `<table>` 之前，根列表多出一个（assertNothingEscaped 之前的根数校验）",
+      why: "`<p>` is foster-parented before `<table>`, adding one extra root (the root-count check before assertNothingEscaped)",
     },
     {
       fragment: "<tr><td>b</td></tr></table><p>evil</p>",
       code: "invalid_input",
       marker: "闭合了外层的 <table>",
-      why: "`</table>` 关掉包装祖先，后面的 `<p>` 被挤到包装器之外（assertNoAncestorClosed，解析前就拒）",
+      why: "`</table>` closes the wrapping ancestor, so the following `<p>` is pushed outside the wrapper (assertNoAncestorClosed, rejected before parsing)",
     },
   ];
 

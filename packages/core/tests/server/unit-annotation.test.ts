@@ -1,11 +1,13 @@
-// 这层管：`annotation.ts`——批注按源码区间写回 `<script id="hr-meta">`，只改脚本内部文本。
+// This layer covers `annotation.ts` — annotations are written back into
+// `<script id="hr-meta">` by source range, changing only the script's inner
+// text.
 
 import { describe, expect, it } from "vitest";
 
 import { HrError } from "../../src/hr-error";
 import { appendAnnotation, type AnnotationInput } from "../../src/server/annotation";
 
-/** 写入时间戳由调用方从注入时钟取；纯函数层只透传，测试里用固定值保证字节级可比。 */
+/** The write timestamp comes from the caller's injected clock; the pure layer only passes it through, so tests use a fixed value for byte-level comparability. */
 const CREATED_AT = "2026-01-01T00:00:00.000Z";
 
 const DOC = [
@@ -26,7 +28,7 @@ const absoluteOf = (html: string, needle: string): [number, number] => {
   return [start, start + needle.length];
 };
 
-/** 片段文档没有 `data-hr-id`，`recordOf` 会回落到 `root`；`start` 仍是片段内偏移。 */
+/** A fragment document has no `data-hr-id`, so `recordOf` falls back to `root`; `start` is still a fragment-local offset. */
 const recordOf = (id: string, start: number) => ({
   id,
   nodeId: "root",
@@ -36,7 +38,7 @@ const recordOf = (id: string, start: number) => ({
   createdAt: CREATED_AT,
 });
 
-/** 文档路径的记录形状：块 id 来自 `data-hr-id`，`anchor.start` 是文档内绝对偏移。 */
+/** The record shape for the document path: the block id comes from `data-hr-id`, and `anchor.start` is an absolute in-document offset. */
 const docRecordOf = (id: string, start: number, note: string) => ({
   id,
   nodeId: "hr-c",
@@ -63,12 +65,13 @@ const codeOfAppend = (html: string, annotation: AnnotationInput): string => {
   }
 };
 
-describe("appendAnnotation · 首次写入", () => {
+describe("appendAnnotation · first write", () => {
   it("should insert a meta script at the article's end and keep every other byte", () => {
     const [start, end] = absoluteOf(DOC, "正文一");
     const outcome = appendAnnotation(DOC, input(start, end, "改一下"), "hr-note-1", CREATED_AT);
     const record = docRecordOf("hr-note-1", start, "改一下");
-    // 无 meta 时插在 `<article>` 末尾（其次 body），用解析器 span 定位，不靠字面 `</body>`。
+    // With no meta it inserts at the end of `<article>` (body second), located via
+    // the parser's span, not a literal `</body>`.
     const at = DOC.indexOf("</article>");
 
     expect(outcome).toEqual({
@@ -103,7 +106,7 @@ describe("appendAnnotation · 首次写入", () => {
   });
 });
 
-describe("appendAnnotation · 没有 body 的片段文档", () => {
+describe("appendAnnotation · fragment document without a body", () => {
   it("should put the meta script at the end of a bare article", () => {
     const fragment = "<article><p>x</p></article>";
     const outcome = appendAnnotation(fragment, input(0, 5), "hr-note-5", CREATED_AT);
@@ -117,19 +120,22 @@ describe("appendAnnotation · 没有 body 的片段文档", () => {
     const fragment = "<body><p>x</p></body>";
     const outcome = appendAnnotation(fragment, input(0, 5), "hr-note-6", CREATED_AT);
 
-    // 没有 `<article>` 时锚点是 `<body>` 的 innerEnd，不是整串末尾。
+    // Without `<article>` the anchor is `<body>`'s innerEnd, not the end of the
+    // whole string.
     expect(outcome.html).toBe(
       `<body><p>x</p><script id="hr-meta">${JSON.stringify({ annotations: [recordOf("hr-note-6", 0)] })}</script></body>`,
     );
   });
 
   it("should append at the very end when neither article nor body has a span", () => {
-    // 隐式元素的 span 存在但 innerEnd=0，所以这条只能测到“有隐式 body”的情形；
-    // 真正的“无 span”分支在解析层不存在。
+    // An implicit element's span exists with innerEnd=0, so this case can only
+    // exercise "implicit body present"; a true "no span" branch does not exist
+    // at the parse layer.
     const outcome = appendAnnotation("纯文本无标签", input(0, 3), "hr-note-7", CREATED_AT);
 
     expect(outcome.html).toContain('"id":"hr-note-7"');
-    // 隐式 body 的 span 宽度为 0，meta 落在正文之后：正文仍完整、meta 在末尾。
+    // The implicit body's span is 0 wide, so meta lands after the text: the text
+    // stays intact and meta sits at the end.
     expect(outcome.html.startsWith("纯文本无标签")).toBe(true);
     expect(outcome.html.indexOf('<script id="hr-meta"')).toBeGreaterThan(
       outcome.html.indexOf("纯文本无标签"),
@@ -137,7 +143,7 @@ describe("appendAnnotation · 没有 body 的片段文档", () => {
   });
 });
 
-describe("appendAnnotation · 已有 meta 时只改内部文本", () => {
+describe("appendAnnotation · only inner text changes when meta exists", () => {
   const withMeta = DOC.replace("</body>", `${META}</body>`);
 
   it("should append the new record and keep the meta tag and neighbors byte-identical", () => {
@@ -176,12 +182,12 @@ describe("appendAnnotation · 已有 meta 时只改内部文本", () => {
   });
 });
 
-describe("appendAnnotation · 偏移校验", () => {
+describe("appendAnnotation · offset validation", () => {
   it.each([
-    ["start 非整数", 1.5, 3],
-    ["start 为负", -1, 3],
-    ["end 不大于 start", 3, 3],
-    ["end 越界", 0, DOC.length + 1],
+    ["non-integer start", 1.5, 3],
+    ["negative start", -1, 3],
+    ["end not greater than start", 3, 3],
+    ["out-of-bounds end", 0, DOC.length + 1],
   ])("should reject %s as invalid_input", (_label, start, end) => {
     expect(codeOfAppend(DOC, input(start, end))).toBe("invalid_input");
   });
@@ -191,7 +197,7 @@ describe("appendAnnotation · 偏移校验", () => {
   });
 });
 
-describe("appendAnnotation · 坏 meta 不能静默覆盖", () => {
+describe("appendAnnotation · bad meta cannot be silently overwritten", () => {
   it.each([
     ['<script id="hr-meta">not json</script>'],
     ['<script id="hr-meta">[]</script>'],

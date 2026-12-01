@@ -1,5 +1,7 @@
-// 这层管：静态面——`GET /`（构建产物与回退首页）、`GET /assets/*`（穿越攻击）、
-// `GET /api/theme/*`（CSS 而不是 JSON）。全部走真 HTTP（`node:net` 原文），断言状态行 + 原始头。
+// This layer covers the static surface — `GET /` (built artifacts and the
+// fallback index), `GET /assets/*` (traversal attacks), `GET /api/theme/*`
+// (CSS, not JSON). All over real HTTP (raw `node:net`), asserting the status
+// line and raw headers.
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -59,7 +61,8 @@ beforeAll(async () => {
   writeFileSync(join(appDir, "index.html"), "<!doctype html><body>built</body>", "utf8");
   writeFileSync(join(appDir, "assets", "app.js"), "console.info(1);\n", "utf8");
   writeFileSync(join(appDir, "assets", "nested", "x.css"), "a{color:red}\n", "utf8");
-  // 穿越靶子：与 assets 同级、只在"`..` 被放过"时可读到的文件（反向变异就靠它变红）。
+  // The traversal target: a file next to assets that is only readable when `..`
+  // slips through (this is what turns the reverse mutant red).
   writeFileSync(join(appDir, "secret.txt"), "TOP SECRET\n", "utf8");
   const server = await startServer(
     { workspace, port: 0, home, docId: "doc.html", appDir },
@@ -85,7 +88,7 @@ const contextOf = (appDir: string, readFile: (path: string) => Promise<Uint8Arra
   annotateTokens: createAnnotateTokenBook(nodePatchDeps.clock),
 });
 
-describe("static · 未构建与读失败（直接调 Reply 层）", () => {
+describe("static · unbuilt and read failures (direct Reply layer)", () => {
   it("should fall back to the minimal home page when appDir is empty", async () => {
     const reply = await indexReply(contextOf("", nodePatchDeps.fs.readFile), "doc.html");
     expect(reply.status).toBe(200);
@@ -115,7 +118,7 @@ describe("static · 未构建与读失败（直接调 Reply 层）", () => {
   });
 });
 
-describe("GET / · 构建产物与回退", () => {
+describe("GET / · built artifacts and fallback", () => {
   it("should 302 to /?doc= when the app is built and no doc is pinned", async () => {
     const raw = await get("/", true);
     expect(statusOf(raw)).toBe("HTTP/1.1 302 Found");
@@ -130,7 +133,8 @@ describe("GET / · 构建产物与回退", () => {
     expect(raw.toLowerCase()).toContain("content-type: text/html; charset=utf-8");
     expect(raw.toLowerCase()).toContain("content-security-policy: default-src 'none'");
     expect(raw.toLowerCase()).toContain("style-src 'self' 'unsafe-inline'");
-    // 外来文档靠同源 iframe 承载；少了 frame-src，阅读器自己的 CSP 会把它整个拦掉。
+    // Foreign docs ride in a same-origin iframe; without frame-src the reader's
+    // own CSP would block it entirely.
     expect(raw.toLowerCase()).toContain("frame-src 'self'");
     expect(bodyOf(raw)).toContain("built");
   });
@@ -141,7 +145,7 @@ describe("GET / · 构建产物与回退", () => {
   });
 });
 
-describe("GET /assets/* · 穿越攻击", () => {
+describe("GET /assets/* · traversal attacks", () => {
   it("should serve a nested asset with the right type and nosniff", async () => {
     const js = await get("/assets/app.js");
     expect(statusOf(js)).toBe("HTTP/1.1 200 OK");
@@ -178,7 +182,7 @@ describe("GET /assets/* · 穿越攻击", () => {
   });
 });
 
-describe("GET /api/theme · 清单（runtime 的 themes 分支）", () => {
+describe("GET /api/theme · listing (runtime's themes branch)", () => {
   it("should answer the theme list as JSON with a default name", async () => {
     const raw = await get("/api/theme");
     expect(statusOf(raw)).toBe("HTTP/1.1 200 OK");
@@ -190,7 +194,7 @@ describe("GET /api/theme · 清单（runtime 的 themes 分支）", () => {
   });
 });
 
-describe("GET /api/theme/* · CSS 而不是 JSON", () => {
+describe("GET /api/theme/* · CSS, not JSON", () => {
   it("should serve the built-in theme as text/css", async () => {
     const raw = await get("/api/theme/atelier-editorial");
     expect(statusOf(raw)).toBe("HTTP/1.1 200 OK");

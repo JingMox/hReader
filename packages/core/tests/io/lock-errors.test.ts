@@ -1,4 +1,5 @@
-// 这层管：锁体结构非法、读锁 ENOENT/EACCES 的分类（"结构坏"按不可解析、只有 ENOENT 才算不存在）。
+// This layer: classification of malformed lock bodies and ENOENT/EACCES on lock reads
+// ("structurally bad" counts as unparseable; only ENOENT counts as absent).
 
 import { describe, expect, it } from "vitest";
 
@@ -7,15 +8,15 @@ import { depsOf, fakeFs, fixedClock, recordingSleep, systemError } from "./harne
 
 const NOW = Date.parse("2026-03-04T05:06:07.008Z");
 
-describe('acquireLock · 锁体结构非法时按"不可解析"处理（5s 后接管）', () => {
+describe('acquireLock · a malformed lock body is treated as "unparseable" (taken over after 5s)', () => {
   it.each([
     ["null", "null"],
     ["number", "42"],
     ["pid 0", JSON.stringify({ pid: 0, nonce: "a", at: 1 })],
-    ["pid 非整数", JSON.stringify({ pid: 1.5, nonce: "a", at: 1 })],
-    ["nonce 空串", JSON.stringify({ pid: 1, nonce: "", at: 1 })],
-    ["nonce 非字符串", JSON.stringify({ pid: 1, nonce: 5, at: 1 })],
-    ["at 非有限数", JSON.stringify({ pid: 1, nonce: "a", at: "x" })],
+    ["non-integer pid", JSON.stringify({ pid: 1.5, nonce: "a", at: 1 })],
+    ["empty nonce", JSON.stringify({ pid: 1, nonce: "", at: 1 })],
+    ["non-string nonce", JSON.stringify({ pid: 1, nonce: 5, at: 1 })],
+    ["non-finite at", JSON.stringify({ pid: 1, nonce: "a", at: "x" })],
   ])("should take over a lock whose payload is %s", async (_label, content) => {
     const lock = "/ws/.hreader/locks/lock.lock";
     const fake = fakeFs({ "/ws/a.html": "x", [lock]: content });
@@ -34,7 +35,7 @@ describe('acquireLock · 锁体结构非法时按"不可解析"处理（5s 后�
   });
 });
 
-describe("acquireLock · 读锁时的 ENOENT", () => {
+describe("acquireLock · ENOENT while reading the lock", () => {
   it("should treat a lock that disappears between lstat and read as absent (ENOENT)", async () => {
     const lock = "/ws/.hreader/locks/lock.lock";
     const fake = fakeFs({
@@ -58,7 +59,7 @@ describe("acquireLock · 读锁时的 ENOENT", () => {
   });
 });
 
-describe("acquireLock · 读锁时的 ENOENT（open 与 read 之间被删）", () => {
+describe("acquireLock · ENOENT while reading the lock (deleted between open and read)", () => {
   it("should treat an ENOENT on read as 'lock gone' and retry until the budget ends", async () => {
     const lock = "/ws/.hreader/locks/lock.lock";
     const fake = fakeFs({
@@ -80,7 +81,7 @@ describe("acquireLock · 读锁时的 ENOENT（open 与 read 之间被删）", (
   });
 });
 
-describe("acquireLock · 读锁遇到非 ENOENT 故障要硬失败", () => {
+describe("acquireLock · a non-ENOENT read failure must fail hard", () => {
   it("should surface EACCES as io_failure instead of stealing the lock", async () => {
     const lock = "/ws/.hreader/locks/lock.lock";
     const fake = fakeFs({

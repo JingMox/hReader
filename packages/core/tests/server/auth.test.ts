@@ -1,4 +1,5 @@
-// 这层管：鉴权矩阵——cookie / ?t= / Host / Origin / CSRF；全部走真 socket。
+// This layer covers the auth matrix — cookie / ?t= / Host / Origin / CSRF —
+// all over real sockets.
 
 import { readFileSync } from "node:fs";
 
@@ -39,7 +40,7 @@ describe("auth · cookie", () => {
   });
 });
 
-describe("auth · ?t= 入口", () => {
+describe("auth · ?t= entry", () => {
   it("should 302 to the same path without t and set an HttpOnly cookie", async () => {
     await withServer(async (ctx) => {
       const response = await httpCall(ctx.port, {
@@ -81,7 +82,7 @@ describe("auth · ?t= 入口", () => {
   );
 });
 
-describe("auth · Host 与 Origin", () => {
+describe("auth · Host and Origin", () => {
   it.each(FORGED_HOSTS)("should reject Host %s with 403 forbidden_origin", async (host) => {
     await withServer(async (ctx) => {
       const raw = await rawExchange(

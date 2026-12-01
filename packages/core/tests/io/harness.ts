@@ -1,4 +1,5 @@
-// 这层管：测试公用装置（临时工作区 / sha256 / 错误码断言 / 假 fs 端口 / 确定时钟与 sleeper）；不含任何断言。
+// This layer: shared test rig (temp workspace / sha256 / error-code assertion / fake fs
+// port / deterministic clock and sleeper); contains no assertions itself.
 
 import { createHash } from "node:crypto";
 import {
@@ -17,7 +18,7 @@ import { join } from "node:path";
 
 import type { Clock } from "../../src/io/ports";
 
-/** 临时工作区：`finally` 清理，测试之间不共享任何路径。 */
+/** Temp workspace: cleaned in `finally`; no path is shared between tests. */
 export const withWorkspace = async <T>(run: (dir: string) => Promise<T>): Promise<T> => {
   const dir = await mkdtemp(join(tmpdir(), "hreader-m15-"));
   try {
@@ -30,7 +31,7 @@ export const withWorkspace = async <T>(run: (dir: string) => Promise<T>): Promis
 export const sha256Of = (bytes: Uint8Array): string =>
   createHash("sha256").update(bytes).digest("hex");
 
-/** history/锁的目录键：相对路径的 sha1。 */
+/** Directory key for history/locks: the sha1 of the relative path. */
 export const sha1Of = (text: string): string =>
   createHash("sha1").update(text, "utf8").digest("hex");
 export const realDirOf = (dir: string): Promise<string> => realpath(dir);
@@ -84,7 +85,7 @@ const codeOfError = (error: unknown): string => {
   return typeof code === "string" ? code : "no_code";
 };
 
-/** 同步调用的错误码；没抛时返回 `no_throw`，让"本该失败却通过"变成断言失败。 */
+/** Error code of a synchronous call; returns `no_throw` when nothing throws, turning "should have failed but passed" into an assertion failure. */
 export const codeOf = (run: () => unknown): string => {
   try {
     run();
@@ -115,7 +116,7 @@ export const fixedClock = (
   };
 };
 
-/** 假 sleeper：默认只记录；传入时钟时同步推进虚拟时间，避免"时间自旋"的实现把测试挂成 OOM。 */
+/** Fake sleeper: records by default; with a clock it also advances virtual time, so a "time-spinning" implementation cannot OOM the test. */
 export const recordingSleep = (clock?: {
   readonly advance: (ms: number) => void;
 }): {

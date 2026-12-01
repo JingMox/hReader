@@ -1,4 +1,6 @@
-// 这层管：HTTP 解析边界——全部用 `node:net` 手写原文请求，不经 fetch；断言原始状态行/头/连接行为。
+// This layer covers HTTP parse boundaries — every request is handwritten raw
+// bytes over `node:net`, never fetch; asserting the raw status line, headers,
+// and connection behavior.
 
 import { connect, type Socket } from "node:net";
 import { describe, expect, it } from "vitest";
@@ -7,7 +9,7 @@ import { cookieOf, docPageOf, httpCall, rawExchange, withServer, type TestServer
 
 const statusLineOf = (raw: string): string => raw.split("\r\n")[0] ?? "";
 
-/** 写完半截请求后**半关**写端（`end()` 而非 `destroy()`：只发 FIN，仍能读响应）。 */
+/** After writing a truncated request, **half-close** the write end (`end()` not `destroy()`: sends FIN only, the response is still readable). */
 const halfClosedExchange = (port: number, text: string): Promise<string> =>
   new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
@@ -30,8 +32,10 @@ const halfClosedExchange = (port: number, text: string): Promise<string> =>
     });
     socket.on("error", (error: Error) => {
       settle(() => {
-        // 服务端写完 400 就 `destroy()`，接收缓冲里剩的请求体可能触发 RST：状态行已经在手就该按「半截响应」收尾，
-        // 否则把裸 `ECONNRESET` 当结果，失败文本说不出机制。
+        // The server `destroy()`s right after writing the 400, and leftover request
+        // body in the receive buffer may trigger an RST: once the status line is
+        // in hand the case should wrap up as a "truncated response", or a bare
+        // `ECONNRESET` becomes the result and the failure text cannot say why.
         if (/^HTTP\/1\.[01] /u.test(raw())) resolve(raw());
         else
           reject(new Error(`半截请求：socket 错误 ${error.message}；raw=${JSON.stringify(raw())}`));
@@ -42,7 +46,7 @@ const halfClosedExchange = (port: number, text: string): Promise<string> =>
 const exchange = async (ctx: TestServer, request: string, until = "\r\n\r\n"): Promise<string> =>
   await rawExchange(ctx.port, request, until);
 
-describe("wire · Content-Length 冲突", () => {
+describe("wire · Content-Length conflicts", () => {
   it("should reject two different Content-Length headers with 400", async () => {
     await withServer(async (ctx) => {
       const body = "{}";
@@ -69,7 +73,7 @@ describe("wire · Content-Length 冲突", () => {
   });
 });
 
-describe("wire · 体大小与半截请求", () => {
+describe("wire · body size and truncated requests", () => {
   it("should refuse a body over 1 MiB as invalid_request (400) and leave the file untouched", async () => {
     await withServer(async (ctx) => {
       const before = ctx.file;
@@ -93,7 +97,7 @@ describe("wire · 体大小与半截请求", () => {
   });
 });
 
-describe("wire · 半截请求（KD-07 记账）", () => {
+describe("wire · truncated requests (KD-07 bookkeeping)", () => {
   // KD-07 ledger (the old "only listens to data/end, promise never settles" note is stale):
   // the real on-wire behavior is a **bare 400, not a 408** —
   // ① after the client half-closes (FIN), Node's built-in parser reports
@@ -120,8 +124,8 @@ describe("wire · 半截请求（KD-07 记账）", () => {
   });
 });
 
-describe("wire · 方法与版本", () => {
-  it("should accept a GET with a body (体被忽略)", async () => {
+describe("wire · methods and versions", () => {
+  it("should accept a GET with a body (body ignored)", async () => {
     await withServer(async (ctx) => {
       const response = await httpCall(ctx.port, {
         method: "GET",
@@ -161,7 +165,7 @@ describe("wire · 方法与版本", () => {
   });
 });
 
-describe("wire · 方法与版本（续）", () => {
+describe("wire · methods and versions (2)", () => {
   it("should reject a header block over 8 KiB (431)", async () => {
     await withServer(async (ctx) => {
       const raw = await exchange(
@@ -175,7 +179,7 @@ describe("wire · 方法与版本（续）", () => {
   });
 });
 
-describe("wire · 响应头与安全头", () => {
+describe("wire · response headers and security headers", () => {
   it("should send nosniff + CSP on the document page", async () => {
     await withServer(async (ctx) => {
       const response = await docPageOf(ctx.port, ctx.token, "doc.html");
@@ -213,7 +217,7 @@ describe("wire · 响应头与安全头", () => {
   });
 });
 
-describe("wire · 响应头与安全头（续）", () => {
+describe("wire · response headers and security headers (2)", () => {
   it("should answer an unknown path with JSON 404 and nosniff", async () => {
     await withServer(async (ctx) => {
       const response = await httpCall(ctx.port, { path: "/nope" });
