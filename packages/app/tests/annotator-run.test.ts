@@ -164,8 +164,8 @@ describe("annotator run · selection to anchor", () => {
     });
     runAnnotator(env);
     fireDoc(seen, "selectionchange");
-    fireDoc(seen, "mouseup");
-    // Two events queue a single raf callback (coalesced).
+    fireDoc(seen, "selectionchange");
+    // A burst of selectionchange events queues a single raf callback (coalesced).
     expect(rafQueue).toHaveLength(1);
     rafQueue[0]?.();
     expect(types(seen)).toEqual(["hr-annotator/hello", "hr-annotator/selection"]);
@@ -348,7 +348,19 @@ describe("annotator run · selection to anchor", () => {
     expect(types(seen)).toEqual(["hr-annotator/hello", "hr-annotator/selection-cleared"]);
   });
 
-  it("should re-schedule a fresh emit after the queued one flushes", () => {
+  it("should post the selection at mouseup even when raf never fires", () => {
+    // A throttled or non-intersecting iframe can starve requestAnimationFrame
+    // for seconds or longer — routing the gesture-final emit through it means
+    // the popover never opens. mouseup must post in the event's own task.
+    const { env, seen } = selectionEnv({
+      raf: () => undefined,
+    });
+    runAnnotator(env);
+    fireDoc(seen, "mouseup");
+    expect(types(seen)).toEqual(["hr-annotator/hello", "hr-annotator/selection"]);
+  });
+
+  it("should supersede a still-queued emit so a late raf cannot reset the draft", () => {
     const rafQueue: (() => void)[] = [];
     const { env, seen } = selectionEnv({
       raf: (cb) => {
@@ -357,7 +369,75 @@ describe("annotator run · selection to anchor", () => {
     });
     runAnnotator(env);
     fireDoc(seen, "selectionchange");
+    fireDoc(seen, "mouseup");
+    // The starved raf still fires later: emitting there would post a second
+    // selection message that resets the widget's draft mid-typing.
     rafQueue[0]?.();
+    expect(types(seen)).toEqual(["hr-annotator/hello", "hr-annotator/selection"]);
+  });
+
+  it("should not repost the same selection when a queued selectionchange lands after mouseup", () => {
+    // `document.onselectionchange` is an asynchronously dispatched event: under
+    // CPU throttling its delivery can land after the mouseup task. The flush
+    // then derives the same final selection — a duplicate post that would
+    // re-show the popover a cancelled drag just closed.
+    const rafQueue: (() => void)[] = [];
+    const { env, seen } = selectionEnv({
+      raf: (cb) => {
+        rafQueue.push(cb);
+      },
+    });
+    runAnnotator(env);
+    fireDoc(seen, "mouseup");
+    fireDoc(seen, "selectionchange");
+    expect(rafQueue).toHaveLength(1);
+    rafQueue[0]?.();
+    expect(types(seen)).toEqual(["hr-annotator/hello", "hr-annotator/selection"]);
+  });
+
+  it("should repost the selection after a cleared emit in between", () => {
+    const rafQueue: (() => void)[] = [];
+    let collapsed = false;
+    const { env, seen } = selectionEnv({
+      raf: (cb) => {
+        rafQueue.push(cb);
+      },
+      getSelection: () => (collapsed ? selectionOf({ isCollapsed: true }) : selectionOf()),
+    });
+    runAnnotator(env);
+    fireDoc(seen, "mouseup");
+    collapsed = true;
+    fireDoc(seen, "selectionchange");
+    rafQueue[0]?.();
+    collapsed = false;
+    fireDoc(seen, "selectionchange");
+    rafQueue[1]?.();
+    expect(types(seen)).toEqual([
+      "hr-annotator/hello",
+      "hr-annotator/selection",
+      "hr-annotator/selection-cleared",
+      "hr-annotator/selection",
+    ]);
+  });
+
+  it("should re-schedule a fresh emit after the queued one flushes", () => {
+    const rafQueue: (() => void)[] = [];
+    let end = 5;
+    const body = bodyOf(BODY);
+    const target = textNode(body, "b");
+    const { env, seen } = envOf({
+      body,
+      getSelection: () => selectionOf(),
+      rangeAt: () => rangeOf(target, 0, end),
+      raf: (cb) => {
+        rafQueue.push(cb);
+      },
+    });
+    runAnnotator(env);
+    fireDoc(seen, "selectionchange");
+    rafQueue[0]?.();
+    // A same-content emit is deduped now — the second post needs a changed selection.
+    end = 3;
     fireDoc(seen, "selectionchange");
     expect(rafQueue).toHaveLength(2);
     rafQueue[1]?.();
