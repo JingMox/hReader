@@ -598,6 +598,50 @@ describe("sanitizePdfLinks · structural strictness", () => {
     expect(await sanitizePdfLinks(bytes)).toBe(bytes);
   });
 
+  it("should fail closed on a reference that names itself, without a stack overflow", async () => {
+    const bytes = await buildPdfOf((doc) => {
+      const self = doc.context.nextRef();
+      doc.context.assign(self, self);
+      return [destAnnotOf(doc, [PDFName.of("Fit")], { X: self })];
+    });
+    const failure = await failureOf(bytes);
+    expect(failure).toBeInstanceOf(HrError);
+    // Same verdict as every other unvetted object — but reached by explicit
+    // cycle detection, not by a RangeError off the recursion bound.
+    expect((failure as HrError).code).toBe("render_empty");
+    expect((failure as HrError).cause).not.toBeInstanceOf(RangeError);
+  });
+
+  it("should fail closed on a two-reference cycle, without a stack overflow", async () => {
+    const bytes = await buildPdfOf((doc) => {
+      const first = doc.context.nextRef();
+      const second = doc.context.nextRef();
+      doc.context.assign(first, second);
+      doc.context.assign(second, first);
+      return [destAnnotOf(doc, [PDFName.of("Fit")], { X: first })];
+    });
+    const failure = await failureOf(bytes);
+    expect(failure).toBeInstanceOf(HrError);
+    expect((failure as HrError).code).toBe("render_empty");
+    expect((failure as HrError).cause).not.toBeInstanceOf(RangeError);
+  });
+
+  it("should follow a reference chain that ends in a real object", async () => {
+    // A reference naming a reference is legal producer output: a chain of
+    // several hops must still resolve to its object — only a cycle fails.
+    const bytes = await buildPdfOf((doc) => {
+      const target = doc.context.register(
+        doc.context.obj([PDFName.of("page0"), PDFName.of("Fit")]),
+      );
+      const hop3 = doc.context.register(target);
+      const hop2 = doc.context.register(hop3);
+      const hop1 = doc.context.register(hop2);
+      return [destAnnotOf(doc, hop1)];
+    });
+    const { annots } = await linkAnnotsOf(await sanitizePdfLinks(bytes));
+    expect(annots).toBe(1);
+  });
+
   it("should fail closed when a kept annotation references a malformed object", async () => {
     // The corrupt object sits BEHIND a reference inside an otherwise-clean
     // Link: throwOnInvalidObject must make the load itself fail — a lenient
