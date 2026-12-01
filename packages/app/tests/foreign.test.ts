@@ -996,9 +996,37 @@ describe("foreign · frame-src veto notice", () => {
 
     fake.fireDocument(VIOLATION, { effectiveDirective: "frame-src" });
 
-    // Annotate mode owns the error slot and the minted frame URL: the veto path must not clobber either.
-    expect(lastText(fake, ERROR)).toBeUndefined();
+    // Annotate mode owns the error slot and the minted frame URL: entry already cleared the slot, and the veto path must not clobber either.
+    expect(lastText(fake, ERROR)).toBe("");
     expect(attrsOf(fake, FRAME, "src").at(-1)).toBe("/f/cap/frame?at=t1");
+  });
+
+  it("should keep the held loop-exit notice when a frame-src veto lands after the pull-back exit", async () => {
+    const fake = createFakeHost();
+    mountForeign(
+      depsOf(fake, {
+        annotate: annotateStub(),
+        info: {
+          cls: "foreign",
+          scripts: true,
+          permissions: permsOf(),
+          frameUrl: "/f/cap/doc.html",
+        },
+      }),
+    );
+    fake.fire(ANN_BTN, "click", {});
+    await flush();
+
+    // Two credited loads (mount + mint navigation), then three page-initiated loads are pull-backs;
+    // the third exits annotate mode and holds the loop notice in the error slot.
+    for (let i = 0; i < 5; i += 1) fake.fire(FRAME, "load", {});
+    await flush();
+    expect(lastText(fake, ERROR)).toBe(COPY.annotateLoopExit);
+
+    fake.fireDocument(VIOLATION, { effectiveDirective: "frame-src" });
+
+    // The looping page keeps vetoing itself after the exit: the held notice must not be replaced.
+    expect(lastText(fake, ERROR)).toBe(COPY.annotateLoopExit);
   });
 
   it("should mount and tear down cleanly when the host cannot report document events", () => {
