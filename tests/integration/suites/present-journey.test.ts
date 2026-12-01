@@ -209,4 +209,38 @@ describe.skipIf(skip !== undefined)("present-journey", () => {
       `state residue after exiting presentation (hash=${String(await evalJs("location.hash"))})`,
     );
   });
+
+  test("should keep the present exit control visible and working inside immersive mode", async () => {
+    // The stacked modes are reachable in keyboard order: `i` immerses first
+    // (`i` is swallowed while presenting), then `p` stacks presentation on top.
+    await press(page, "i");
+    const immersed = await page.wait(
+      `document.querySelector('#hr-root').hasAttribute('data-hr-immersive')`,
+    );
+    assert(immersed === true, "immersive mode did not engage");
+    await press(page, "p");
+    const stacked = await page.wait(
+      `document.querySelector('#hr-root').hasAttribute('data-hr-present')`,
+    );
+    assert(stacked === true, "presentation did not start inside immersive mode");
+    const painted = await page.wait(`(() => {
+      const shell = document.querySelector('#hr-present');
+      const exit = document.querySelector('#hr-present-exit');
+      const pager = document.querySelector('#hr-present-pager');
+      if (!shell || !exit || !pager) return false;
+      return getComputedStyle(shell).display !== 'none' &&
+        getComputedStyle(exit).display !== 'none' &&
+        pager.textContent.trim() !== '';
+    })()`);
+    assert(painted === true, "the present controls are not painted in immersive+present");
+    await evalJs(`document.querySelector('#hr-present-exit').click()`);
+    const exited = await page.wait(
+      `!document.querySelector('#hr-root').hasAttribute('data-hr-present')`,
+      15_000,
+    );
+    assert(exited === true, "the immersive present exit did not leave presentation");
+    // Leave immersive as well so the journey's teardown sees a clean shell.
+    await evalJs(`document.querySelector('#hr-immersive-exit').click()`);
+    await page.wait(`!document.querySelector('#hr-root').hasAttribute('data-hr-immersive')`);
+  });
 });

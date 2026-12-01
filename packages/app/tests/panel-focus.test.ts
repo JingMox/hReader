@@ -606,6 +606,39 @@ describe("present mode · focus lifecycle", () => {
     expect(must(q(rig.win, "#hr-root"), "root").getAttribute("data-hr-present")).toBeNull();
     expect(rig.win.document.activeElement).toBe(rig.win.document.body);
   });
+
+  it("should keep focus on the present exit when immersive joins during presentation", () => {
+    const rig = presentRig();
+    must(q(rig.win, "#hr-present-btn"), "present button").click();
+    expect(rig.store.get().present.active).toBe(true);
+    const exit = must(q(rig.win, "#hr-present-exit"), "present exit");
+    exit.focus();
+    expect(activeId(rig.win)).toBe("hr-present-exit");
+
+    // The present shell stays painted under data-hr-immersive (the only visible
+    // way out while presenting), so the hidden-container sweep must not pull a
+    // still-visible control's focus out from under the user.
+    rig.store.dispatch({ kind: "immersiveToggled" });
+
+    expect(must(q(rig.win, "#hr-root"), "root").getAttribute("data-hr-immersive")).toBe("");
+    expect(rig.win.document.activeElement).toBe(exit);
+  });
+
+  it("should leave present but stay immersed when the present exit is clicked inside immersive", () => {
+    const rig = presentRig();
+    must(q(rig.win, "#hr-present-btn"), "present button").click();
+    rig.store.dispatch({ kind: "immersiveToggled" });
+    const exit = must(q(rig.win, "#hr-present-exit"), "present exit");
+    exit.focus();
+
+    exit.click();
+
+    expect(rig.store.get().present.active).toBe(false);
+    expect(rig.store.get().immersive).toBe(true);
+    expect(must(q(rig.win, "#hr-root"), "root").getAttribute("data-hr-present")).toBeNull();
+    // The shell really is display:none now — its focus goes to the body, same as any other exit.
+    expect(rig.win.document.activeElement).toBe(rig.win.document.body);
+  });
 });
 
 /* ---------------------------------------------------------------- foreign shell */
