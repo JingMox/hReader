@@ -373,7 +373,7 @@ const registryStatusOf = async (
  * button to offer.
  */
 export const browserHostStatus = async (
-  input: Pick<InstallInput, "home" | "platform"> & { readonly workspace?: string },
+  input: Pick<InstallInput, "home" | "platform"> & { readonly workspace?: string | undefined },
   deps: Pick<InstallDeps, "fs" | "regQuery">,
 ): Promise<BrowserHostStatus> => {
   const statusOf = async (browser: BrowserKind): Promise<BrowserStatus> => {

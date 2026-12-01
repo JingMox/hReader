@@ -114,6 +114,7 @@ const installInput = (over: Partial<InstallBrowserHostInput> = {}): InstallBrows
   status: false,
   addWorkspace: undefined,
   removeWorkspace: undefined,
+  statusWorkspace: undefined,
   home: HOME,
   platform: "linux",
   execPath: "/usr/bin/node",
