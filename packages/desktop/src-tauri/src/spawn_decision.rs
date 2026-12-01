@@ -1,38 +1,39 @@
-//! "该不该我拉起 daemon"的纯决策：四态各有唯一结果。
+//! The pure decision of "should I spawn the daemon": each of the four states maps to exactly one outcome.
 //!
-//! 探测能力由 `Probe` 注入——单测用假实现，真实现（TCP / `kill -0` / `GET /healthz`）在
-//! `supervisor.rs`。把探测与决策分开，是为了让"端口被别人占着"这种真机上难造的现场可单测。
+//! The probing ability is injected via `Probe` — unit tests use fakes, and the real implementation
+//! (TCP / `kill -0` / `GET /healthz`) lives in `supervisor.rs`. Probing and deciding are split so
+//! a scene that is hard to reproduce on a real machine — "the port is held by someone else" — stays unit-testable.
 
 use crate::daemon_file::{DaemonInfo, DaemonState};
 
 pub trait Probe {
     fn port_open(&self, port: u16) -> bool;
     fn process_alive(&self, pid: u32) -> bool;
-    /// `/healthz` 回包里的 pid（不是 hReader 或连不上时 `None`）。
-    /// 拿 pid 而不只拿"活"：端口被别的进程听着时，回包 pid 与文件里的 pid 对不上，这正是第三态的判据。
+    /// The pid inside the `/healthz` reply (`None` when it is not hReader or unreachable).
+    /// Take the pid, not just "alive": when another process holds the port, the reply pid does not match the file's pid — that is exactly the third state's criterion.
     fn health_pid(&self, port: u16) -> Option<u32>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Decision {
-    /// 文件指向的 daemon 活着且健康：复用，不重复拉起（也绝不 kill）。
+    /// The daemon the file points to is alive and healthy: reuse it, do not spawn again (and never kill).
     Reuse(DaemonInfo),
-    /// 该我拉起；`stale` 表示文件里是一份死残留，要先清掉。
+    /// Ours to spawn; `stale` means the file holds dead residue that must be cleaned first.
     Spawn { stale: bool },
-    /// 端口上不是 hReader 的 daemon：既不 kill 也不覆盖，报错退出。
+    /// What sits on the port is not an hReader daemon: neither kill nor overwrite — fail out.
     Conflicted(Conflict),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Conflict {
-    /// 文件里的 pid 已死，端口却有人听。
+    /// The pid in the file is dead, yet something is listening on the port.
     PortOwnedByOther,
-    /// 文件里的 pid 活着，但 `/healthz` 不是 hReader 的回包。
+    /// The pid in the file is alive, but `/healthz` is not answered by hReader.
     NotAnHreaderDaemon,
 }
 
 impl Conflict {
-    /// 人读文案的 key（翻译在呈现层，断言文案时查 key 而不是拼好的句子）。
+    /// Key for the human-readable message (the translation lives in the presentation layer; assert on the key, not the assembled sentence).
     pub fn message_key(self) -> &'static str {
         match self {
             Conflict::PortOwnedByOther => "port_taken",
@@ -48,12 +49,13 @@ pub fn decide(state: &DaemonState, probe: &dyn Probe) -> Decision {
     }
 }
 
-/// 导航前的复核结论：`decide` 说"复用"之后、真的去 `connect` 之前，端口可能已经被别人抢走；
-/// 抢到的那个人会收到带 `?t=` 的首个请求（等于偷 token）。所以只有"还是原来那个 hReader"才放行。
+/// Verdict of the pre-navigation recheck: after `decide` says "reuse" and before `connect` really
+/// goes, the port may already have been snatched; whoever grabbed it receives the first request
+/// bearing `?t=` (which is stealing the token). So only "still the same hReader" is allowed through.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RecheckError {
     Conflicted(Conflict),
-    /// 复核时连端口都不通了：daemon 在我们准备导航前退出了。
+    /// At recheck time even the port is unreachable: the daemon exited while we were preparing to navigate.
     Gone,
 }
 
@@ -151,7 +153,7 @@ mod tests {
             decide(&state(), &probe(true, false, None)),
             Decision::Conflicted(Conflict::PortOwnedByOther)
         );
-        // 端口有人听、回包却是别人的 pid：同属"不是我的 daemon"。
+        // The port is listened on, but the reply carries someone else's pid: same "not my daemon" category.
         assert_eq!(
             decide(&state(), &probe(true, false, Some(7))),
             Decision::Conflicted(Conflict::NotAnHreaderDaemon)
@@ -175,7 +177,7 @@ mod tests {
         );
     }
 
-    /// 逐次变化的探针：`decide` 时还是自己，`advance` 之后（= 真去导航之前）已经被换手。
+    /// A probe that changes per step: still ours at `decide` time, already swapped after `advance` (= before real navigation).
     struct Scripted {
         steps: Vec<(bool, bool, Option<u32>)>,
         at: std::cell::Cell<usize>,

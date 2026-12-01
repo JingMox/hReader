@@ -1,5 +1,5 @@
-//! 桌面阅读与笔记工作台：目录树、自定义主题、HTML 模板与 Webview 注入脚本。
-//! 本模块保持纯 Rust（不碰 `tauri`），遵守桌面壳静态层分界（`check.sh`）。
+//! The desktop reading and note workbench: directory tree, custom themes, HTML templates, and Webview injection scripts.
+//! This module stays pure Rust (no `tauri`), honoring the desktop shell's static-layer boundary (`check.sh`).
 
 mod script;
 mod templates;

@@ -1,6 +1,7 @@
-// webview/*.js 的测试沙盒：脚本是 sourceType=script（非模块），靠 window.__hrd 共享
-// 注册表互相装配。这里用 happy-dom 窗口 + node:vm 复刻 src-tauri/src/workbench/script.rs
-// 的装载语义：每个文件包一层 `{}` 作用域，按 WORKBENCH_JS_MODULES 的顺序跑。
+// Test sandbox for webview/*.js: the scripts are sourceType=script (not modules) and wire each
+// other up via the shared window.__hrd registry. This harness recreates the load semantics of
+// src-tauri/src/workbench/script.rs with a happy-dom window + node:vm: each file is wrapped in a
+// `{}` scope and run in WORKBENCH_JS_MODULES order.
 
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
@@ -13,7 +14,7 @@ import type { Mock } from "vitest";
 
 const WEBVIEW_DIR = fileURLToPath(new URL("../webview/", import.meta.url));
 
-/** 与 `src-tauri/src/workbench/script.rs` 的 WORKBENCH_JS_MODULES 严格同序。 */
+/** Strictly the same order as WORKBENCH_JS_MODULES in `src-tauri/src/workbench/script.rs`. */
 export const WORKBENCH_MODULES = [
   "state.js",
   "components.js",
@@ -236,13 +237,13 @@ export interface Sandbox {
   document: Document;
   hrd: Hrd;
   ctx: DesktopContext;
-  /** happy-dom 没有 window.print——这是挂上去的间谍，断言行数用它。 */
+  /** happy-dom has no window.print — this is the attached spy; assertions about call counts use it. */
   print: Mock;
-  /** 释放 happy-dom 的定时器与挂起任务，防测试句柄泄漏。 */
+  /** Release happy-dom's timers and pending tasks to avoid leaking test handles. */
   dispose(): void;
 }
 
-/** daemon 下发的最小工作台骨架：bootstrap.js 见到 #hr-root 才会完成一轮装配。 */
+/** The minimal workbench skeleton the daemon serves: bootstrap.js only completes one assembly round once it sees #hr-root. */
 export const WORKBENCH_HTML = `
   <div id="hr-root">
     <div id="hr-library">
@@ -291,8 +292,8 @@ export function loadModules(win: HrdWindow, modules: readonly string[]): void {
 }
 
 /**
- * 建一个注入工作台脚本的 happy-dom 沙盒。
- * `html` 填进 document.body——没给 hr-root 时 bootstrap.js 会按生产逻辑反复重试。
+ * Build a happy-dom sandbox with the workbench scripts injected.
+ * `html` is placed into document.body — without an hr-root, bootstrap.js retries per its production logic.
  */
 export function createSandbox(
   options: {
@@ -301,7 +302,7 @@ export function createSandbox(
     url?: string;
     modules?: readonly string[];
     bootstrap?: boolean;
-    /** 模块求值前执行：写 localStorage / 改 location 这类"先于脚本存在"的状态走这里。 */
+    /** Runs before module evaluation: writing localStorage / changing location — state that must exist before the scripts — goes here. */
     beforeLoad?: (win: HrdWindow) => void;
   } = {},
 ): Sandbox {
@@ -312,9 +313,9 @@ export function createSandbox(
   win.__hrd = { css: "" };
   win.__HR_DESKTOP_CTX__ = ctx;
   options.beforeLoad?.(win);
-  // happy-dom 没有 window.print；产品语义里它调用系统打印对话框，测试只断言被触发。
+  // happy-dom has no window.print; in product terms it opens the system print dialog — tests only assert it was invoked.
   const print = vi.fn();
-  // happy-dom 的 fetch 走真实网络：默认换成空响应 stub，测试按需覆盖。
+  // happy-dom's fetch goes to the real network: stub it with an empty response by default; tests override as needed.
   const fetchStub = vi.fn(() => Promise.resolve(new win.Response("{}", { status: 200 })));
   Object.assign(win, { print, fetch: fetchStub });
   win.document.body.innerHTML = options.html ?? WORKBENCH_HTML;

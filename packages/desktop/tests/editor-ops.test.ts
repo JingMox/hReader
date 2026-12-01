@@ -1,4 +1,4 @@
-// editor-ops.js：块补丁队列、保存状态机、Markdown 前缀、插入/删除/撤销——全部走 apiPost 契约。
+// editor-ops.js: block patch queue, save state machine, Markdown prefix, insert/delete/undo — all through the apiPost contract.
 import { describe, expect, it, vi } from "vitest";
 import type { Element, HTMLElement } from "happy-dom";
 
@@ -36,7 +36,7 @@ function block(s: Sandbox, id: string): Element {
 }
 
 describe("flushBlockSave", () => {
-  it("脏块被保存：patch 请求 replace + 序列化片段，保存状态机走完", async () => {
+  it("a dirty block is saved: the patch request carries replace + serialized fragment, and the save state machine completes", async () => {
     const s = docSandbox();
     const post = postSpy(s);
     const el = block(s, "b1");
@@ -54,7 +54,7 @@ describe("flushBlockSave", () => {
     s.dispose();
   });
 
-  it("未脏不发文；空文档模式下直接短路", async () => {
+  it("not dirty means no post; empty-document mode short-circuits outright", async () => {
     const s = docSandbox();
     const post = postSpy(s);
     await s.hrd.flushBlockSave(block(s, "b1"));
@@ -69,7 +69,7 @@ describe("flushBlockSave", () => {
     empty.dispose();
   });
 
-  it("apiPost 失败：toast 报错且 saveInFlight 链不挂死（下一次保存仍能跑）", async () => {
+  it("apiPost failing: toast reports the error and the saveInFlight chain does not wedge (the next save still runs)", async () => {
     const s = docSandbox();
     let calls = 0;
     s.hrd.apiPost = vi.fn(() => {
@@ -81,7 +81,7 @@ describe("flushBlockSave", () => {
     s.hrd.state.editDirty = true;
     await s.hrd.flushBlockSave(el);
     expect(s.hrd.showToast).toHaveBeenCalledWith("保存失败：写入被拒", true);
-    // saveInFlight 以 .then(fn, fn) 续链：上一次失败不得卡死下一次保存。
+    // saveInFlight continues via .then(fn, fn): the previous failure must not jam the next save.
     s.hrd.state.editDirty = true;
     const second = await s.hrd.flushBlockSave(el);
     expect(second).toEqual({ ok: true });
@@ -91,7 +91,7 @@ describe("flushBlockSave", () => {
 });
 
 describe("tryMarkdownPrefix / convertBlockTag", () => {
-  it("p 标签里 '# ' 前缀转 h1 并落 patch；非 p 标签不转", async () => {
+  it("a '# ' prefix inside a p tag converts to h1 and lands as a patch; non-p tags do not convert", async () => {
     const s = docSandbox();
     const post = postSpy(s);
     const el = block(s, "b1") as HTMLElement;
@@ -112,7 +112,7 @@ describe("tryMarkdownPrefix / convertBlockTag", () => {
     s.dispose();
   });
 
-  it("convertBlockTag 用 escape 后的文本重包裹", async () => {
+  it("convertBlockTag rewraps the escaped text", async () => {
     const s = docSandbox();
     const post = postSpy(s);
     const el = block(s, "b1") as HTMLElement;
@@ -129,7 +129,7 @@ describe("tryMarkdownPrefix / convertBlockTag", () => {
 });
 
 describe("insertAfterBlock / deleteBlock / undoDocument", () => {
-  it("insert_after 带片段；组件 toast 提示 label", async () => {
+  it("insert_after carries a fragment; component inserts toast the label", async () => {
     const s = docSandbox();
     const post = postSpy(s);
     s.hrd.showToast = vi.fn();
@@ -148,11 +148,11 @@ describe("insertAfterBlock / deleteBlock / undoDocument", () => {
     s.dispose();
   });
 
-  it("最后一块不许删；多块时发 delete 且聚焦邻块", async () => {
+  it("the last block refuses deletion; with multiple blocks it issues delete and focuses a neighbor", async () => {
     const s = docSandbox();
     s.hrd.showToast = vi.fn();
     const post = postSpy(s);
-    // contentBlocks() 有两块：删 b1 应成功。
+    // contentBlocks() has two blocks: deleting b1 should succeed.
     await s.hrd.deleteBlock(block(s, "b1"));
     expect(post).toHaveBeenCalledWith("/api/patch", {
       docId: "doc.html",
@@ -174,7 +174,7 @@ describe("insertAfterBlock / deleteBlock / undoDocument", () => {
     lone.dispose();
   });
 
-  it("undoDocument 走 /api/doc/<id>/undo；失败给 toast 不抛", async () => {
+  it("undoDocument goes through /api/doc/<id>/undo; failure toasts instead of throwing", async () => {
     const s = docSandbox();
     const post = postSpy(s);
     s.hrd.showToast = vi.fn();
@@ -188,7 +188,7 @@ describe("insertAfterBlock / deleteBlock / undoDocument", () => {
     s.dispose();
   });
 
-  it("persistStyle 发 /api/style", async () => {
+  it("persistStyle issues /api/style", async () => {
     const s = docSandbox();
     const post = postSpy(s);
     s.hrd.showToast = vi.fn();

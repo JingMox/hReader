@@ -1,4 +1,4 @@
-//! 工作区目录树扫描：递归收集目录与 `.html`/`.htm` 文档，跳过隐藏目录与构建产物。
+//! Workspace directory-tree scan: recursively collects directories and `.html`/`.htm` documents, skipping hidden dirs and build artifacts.
 //!
 //! Asset folding (D10): a page's assets are its same-named `<name>_files/` or
 //! `<name>.assets/` directory, and — when a directory contains exactly one HTML
@@ -23,7 +23,7 @@ const MAX_TREE_NODES: usize = 2000;
 /// when every folded page-folder points at a multi-MB HTML file.
 const TITLE_SCAN_LIMIT: u64 = 64 * 1024;
 
-/// 左侧文件树节点类型。
+/// Node kinds of the left file tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TreeEntryKind {
@@ -35,7 +35,7 @@ pub enum TreeEntryKind {
     PageFolder,
 }
 
-/// 左侧工作区目录树节点（支持任意层级嵌套文件夹与 HTML 笔记）。
+/// Left workspace directory-tree node (supports arbitrarily nested folders and HTML notes).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TreeNode {
     pub name: String,
@@ -93,7 +93,7 @@ struct DirScan {
     clean: bool,
 }
 
-/// 递归扫描工作区，返回按「文件夹优先 + 字母序」排列的嵌套目录树（仅包含目录与 `.html`/`.htm` 文件）。
+/// Recursively scan the workspace, returning a nested directory tree ordered "folders first, then alphabetical" (only directories and `.html`/`.htm` files).
 pub fn scan_workspace_tree(workspace: &Path) -> Vec<TreeNode> {
     scan_workspace_tree_stats(workspace).0
 }
@@ -423,7 +423,7 @@ fn collect_files_from_tree(nodes: &[TreeNode], out: &mut Vec<String>) {
     }
 }
 
-/// 枚举工作区内所有嵌套子目录下的 `.html`/`.htm` 文档相对路径（排序返回）。
+/// Enumerate the relative paths of every `.html`/`.htm` document in the workspace's nested subdirectories (sorted output).
 pub fn list_html_files(workspace: &Path) -> Vec<String> {
     let tree = scan_workspace_tree(workspace);
     let mut files = Vec::new();

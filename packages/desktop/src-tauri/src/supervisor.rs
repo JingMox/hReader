@@ -1,5 +1,6 @@
-//! 平台副作用层：探活用的真实 syscall、拉起 `hr`、读它的启动信封、退出时收尸。
-//! 判断逻辑在 `spawn_decision`/`child_registry`，这里只负责"真的去做"。
+//! Platform side-effect layer: real syscalls for probing, spawning `hr`, reading its startup
+//! envelope, and reaping on exit.
+//! The decision logic lives in `spawn_decision`/`child_registry`; this module only "really does it".
 
 use std::ffi::OsString;
 use std::io::{BufReader, Read, Write};
@@ -56,7 +57,7 @@ struct ServeEnvelopeData {
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(300);
 const READY_TIMEOUT: Duration = Duration::from_secs(20);
 const READY_INTERVAL: Duration = Duration::from_millis(100);
-/// 启动信封必须在 10s 内、64KB 以内出现：坏 CLI 静默挂死或吐洪流都不能让壳跟着死等。
+/// The startup envelope must appear within 10s and 64KB: a bad CLI hanging silently or flooding output must not make the shell wait forever.
 const ENVELOPE_TIMEOUT: Duration = Duration::from_secs(10);
 const ENVELOPE_MAX_BYTES: usize = 64 * 1024;
 
@@ -64,10 +65,10 @@ const ENVELOPE_MAX_BYTES: usize = 64 * 1024;
 pub enum SuperviseError {
     CannotSpawn(String),
     NoEnvelope,
-    /// 子进程还在但迟迟不打印启动信封：杀掉，否则壳永远卡在启动。
+    /// The child is still alive but never prints the startup envelope: kill it, or the shell stays stuck in startup forever.
     EnvelopeTimeout,
     BadEnvelope,
-    /// `hr serve` 自己拒绝了这份文档（信封里带着原因码）；这不是壳解析错了，别混成一句。
+    /// `hr serve` itself rejected this document (the envelope carries a reason code); this is not a shell parse error, so it must not be folded into the same message.
     Rejected(String),
     NotReady(u16),
 }
@@ -140,21 +141,21 @@ fn address(port: u16) -> SocketAddr {
     SocketAddr::from(([127, 0, 0, 1], port))
 }
 
-/// `spawn_inner` 的两段等待时限：生产路径用模块常量，测试用小值。
+/// The two wait limits of `spawn_inner`: production paths use the module constants, tests use small values.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SpawnTimeouts {
     pub envelope: Duration,
     pub ready: Duration,
 }
 
-/// 壳持有的一段 daemon 关系。`child` 为 `None` 表示复用文件里已有的 daemon（不是壳的孩子）。
+/// One daemon relationship held by the shell. `child` being `None` means reusing a daemon already recorded in the file (not the shell's child).
 pub struct Daemon {
     info: DaemonInfo,
     child: Option<Child>,
     registry: ChildRegistry,
 }
 
-/// 阻止 Windows 后台子进程（`node` / `tasklist`）弹出短暂的控制台黑框。
+/// Prevent Windows background child processes (`node` / `tasklist`) from flashing a brief console window.
 fn suppress_console(command: &mut Command) {
     #[cfg(windows)]
     {
@@ -168,7 +169,7 @@ fn suppress_console(command: &mut Command) {
     }
 }
 
-/// 若 CLI 是 `.mjs`/`.js`/`.cjs` 脚本，通过 `node` 启动，避免 Windows 无法直接执行 shebang 脚本。
+/// If the CLI is a `.mjs`/`.js`/`.cjs` script, launch it through `node`, since Windows cannot execute shebang scripts directly.
 pub fn cli_command(cli: &Path) -> Command {
     let is_js = cli
         .extension()
@@ -194,7 +195,7 @@ impl Daemon {
         &self.info
     }
 
-    /// 复用别人起的 daemon：只记账为外部，退出时绝不 kill。
+    /// Reuse a daemon started by someone else: only bookkeeping as external, never killed on exit.
     pub fn adopted(info: DaemonInfo) -> Self {
         let mut registry = ChildRegistry::default();
         registry.adopt_external(info.pid);
@@ -205,8 +206,9 @@ impl Daemon {
         }
     }
 
-    /// `pub(crate)`：拉 daemon 的入口只能被本 crate 的壳（`lib.rs`/`smoke.rs`）用，
-    /// 且必须先把 `SignalSubscription` 交给 `connect_with`——这一层是类型闸要守住的那道门。
+    /// `pub(crate)`: the daemon-spawn entry can only be used by this crate's shell
+    /// (`lib.rs`/`smoke.rs`), and a `SignalSubscription` must first be handed to `connect_with` —
+    /// this layer is the door the type gate has to guard.
     pub(crate) fn spawn(
         cli: &Path,
         doc_id: &str,
@@ -239,7 +241,7 @@ impl Daemon {
         )
     }
 
-    /// 两个等待都带超时参数：测试用小超时，生产路径走模块常量。
+    /// Both waits take timeout parameters: tests use small timeouts, production paths use the module constants.
     pub(crate) fn spawn_inner(
         cli: &Path,
         doc_id: &str,
@@ -255,7 +257,7 @@ impl Daemon {
             command.arg("--app-dir").arg(dir);
         }
         command
-            // 子进程的 cwd 就是 workspace：`hr serve` 按 cwd 解析相对文档名，不这样传就会误判越界。
+            // The child's cwd is the workspace: `hr serve` resolves relative document names against cwd — passing anything else would misjudge the boundary.
             .current_dir(workspace)
             .env("PATH", enriched_path_env())
             .stdin(Stdio::null())
@@ -266,7 +268,7 @@ impl Daemon {
             .map_err(|error| SuperviseError::CannotSpawn(format!("{cli:?}: {error}")))?;
         let pid = child.id();
 
-        // 信封/就绪任一失败都要先收尸：`Child` 的 Drop 不会 kill，否则失败一次就漏一个 daemon。
+        // Either envelope or readiness failing must reap first: `Child`'s Drop does not kill — otherwise every failure leaks one daemon.
         let info = match read_envelope(&mut child, pid, timeouts.envelope).and_then(|info| {
             wait_ready(&info, timeouts.ready)?;
             Ok(info)
@@ -299,7 +301,7 @@ impl Drop for Daemon {
         }
         #[cfg(unix)]
         {
-            // 先礼后兵：SIGTERM 让 core 自己删 daemon.json，2s 不退再 SIGKILL。
+            // Politely first: SIGTERM lets core delete daemon.json itself; SIGKILL only if it has not exited within 2s.
             let _ = Command::new("kill")
                 .arg("-TERM")
                 .arg(child.id().to_string())
@@ -319,11 +321,13 @@ impl Drop for Daemon {
     }
 }
 
-/// `hr serve --json` 把 `{"ok":true,"data":{port,token,pid,workspace}}` 打在 stdout 第一行
-/// （`packages/cli/src/output.ts:dataServe`）；token 只留在这份结构里，绝不打印。
+/// `hr serve --json` prints `{"ok":true,"data":{port,token,pid,workspace}}` on the first stdout
+/// line (`packages/cli/src/output.ts:dataServe`); the token only lives in this structure and is
+/// never printed.
 ///
-/// 第一行的读取必须同时有界有时限：坏 CLI 不打换行/不停吐字节不能让壳无限缓冲，
-/// 一个字节都不写也不能让壳死等。
+/// Reading that first line must be both bounded and time-limited: a bad CLI that never emits a
+/// newline or keeps flooding bytes must not make the shell buffer forever, and one that writes
+/// nothing must not make it wait forever.
 fn read_envelope(
     child: &mut Child,
     pid: u32,
@@ -346,7 +350,7 @@ fn read_envelope(
             }
         };
         let _ = tx.send(result);
-        // 信封之后 stdout 剩下的内容（正常为空）排空到 sink，防子进程写满管道卡死；零内存代价。
+        // Drain whatever remains on stdout after the envelope (normally nothing) into the sink, so the child cannot block on a full pipe; zero memory cost.
         let _ = std::io::copy(&mut reader, &mut std::io::sink());
     });
     let buf = match rx.recv_timeout(timeout) {
@@ -367,7 +371,7 @@ fn read_envelope(
         return Err(SuperviseError::NoEnvelope);
     }
     if end == buf.len() && buf.len() > ENVELOPE_MAX_BYTES {
-        // 有界缓冲内没等到换行：这不是合法信封。
+        // No newline arrived within the bounded buffer: this is not a legal envelope.
         return Err(SuperviseError::BadEnvelope);
     }
     let line = String::from_utf8_lossy(&buf[..end]);
@@ -392,11 +396,14 @@ fn read_envelope(
     })
 }
 
-/// `hr serve` 的参数表：抽成纯函数，参数增减（比如 `--exit-with-parent`）才能被单测钉住。
+/// The argument list for `hr serve`: factored into a pure function so argument additions/removals
+/// (like `--exit-with-parent`) can be pinned down by unit tests.
 ///
-/// `--exit-with-parent` 只给**自己拉起的** daemon 加（`adopted` 没有 child，也就不走这里）：
-/// 别人手动跑的 `hr serve` 不是我们的子进程，它的父进程消失不该等于它该关。
-/// 传给 `--home` 的一定是壳自己的 app data 目录（不是 `$HOME`），否则会覆写用户那份 `daemon.json`。
+/// `--exit-with-parent` is only added for daemons **spawned by us** (`adopted` has no child and
+/// never goes through here): a `hr serve` someone runs by hand is not our child, and its parent
+/// disappearing should not mean it must shut down.
+/// What is passed to `--home` is always the shell's own app-data directory (not `$HOME`),
+/// otherwise it would overwrite the user's own `daemon.json`.
 fn serve_args(doc_id: &str, workspace: &Path, home: &Path, port: Option<u16>) -> Vec<String> {
     vec![
         "serve".to_string(),
@@ -425,7 +432,7 @@ fn wait_ready(info: &DaemonInfo, timeout: Duration) -> Result<(), SuperviseError
     Err(SuperviseError::NotReady(info.port))
 }
 
-/// 查找内置的 `@hreader/app/dist` 静态产物目录（用于启用完整排版界面）。
+/// Locate the bundled `@hreader/app/dist` static-asset directory (enables the full typesetting UI).
 pub fn default_app_dir() -> Option<PathBuf> {
     if let Some(from_env) = std::env::var_os("HREADER_APP_DIR") {
         let path = PathBuf::from(from_env);
@@ -464,7 +471,7 @@ pub fn default_app_dir() -> Option<PathBuf> {
     None
 }
 
-/// 补全桌面壳通过 Finder / Start Menu / AppImage 启动时常见的 Node 安装路径。
+/// Fill in the Node install paths commonly needed when the desktop shell is launched via Finder / Start Menu / AppImage.
 pub fn enriched_path_env() -> OsString {
     let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
         .map(|raw| std::env::split_paths(&raw).collect())
@@ -545,7 +552,7 @@ pub fn run_cli_task(
     Err(if !stderr.is_empty() { stderr } else { stdout })
 }
 
-/// 停止壳自己的旧 daemon（工作区切换或重建会话时使用）。
+/// Stop the shell's own old daemon (used on workspace switch or session rebuild).
 pub fn stop_pid(pid: u32) {
     #[cfg(unix)]
     let _ = Command::new("kill")
@@ -606,7 +613,7 @@ mod tests {
         assert_eq!(native.get_args().count(), 0);
     }
 
-    /// 假 `hr`：一个只走 stdout 的 shell 脚本。下列用例只在 unix 上成立。
+    /// A fake `hr`: a shell script that only uses stdout. The following cases only hold on unix.
     #[cfg(unix)]
     mod fake_cli {
         use super::*;
@@ -674,7 +681,7 @@ mod tests {
 
         #[test]
         fn a_daemon_that_never_prints_is_reaped_after_the_envelope_timeout() {
-            // `sleep 60` 一个字节都不写：信封读取必须带超时，否则壳永远卡在启动。
+            // `sleep 60` never writes a byte: envelope reading must have a timeout, or the shell stays stuck in startup forever.
             let fixture = Fixture::new("hang", "sleep 60\n");
             let error = fixture
                 .spawn(400, 100)
@@ -695,7 +702,7 @@ mod tests {
 
         #[test]
         fn an_endless_first_line_is_bounded_not_slurped() {
-            // 不打换行的无限输出：旧 `read_line` 会无限缓冲。有界读取必须尽快判定。
+            // Endless output without a newline: the old `read_line` would buffer forever. Bounded reading must decide quickly.
             let fixture = Fixture::new(
                 "flood",
                 "while :; do printf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'; done\n",
@@ -715,7 +722,7 @@ mod tests {
 
         #[test]
         fn a_daemon_that_never_serves_is_reported_not_ready() {
-            // 信封给了端口但端口一直没人听：wait_ready 必须在自己的超时内收口。
+            // The envelope gives a port but nobody ever listens on it: wait_ready must close out within its own timeout.
             let fixture = Fixture::new(
                 "noready",
                 "printf '%s\\n' '{\"ok\":true,\"data\":{\"port\":1,\"token\":\"t\",\"workspace\":\"/ws\"}}'\nsleep 60\n",

@@ -1,8 +1,8 @@
-//! 文档级失败的接线：`hr serve` 的拒收信封必须穿过 `connect_with` 变成
-//! `StartupError::Supervise(Rejected(code))`——window.rs 靠这个类型把失败降级到"这一份
-//! 文档"（正文区提示 + 文件树可用），而不是让整个工作区起不来。
+//! Wiring of document-level failure: `hr serve`'s rejection envelope must travel through `connect_with`
+//! into `StartupError::Supervise(Rejected(code))` — window.rs uses this type to degrade the failure
+//! to "just this document" (a notice in the body area + a usable file tree) instead of failing the whole workspace.
 //!
-//! 假 `hr` 是一个只打印拒收信封的 shell 脚本，所以本测试只在 unix 上跑。
+//! The fake `hr` is a shell script that only prints a rejection envelope, so this test only runs on unix.
 
 #![cfg(unix)]
 
@@ -14,7 +14,7 @@ use hreader_desktop::spawn_decision::Probe;
 use hreader_desktop::supervisor::SuperviseError;
 use hreader_desktop::{connect_with, StartupError};
 
-/// `Decision::Absent` 时 `decide` 不会探任何一针：探针存在只为满足签名。
+/// With `Decision::Absent`, `decide` does not probe a single pin: the probe exists only to satisfy the signature.
 struct NeverProbed;
 
 impl Probe for NeverProbed {
@@ -36,7 +36,7 @@ struct Fixture {
 }
 
 impl Fixture {
-    /// workspace 里一份外来文档 + 一个打印 `{"ok":false,"code":...}` 就退出的假 `hr`。
+    /// A foreign document in the workspace plus a fake `hr` that prints `{"ok":false,"code":...}` and exits.
     fn new(tag: &str, envelope: &str) -> Self {
         let root = std::env::temp_dir().join(format!("hr-desktop-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);

@@ -1,4 +1,4 @@
-// 块级补丁队列、原地保存、Markdown 前缀转换、插入/删除块与撤销。
+// Block-level patch queue, in-place save, Markdown prefix conversion, block insert/delete, and undo.
 const hrd = window.__hrd;
 
 const MARKDOWN_PREFIX_RULES = [

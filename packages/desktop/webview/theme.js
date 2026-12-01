@@ -1,4 +1,4 @@
-// 样式注入、内置与自定义主题应用，以及默认阅读器主题兜底加载。
+// Style injection, applying builtin and custom themes, and the default reader-theme fallback load.
 const hrd = window.__hrd;
 
 function injectStyles() {

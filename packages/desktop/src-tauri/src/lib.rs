@@ -1,7 +1,9 @@
-//! hReader 桌面壳：把"定位 `hr` → 拉起/复用本地 daemon → 把 webview 导航到 `/s/<docId>?t=…`"装配起来。
+//! hReader desktop shell: wires up "locate `hr` → spawn/reuse the local daemon → navigate the
+//! webview to `/s/<docId>?t=…`".
 //!
-//! 纯逻辑模块（`options`/`open_arg`/`cli_locate`/`daemon_file`/`spawn_decision`/`child_registry`/
-//! `shortcut`/`url_build`/`redact`）不碰 syscall，`supervisor`/`smoke`/`window` 才是副作用层。
+//! The pure-logic modules (`options`/`open_arg`/`cli_locate`/`daemon_file`/`spawn_decision`/
+//! `child_registry`/`shortcut`/`url_build`/`redact`) touch no syscalls; `supervisor`/`smoke`/`window`
+//! are the side-effect layer.
 
 pub mod browser_host;
 pub mod child_registry;
@@ -40,9 +42,11 @@ use spawn_decision::{decide, recheck, Conflict, Decision, Probe, RecheckError};
 use supervisor::{Daemon, SuperviseError, SystemProbe};
 use url_build::PathError;
 
-/// 收尸的唯一入口：三条退出路径（`--hold`、GUI 正常退出、GUI 关窗）都调它。
+/// The single entry point for reaping: all three exit paths (`--hold`, normal GUI exit, GUI
+/// window close) call it.
 ///
-/// 幂等：`Daemon` 被 `take()` 走之后 `Drop` 只会跑一次，所以多加一道调用点只是多一次空操作。
+/// Idempotent: once the `Daemon` is `take()`n out, `Drop` runs only once, so one more call site
+/// is just one more no-op.
 #[derive(Clone)]
 pub struct Reaper {
     slot: Arc<Mutex<Option<Daemon>>>,
@@ -64,7 +68,7 @@ impl Reaper {
     }
 }
 
-/// 一次启动的产物：daemon 关系（带着收尸能力）+ webview 该去的地址与工作区上下文。
+/// The product of one launch: the daemon handle (with reaping ability) plus the address and workspace context the webview should go to.
 pub struct Session {
     pub daemon: Reaper,
     pub url: String,
@@ -74,7 +78,7 @@ pub struct Session {
     pub workspace: PathBuf,
     pub doc_id: String,
     pub cli: PathBuf,
-    /// 信号订阅随 session 一起活：`connect` 期间就装好了，提前丢了等于没装。
+    /// The signal subscription lives as long as the session: it was installed during `connect`, and dropping it early would be like never installing it.
     _signals: signals::SignalSubscription,
 }
 
@@ -139,7 +143,7 @@ impl std::fmt::Display for StartupError {
     }
 }
 
-/// 整个壳的入口：`--smoke` 走无窗口链路，其余开窗口。
+/// Entry point of the whole shell: `--smoke` takes the windowless path, everything else opens a window.
 pub fn run(argv: &[String]) -> i32 {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let home = match default_home() {
@@ -159,8 +163,9 @@ pub fn run(argv: &[String]) -> i32 {
     if options.smoke {
         return smoke::run(argv, &options);
     }
-    // 必须在 `connect()` 之前装上：`connect` 里有"已 spawn、还没 own"的窗口（最长 `READY_TIMEOUT`），
-    // 那段时间被 SIGTERM 掉就没人收尸。类型上的说法是 `connect_with` 必须收下这个 token。
+    // Must be installed before `connect()`: inside `connect` there is a "spawned but not yet owned"
+    // window (up to `READY_TIMEOUT`), and a SIGTERM landing in it leaves nobody to reap. In type
+    // terms, `connect_with` must accept this token.
     let _before_connect = signals::watch();
     prepare_gui_launch(argv, &cwd, &mut options);
     if let Some(seconds) = options.hold {
@@ -184,8 +189,9 @@ pub fn run(argv: &[String]) -> i32 {
         Err(StartupError::Supervise(error)) => match locate_cli(&options) {
             Ok(cli) => {
                 save_last_workspace(&options.home, &options.workspace);
-                // 与 connect 里同一条 document_of 路径再算一次，拿到拉不起来的那份文档。
-                // `hr serve` 失败只挡这一份：工作区照开、文件树可用。
+                // Re-run the same document_of path as in connect to recover the document that
+                // failed to come up. A failed `hr serve` only blocks this one document: the
+                // workspace still opens and the file tree works.
                 let doc_id = open_arg::action_of(argv, &options.workspace)
                     .ok()
                     .and_then(|action| document_of(&action, &options.workspace).ok())
@@ -276,15 +282,17 @@ fn default_gui_workspace(home: &Path) -> Option<PathBuf> {
     None
 }
 
-/// 若桌面壳私有目录里残留着**另一个工作区**的 daemon，先停掉它，确保新打开的文档/工作区不被旧 daemon 拒收。
+/// If the shell's private directory still records a daemon belonging to **another workspace**, stop it first so a newly opened document/workspace is not rejected by the old daemon.
 pub(crate) fn clear_other_workspace_daemon(home: &Path, target_workspace: &Path) {
     clear_other_workspace_daemon_with(home, target_workspace, &SystemProbe, &|pid| {
         supervisor::stop_pid(pid)
     });
 }
 
-/// 注入探针与击杀动作的实现：`daemon.json` 里的 pid 可能早被 OS 复用——只有 `/healthz`
-/// 仍由这个 pid 应答才证明那还是"我们记的那个 daemon"，否则只清残留文件、绝不向陌生进程发 SIGTERM。
+/// Implementation with the probe and kill action injected: the pid in `daemon.json` may have been
+/// reused by the OS long ago — only if `/healthz` is still answered by that pid is it proven to be
+/// "the daemon we recorded"; otherwise only the stale file is cleared and a foreign process never
+/// gets a SIGTERM.
 pub(crate) fn clear_other_workspace_daemon_with(
     home: &Path,
     target_workspace: &Path,
@@ -347,7 +355,7 @@ fn show_native_error(title: &str, message: &str) {
 #[cfg(not(target_os = "macos"))]
 fn show_native_error(_title: &str, _message: &str) {}
 
-/// `--hold <secs>`：无窗口、跑满一段时间或收到 SIGTERM/SIGINT 就退出，给信号处理一个可测的靶子。
+/// `--hold <secs>`: no window — run for a fixed time or until SIGTERM/SIGINT, giving signal handling a testable target.
 fn hold(argv: &[String], options: &ShellOptions, timeout: Duration) -> i32 {
     let session = match connect(argv, options, signals::watch()) {
         Ok(session) => session,
@@ -362,10 +370,12 @@ fn hold(argv: &[String], options: &ShellOptions, timeout: Duration) -> i32 {
     0
 }
 
-/// 定位 + 探活 + 拉起/复用，最后拼出 webview 的首个地址。
+/// Locate + probe + spawn/reuse, then assemble the webview's first address.
 ///
-/// `subscription` 必须由调用点先 `signals::watch()` 拿到：本函数里就有"已 spawn、还没 own"的窗口，
-/// 把顺序写进签名后，"先 connect 后 watch"就是编译错误，而不是一条需要人记得的约定。
+/// `subscription` must be obtained by the caller via `signals::watch()` first: this function
+/// contains the "spawned but not yet owned" window, and once the ordering is written into the
+/// signature, "connect before watch" becomes a compile error instead of a convention someone
+/// has to remember.
 pub fn connect(
     argv: &[String],
     options: &ShellOptions,
@@ -374,8 +384,10 @@ pub fn connect(
     connect_with(argv, options, &SystemProbe, subscription)
 }
 
-/// 探活能力可注入："判定是复用、真导航前端口却换手了"这种现场只能靠假探针造出来。
-/// `signals` 这个实参是顺序保险，不是配置：拿到它的唯一办法是先 `signals::watch()`。
+/// The probing ability is injectable: scenarios like "decided to reuse, but the port changed hands
+/// before real navigation" can only be reproduced with a fake probe.
+/// The `signals` argument is ordering insurance, not configuration: the only way to get one is to
+/// call `signals::watch()` first.
 pub fn connect_with(
     argv: &[String],
     options: &ShellOptions,
@@ -383,7 +395,7 @@ pub fn connect_with(
     signals: signals::SignalSubscription,
 ) -> Result<Session, StartupError> {
     let action = open_arg::action_of(argv, &options.workspace).map_err(StartupError::Open)?;
-    // 没有文档参数时也必须有 docId：只有 `/s/<docId>?t=` 会下发 cookie，`/` 不会。
+    // Even without a document argument there must be a docId: only `/s/<docId>?t=` hands out the cookie, `/` does not.
     let doc_id = document_of(&action, &options.workspace)?;
     let cli = locate_cli(options)?;
     let state = daemon_file::read_daemon(&daemon_file::daemon_file_in(&options.home))
@@ -392,7 +404,7 @@ pub fn connect_with(
     let app_dir = supervisor::default_app_dir();
     let daemon = match decide(&state, probe) {
         Decision::Reuse(info) => {
-            // TOCTOU：判定之后、带 token 导航之前必须再核一次，否则抢到端口的人就能看到 `?t=`。
+            // TOCTOU: after the decision and before the token-bearing navigation we must verify once more, or whoever grabbed the port gets to see `?t=`.
             match recheck(&info, probe) {
                 Ok(()) => Daemon::adopted(info),
                 Err(RecheckError::Conflicted(conflict)) => {
@@ -403,8 +415,9 @@ pub fn connect_with(
         }
         Decision::Conflicted(conflict) => return Err(StartupError::Conflict(conflict)),
         Decision::Spawn { .. } => {
-            // 壳自己的 home 可能还不存在（首次启动）；`hr serve --home` 要求目录已存在（不然打错字
-            // 家目录会变成隐形的新 home），所以由壳先建。
+            // The shell's own home may not exist yet (first launch); `hr serve --home` requires the
+            // directory to already exist (otherwise a mistyped home becomes an invisible new home),
+            // so the shell creates it first.
             std::fs::create_dir_all(&options.home)
                 .map_err(|_| StartupError::HomeUnwritable(options.home.clone()))?;
             Daemon::spawn_with_app(
@@ -471,14 +484,14 @@ pub(crate) fn fallback_cli_path() -> Option<PathBuf> {
     None
 }
 
-/// GUI 与 `--smoke` 共用的 CLI 定位：`--cli-path`/`HREADER_CLI`/PATH 都落空时回退内置资源。
+/// CLI locating shared by the GUI and `--smoke`: fall back to the bundled resource when `--cli-path`/`HREADER_CLI`/PATH all come up empty.
 pub(crate) fn locate_cli(options: &ShellOptions) -> Result<PathBuf, StartupError> {
     let env_cli = std::env::var_os("HREADER_CLI").map(PathBuf::from);
     let path_var = std::env::var("PATH").ok();
     locate_cli_with(options, env_cli.as_deref(), path_var.as_deref())
 }
 
-/// 环境变量可注入的实现：`--smoke` 与 GUI 对"没找到时怎么办"必须完全一致。
+/// Implementation with the environment injectable: `--smoke` and the GUI must agree exactly on "what to do when nothing is found".
 pub(crate) fn locate_cli_with(
     options: &ShellOptions,
     env_cli: Option<&Path>,
@@ -498,7 +511,7 @@ pub(crate) fn locate_cli_with(
     }
 }
 
-/// 没有文档参数时给 `hr serve` 的默认文档：workspace 里第一个 `.html`（按名字排序，含子文件夹）。
+/// The default document for `hr serve` when no document argument is given: the first `.html` in the workspace (sorted by name, including subfolders).
 pub(crate) fn document_of(action: &Action, workspace: &Path) -> Result<String, StartupError> {
     if let Action::OpenDocument { doc_id } = action {
         return Ok(doc_id.clone());
@@ -512,22 +525,25 @@ pub(crate) fn document_of(action: &Action, workspace: &Path) -> Result<String, S
         .ok_or_else(|| StartupError::NoDocument(workspace.into()))
 }
 
-/// 壳只对外说一句能读懂的话；`Display` 里不含 token，所以直接用它。
+/// The shell says exactly one human-readable thing to the outside; `Display` contains no token, so it is used directly.
 pub(crate) fn startup_message(error: &StartupError) -> String {
     error.to_string()
 }
 
-/// 壳的数据目录：`HOME` 优先，Windows 常规只有 `USERPROFILE`。
+/// The shell's data directory: `HOME` first; on Windows the conventional variable is `USERPROFILE`.
 ///
-/// **不回退 `"."`**：那会把 `daemon.json` 写进 cwd（可能是任意仓库），正是 W7 要防的污染。
-/// 两个变量都没有时只能失败——壳自己也不知道该把状态放哪。
+/// **Never falls back to `"."`**: that would write `daemon.json` into the cwd (possibly any repo),
+/// which is exactly the pollution W7 guards against. When both variables are absent the only
+/// option is to fail — the shell itself does not know where its state belongs.
 pub fn default_home() -> Result<PathBuf, String> {
     home_from_env(|name| std::env::var_os(name)).map(|home| default_home_for(&home))
 }
 
-/// 取 home 的纯函数部分：`lookup` 注入环境，测试才能逐支断言（真 `std::env` 改不得）。
+/// The pure-function part of resolving home: `lookup` injects the environment so tests can assert
+/// each branch (the real `std::env` must not be mutated).
 ///
-/// `HOME` 优先，Windows 常规只有 `USERPROFILE`；两个都没有时**不回退 `"."`**。
+/// `HOME` first; on Windows the conventional variable is `USERPROFILE`; when both are absent it
+/// **never falls back to `"."`**.
 pub fn home_from_env(lookup: impl Fn(&str) -> Option<OsString>) -> Result<PathBuf, String> {
     match lookup("HOME").or_else(|| lookup("USERPROFILE")) {
         Some(dir) if !dir.is_empty() => Ok(PathBuf::from(dir)),
@@ -537,15 +553,16 @@ pub fn home_from_env(lookup: impl Fn(&str) -> Option<OsString>) -> Result<PathBu
     }
 }
 
-/// tauri 的 app data 子目录名：与 `tauri.conf.json` 的 `identifier` 一致，
-/// 也就是说这里算出来的位置和 `app.path().app_data_dir()` 是同一个。
+/// tauri's app-data subdirectory name: identical to the `identifier` in `tauri.conf.json`,
+/// meaning the location computed here is the same as `app.path().app_data_dir()`.
 pub const APP_DATA_DIR: &str = "com.hreader.desktop";
 
-/// 壳自己的 home 必须是**应用私有目录**，绝不能是 `$HOME`。
+/// The shell's own home must be an **application-private directory**, never `$HOME`.
 ///
-/// 用 `$HOME` 的后果不是风格问题而是污染用户数据：壳会读到用户自己的 `~/.hreader/daemon.json`、
-/// 把 `$HOME` 当 `--home` 透传给 `hr serve`，于是启动覆写、退出删掉用户那个 daemon 的记录。
-/// 纯函数（只做平台映射），便于对任意 `$HOME` 断言落点。
+/// Using `$HOME` is not a style problem but user-data pollution: the shell would read the user's
+/// own `~/.hreader/daemon.json` and pass `$HOME` through as `--home` to `hr serve`, so startup
+/// would overwrite and shutdown would delete the record of the user's daemon.
+/// A pure function (only does the platform mapping) so tests can assert the landing spot for any `$HOME`.
 pub fn default_home_for(home: &Path) -> PathBuf {
     if cfg!(target_os = "macos") {
         home.join("Library/Application Support").join(APP_DATA_DIR)
@@ -561,11 +578,11 @@ mod tests {
     use super::*;
     use std::fs;
 
-    /// 一档图标数据只可能是 PNG（`PNG\r\n\x1a\n`）或 32bpp DIB（40 字节 `BITMAPINFOHEADER`）。
+    /// One icon slot's data can only be a PNG (`PNG\r\n\x1a\n`) or a 32bpp DIB (40-byte `BITMAPINFOHEADER`).
     const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
     const PNG_IEND: [u8; 8] = [b'I', b'E', b'N', b'D', 0xae, 0x42, 0x60, 0x82];
 
-    /// 假环境：只认给定的那几对，其余一律"没设"（真 `std::env` 在测试里改不得）。
+    /// Fake environment: recognizes only the given pairs, everything else is "unset" (the real `std::env` must not be mutated in tests).
     fn test_lookup(
         pairs: &'static [(&'static str, &'static str)],
     ) -> impl Fn(&str) -> Option<OsString> {
@@ -588,7 +605,7 @@ mod tests {
 
     #[test]
     fn home_from_env_falls_back_to_userprofile() {
-        // Windows 常规只有 USERPROFILE：只读 HOME 的实现在那边等于"没有数据目录"。
+        // On Windows the conventional variable is USERPROFILE: an implementation that only reads HOME means "no data directory" there.
         let env = test_lookup(&[("USERPROFILE", "C:/Users/win")]);
         let home = home_from_env(env).expect("USERPROFILE 应当兜底");
         assert_eq!(home, PathBuf::from("C:/Users/win"));
@@ -597,13 +614,13 @@ mod tests {
 
     #[test]
     fn home_from_env_errors_instead_of_falling_back_to_cwd() {
-        // 回退 "." 会把 daemon.json 写进 cwd（可能是任意仓库），正违背 W7。
+        // Falling back to "." would write daemon.json into the cwd (possibly any repo) — exactly what W7 forbids.
         let error = home_from_env(test_lookup(&[])).expect_err("两个变量都没有时必须失败");
         assert!(error.contains("USERPROFILE"), "错误里要说清差什么：{error}");
     }
 
-    /// 校验一份 ICO：目录项、偏移、payload 结构。
-    /// 抽成函数是为了能被伪造样本反向打靶——判据只有在能红的时候才算判据。
+    /// Validate an ICO: directory entries, offsets, payload structure.
+    /// Factored into a function so forged samples can shoot at it — a criterion only counts as a criterion when it can go red.
     fn assert_valid_ico(bytes: &[u8], expected_sizes: &[(u8, u8)]) {
         assert!(bytes.len() >= 6, "ICO 头不足 6 字节：{}", bytes.len());
         assert_eq!(&bytes[..4], &[0, 0, 1, 0], "ICO 头必须是 00 00 01 00");
@@ -621,8 +638,8 @@ mod tests {
             bytes.len()
         );
 
-        // 每项 16 字节：宽/高/调色板/保留/平面/位深/字节数/偏移；宽或高写 0 表示 256。
-        // 偏移从目录区末尾起、逐档不回头：这样"数据真在文件里"而不是靠 offset+size<=len 的 0+0 恒真。
+        // 16 bytes per entry: width/height/palette/reserved/planes/bit-depth/byte-size/offset; a width or height of 0 means 256.
+        // Offsets start at the end of the directory and never go backwards: this proves "the data really is in the file" rather than letting a 0+0 pair pass `offset+size<=len` trivially.
         let mut previous_end = dir_end;
         for (index, (width, height)) in expected_sizes.iter().enumerate() {
             let entry = &bytes[6 + index * 16..6 + (index + 1) * 16];
@@ -643,7 +660,7 @@ mod tests {
             );
             let payload = &bytes[offset..end];
             if payload.starts_with(&PNG_SIGNATURE) {
-                // PNG 必须以 IHDR 开头：`签名 + IEND` 16 字节伪造首尾都像，中间却没有 IHDR。
+                // A PNG must start with IHDR: a 16-byte `signature + IEND` forgery has both ends right but no IHDR in between.
                 assert_eq!(
                     payload.get(12..16),
                     Some(&b"IHDR"[..]),
@@ -660,7 +677,7 @@ mod tests {
                     payload.len()
                 );
             } else {
-                // 位深从载荷的 `biBitCount` 读，不读目录项里的位域（目录项可以写 32 而载荷是 8bpp）。
+                // Bit depth is read from the payload's `biBitCount`, not the directory entry's bit field (an entry can claim 32 while the payload is 8bpp).
                 assert!(
                     payload.len() >= 40,
                     "第 {index} 档 DIB 至少 40 字节（BITMAPINFOHEADER），实际 {}",
@@ -681,7 +698,7 @@ mod tests {
         }
     }
 
-    /// 造一份假 ICO：每档 (宽, 高, size, offset)，目录后面跟整段 payload。
+    /// Build a fake ICO: each slot is (width, height, size, offset), with one payload block after the directory.
     fn fake_ico(entries: &[(u8, u8, u32, u32)], payload: &[u8]) -> Vec<u8> {
         let mut bytes = vec![0, 0, 1, 0];
         bytes.extend_from_slice(&(entries.len() as u16).to_le_bytes());
@@ -694,7 +711,7 @@ mod tests {
         bytes
     }
 
-    /// 取 panic payload 的文本：`panic!` 的两种形态是 `&str` 与 `String`。
+    /// Extract the text of a panic payload: `panic!` comes in two shapes, `&str` and `String`.
     fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
         payload
             .downcast_ref::<&str>()
@@ -705,7 +722,7 @@ mod tests {
 
     #[test]
     fn bundle_icon_ico_is_a_valid_ico_with_four_sizes() {
-        // Windows 的 tauri-build 直接读 `icons/icon.ico`，本机没有 windows target：这条是唯一守门人。
+        // Windows tauri-build reads `icons/icon.ico` directly and there is no windows target on this machine: this is the only gatekeeper.
         assert_valid_ico(
             include_bytes!("../icons/icon.ico"),
             &[(16, 16), (32, 32), (48, 48), (0, 0)],
@@ -715,7 +732,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "第 0 档没有数据")]
     fn ico_rejects_empty_directory_with_zero_sizes() {
-        // 70 字节空目录：四档宽高都对，但 size/offset 全 0——旧判据靠 `offset+size<=len` 的 0+0 恒真放过它。
+        // A 70-byte empty directory: all four slots have the right width/height, but size/offset are all 0 — the old criterion let it pass via the trivially true `offset+size<=len` of 0+0.
         let bytes = fake_ico(
             &[(16, 16, 0, 0), (32, 32, 0, 0), (48, 48, 0, 0), (0, 0, 0, 0)],
             &[],
@@ -727,7 +744,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "至少 40 字节")]
     fn ico_rejects_dib_without_payload() {
-        // 目录项自洽、位域写着 32bpp，payload 却只有 4 字节 DIB 签名：旧判据读 `entry[6..8]` 照样全过。
+        // The directory entry is self-consistent with a 32bpp bit field, but the payload is only a 4-byte DIB signature: the old criterion read `entry[6..8]` and passed anyway.
         let bytes = fake_ico(&[(16, 16, 4, 22)], &[0x28, 0, 0, 0]);
         assert_eq!(bytes.len(), 26);
         assert_valid_ico(&bytes, &[(16, 16)]);
@@ -736,7 +753,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "必须以 IHDR 开头")]
     fn ico_rejects_png_marker_without_ihdr() {
-        // `PNG 签名 + IEND` 共 16 字节：签名与收尾都对，中间没有 IHDR——"判据吹得比实际贵"的样本。
+        // `PNG signature + IEND` is 16 bytes total: signature and tail are both right, but there is no IHDR in between — a "the criterion overclaims" sample.
         let mut payload = PNG_SIGNATURE.to_vec();
         payload.extend_from_slice(&PNG_IEND);
         let bytes = fake_ico(&[(16, 16, 16, 22)], &payload);
@@ -746,14 +763,14 @@ mod tests {
 
     #[test]
     fn ico_rejects_png_without_iend_tail() {
-        // 签名 8 + 合规 IHDR 块 25 + 假 IDAT 块 16 = 49 字节：IHDR 与长度门槛都过，
-        // 只有"以 IEND 收尾"能拒它——否则那行断言永远红不了，等于没有。
+        // signature 8 + compliant IHDR block 25 + fake IDAT block 16 = 49 bytes: IHDR and the
+        // length threshold both pass; only "ends with IEND" can reject it — otherwise that assertion could never go red, which is as good as absent.
         let mut payload = PNG_SIGNATURE.to_vec();
-        payload.extend_from_slice(&[0, 0, 0, 13]); // IHDR 长度
+        payload.extend_from_slice(&[0, 0, 0, 13]); // IHDR length
         payload.extend_from_slice(b"IHDR");
         payload.extend_from_slice(&[0, 0, 0, 16, 0, 0, 0, 16, 8, 6, 0, 0, 0]); // 16x16 / 8bpp / RGBA
-        payload.extend_from_slice(&[0, 0, 0, 0]); // IHDR CRC 占位：判据不看 CRC
-        payload.extend_from_slice(&[0, 0, 0, 8]); // 假 IDAT 长度
+        payload.extend_from_slice(&[0, 0, 0, 0]); // IHDR CRC placeholder: the criterion does not check CRC
+        payload.extend_from_slice(&[0, 0, 0, 8]); // fake IDAT length
         payload.extend_from_slice(b"IDAT");
         payload.extend_from_slice(&[0x00; 8]);
         assert_eq!(payload.len(), 49, "样本必须过 45 字节门槛");
@@ -772,14 +789,15 @@ mod tests {
 
     #[test]
     fn ico_rejects_png_under_45_bytes() {
-        // 签名 8 + 合法 IHDR 块 25 + IEND 序列 8 = 41 字节：IHDR 与 IEND 两侧都过
-        // （IEND 判据只看 8 字节序列、不看 4 字节长度前缀），只有"至少 45 字节"能拒它。
-        // 45 = 签名 8 + IHDR 块 25 + **完整 IEND 块** 12，所以这条断言判的是块结构完整。
+        // signature 8 + valid IHDR block 25 + IEND sequence 8 = 41 bytes: both the IHDR and IEND
+        // sides pass (the IEND criterion only looks at the 8-byte sequence, not the 4-byte length
+        // prefix); only "at least 45 bytes" can reject it.
+        // 45 = signature 8 + IHDR block 25 + a **complete IEND block** 12, so this assertion judges block-structure completeness.
         let mut payload = PNG_SIGNATURE.to_vec();
-        payload.extend_from_slice(&[0, 0, 0, 13]); // IHDR 长度
+        payload.extend_from_slice(&[0, 0, 0, 13]); // IHDR length
         payload.extend_from_slice(b"IHDR");
         payload.extend_from_slice(&[0, 0, 0, 16, 0, 0, 0, 16, 8, 6, 0, 0, 0]); // 16x16 / 8bpp / RGBA
-        payload.extend_from_slice(&[0, 0, 0, 0]); // IHDR CRC 占位：判据不看 CRC
+        payload.extend_from_slice(&[0, 0, 0, 0]); // IHDR CRC placeholder: the criterion does not check CRC
         payload.extend_from_slice(&PNG_IEND);
         assert_eq!(
             payload.len(),
@@ -888,8 +906,8 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
-    /// `clear_other_workspace_daemon` 的探针/击杀注入版：daemon.json 里的 pid 可能
-    /// 已经被 OS 复用——只有 `/healthz` 仍由这个 pid 应答才允许 SIGTERM，否则只清记录。
+    /// The probe/kill-injected version of `clear_other_workspace_daemon`: the pid in daemon.json
+    /// may already be reused by the OS — only when `/healthz` is still answered by that pid is SIGTERM allowed; otherwise only the record is cleared.
     #[test]
     fn clearing_a_foreign_workspace_daemon_verifies_pid_before_killing() {
         use crate::spawn_decision::Probe;
@@ -928,7 +946,7 @@ mod tests {
             move |pid: u32| killed.borrow_mut().push(pid)
         };
 
-        // pid 42 被别的进程复用（healthz 应答的是 7）：不许杀，只清掉残留文件。
+        // pid 42 was reused by another process (healthz answers 7): do not kill, only clear the stale file.
         clear_other_workspace_daemon_with(
             &home,
             Path::new("/new-ws"),
@@ -938,7 +956,7 @@ mod tests {
         assert_eq!(*killed.borrow(), Vec::<u32>::new(), "pid 复用时不许误杀");
         assert!(!file.exists(), "残留记录仍应清除");
 
-        // healthz 完全不应答（pid 42 死活未知）：同样只清文件不杀进程。
+        // healthz does not answer at all (pid 42's fate unknown): again only clear the file, do not kill the process.
         fs::write(
             &file,
             "{\"port\":8123,\"token\":\"t\",\"pid\":42,\"workspace\":\"/old-ws\"}",
@@ -957,7 +975,7 @@ mod tests {
         );
         assert!(!file.exists());
 
-        // healthz 确认还是 42 号 daemon：这才是"我记录的那个 daemon"，可以停。
+        // healthz confirms it is still daemon #42: this is "the daemon I recorded" and may be stopped.
         fs::write(
             &file,
             "{\"port\":8123,\"token\":\"t\",\"pid\":42,\"workspace\":\"/old-ws\"}",
@@ -971,7 +989,7 @@ mod tests {
         );
         assert_eq!(*killed.borrow(), vec![42], "确认是本 daemon 才允许收尸");
 
-        // 同一个工作区的 daemon 不能动。
+        // A daemon belonging to the same workspace must not be touched.
         fs::write(
             &file,
             "{\"port\":8123,\"token\":\"t\",\"pid\":42,\"workspace\":\"/new-ws\"}",
@@ -998,7 +1016,7 @@ mod tests {
             port: None,
             hold: None,
         };
-        // PATH 里没有任何 hr：显式指定缺失会报错，未指定时必须落到内置资源。
+        // No hr anywhere in PATH: an explicit-but-missing path errors, while unspecified must land on the bundled resource.
         let located = locate_cli_with(&options, None, Some("/definitely/no/hr/here"));
         let cli = located.expect("PATH 找不到时应回退到内置 CLI");
         assert!(cli.is_file(), "{cli:?} 必须真的存在");

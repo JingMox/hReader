@@ -1,4 +1,4 @@
-// 工作台启动装配、文档交互事件、跨源鉴权恢复与上下文同步。
+// Workbench startup wiring, document interaction events, cross-origin auth recovery, and context sync.
 const hrd = window.__hrd;
 
 function checkUnauthorizedRecovery() {

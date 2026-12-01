@@ -1,4 +1,4 @@
-// 浮动菜单、块级左侧操作条（Gutter）与通用模态框容器。
+// Floating menus, the block-level left action rail (Gutter), and the generic modal container.
 const hrd = window.__hrd;
 
 function closeFloatMenu() {

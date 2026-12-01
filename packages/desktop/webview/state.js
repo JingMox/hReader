@@ -1,4 +1,4 @@
-// 桌面工作台共享状态、持久化偏好、网络请求与原生桥接。
+// Desktop workbench shared state, persisted preferences, network requests, and the native bridge.
 const hrd = window.__hrd;
 
 const PREFS_KEY = "hr_desktop_prefs_v3";
@@ -205,7 +205,7 @@ function bridgeNavigate(path) {
     removeStorage(window.sessionStorage, "hrd_sidebar_tab");
     removeStorage(window.sessionStorage, "hrd_auto_outline");
   }
-  // 壳只认回带会话令牌的桥导航：文档/外部页伪造不了这些原生动作。
+  // The shell only honors bridge navigations carrying the session token: documents/foreign pages cannot forge these native actions.
   const token = encodeURIComponent((hrd.state.ctx && hrd.state.ctx.bridgeToken) || "");
   const sep = path.indexOf("?") >= 0 ? "&" : "?";
   window.location.href = "http://hr-desktop.local" + path + sep + "t=" + token;

@@ -1,7 +1,8 @@
-//! `daemon.json` 的三态读取：可用 / 无文件 / 存在但坏。
+//! Three-state reading of `daemon.json`: usable / absent / present-but-bad.
 //!
-//! 三态不能压成 `Option`：坏文件与"没有文件"要给出不同处置——把坏文件当成"没 daemon"就会
-//! 静默再拉起一个，而残留文件仍挡着下一次启动，用户看到的是"看起来正常但永远复用不到"。
+//! The three states cannot be collapsed into `Option`: a bad file and "no file" need different
+//! handling — treating a bad file as "no daemon" would silently spawn another one while the stale
+//! file still blocks the next launch, and what the user sees is "looks fine but never reuses".
 
 use std::fmt;
 use std::fs;
@@ -11,7 +12,7 @@ use std::path::{Path, PathBuf};
 use serde::de::IgnoredAny;
 use serde::Deserialize;
 
-/// core 的落盘位置：`<home>/.hreader/daemon.json`（`packages/core/src/server/daemon.ts`）。
+/// Where core persists it: `<home>/.hreader/daemon.json` (`packages/core/src/server/daemon.ts`).
 pub const STORE_DIR: &str = ".hreader";
 pub const DAEMON_FILE: &str = "daemon.json";
 
@@ -29,7 +30,7 @@ pub enum DaemonState {
     Present(DaemonInfo),
 }
 
-/// 坏的 `daemon.json`：只带路径与"哪一类原因"，绝不带字段值（`token` 不许进任何文案）。
+/// A bad `daemon.json`: carries only the path and the kind of reason — never field values (`token` must not enter any message).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BadDaemonFile {
     path: PathBuf,
@@ -55,7 +56,7 @@ impl fmt::Display for BadDaemonFile {
 
 impl std::error::Error for BadDaemonFile {}
 
-/// 字段级宽松反序列化：值不合类型时吞掉原值，避免 serde 错误文本把敏感字段值（如 `token`）带进报错。
+/// Field-level lenient deserialization: a value of the wrong type is swallowed, so serde error text cannot carry sensitive field values (like `token`) into a report.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Field<T> {
@@ -81,7 +82,7 @@ struct RawDaemonFile {
     workspace: Option<Field<String>>,
 }
 
-/// `daemon.json` 是几十字段以内的小信封；合法文件远比这个小。
+/// `daemon.json` is a small envelope of a few dozen fields at most; a legitimate file is far smaller than this.
 const MAX_DAEMON_FILE_BYTES: u64 = 64 * 1024;
 
 pub fn daemon_file_in(home: &Path) -> PathBuf {
@@ -196,7 +197,7 @@ mod tests {
     fn missing_field_field_keys_and_values_not_leaked() {
         let error = read_daemon(&fixture("field-missing.json")).expect_err("缺字段必须报错");
         assert!(error.to_string().contains("port 不可用"));
-        // 值是 "8123" 字符串：报错文案只允许出现字段名，不许出现任何字段值。
+        // The value is the string "8123": error text may only contain field names, never any field value.
         let error = read_daemon(&fixture("port-string.json")).expect_err("字符串端口必须报错");
         assert!(!error.to_string().contains("8123"));
         assert!(!error.to_string().contains("token"));
@@ -214,8 +215,8 @@ mod tests {
         assert!(error.to_string().contains("顶层不是对象"));
     }
 
-    /// daemon.json 是有界信封（几十个字段以内、几百字节），读到超出上限的文件直接判坏，
-    /// 不许为一份不可能合法的输入付出无界内存。
+    /// daemon.json is a bounded envelope (a few dozen fields, a few hundred bytes); a file over
+    /// the limit is judged bad outright — unbounded memory must not be spent on input that cannot be legal.
     #[test]
     fn oversized_daemon_file_is_rejected_not_slurped() {
         let dir = std::env::temp_dir().join(format!("hr-daemon-big-{}", std::process::id()));
@@ -232,7 +233,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// 非 UTF-8 内容判坏而不是 panic。
+    /// Non-UTF-8 content is judged bad rather than panicking.
     #[test]
     fn non_utf8_daemon_file_is_bad() {
         let dir = std::env::temp_dir().join(format!("hr-daemon-utf8-{}", std::process::id()));

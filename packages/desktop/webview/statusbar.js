@@ -1,4 +1,4 @@
-// 底部悬停状态栏、外观/导出/统计弹出菜单与导出命令分发。
+// Bottom hover status bar, the appearance/export/stats pop-up menus, and export command dispatch.
 const hrd = window.__hrd;
 
 function runExportAction(kind) {

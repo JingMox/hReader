@@ -1,6 +1,6 @@
-// 沉浸模式的壳层行为：唯一真相源是 #hr-root[data-hr-immersive]；壳把它镜像成
-// body[data-hrd-immersive]（workbench.css 收掉 !important 定位的桌面装饰），
-// 菜单动作与底栏按钮走同一个 app 出口，不允许第二条状态机。
+// Shell-side behavior of immersive mode: the single source of truth is #hr-root[data-hr-immersive];
+// the shell mirrors it as body[data-hrd-immersive] (workbench.css removes the !important-positioned
+// desktop chrome). Menu actions and the bottom-bar button share one app exit — no second state machine.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -20,8 +20,8 @@ function root(s: Sandbox) {
   return mustGet(s.document, "#hr-root");
 }
 
-describe("沉浸模式 · 镜像", () => {
-  it("bootstrap 接线后翻转 data-hr-immersive 会同步 body[data-hrd-immersive]", async () => {
+describe("immersive mode · mirroring", () => {
+  it("toggling data-hr-immersive after bootstrap syncs body[data-hrd-immersive]", async () => {
     const s = createSandbox();
     expect(s.document.body.hasAttribute("data-hrd-immersive")).toBe(false);
 
@@ -35,7 +35,7 @@ describe("沉浸模式 · 镜像", () => {
     s.dispose();
   });
 
-  it("wireImmersiveSync 幂等：重复调用不重复挂观察器", async () => {
+  it("wireImmersiveSync is idempotent: repeated calls do not attach extra observers", async () => {
     const s = createSandbox();
     s.hrd.wireImmersiveSync();
     s.hrd.wireImmersiveSync();
@@ -45,7 +45,7 @@ describe("沉浸模式 · 镜像", () => {
     s.dispose();
   });
 
-  it("没有 #hr-root 的页面直接返回，不抛异常", () => {
+  it("returns early without throwing on a page lacking #hr-root", () => {
     const s = createSandbox({ html: "<div>空壳页</div>", bootstrap: false });
     s.hrd.wireImmersiveSync();
     expect(s.document.body.hasAttribute("data-hrd-immersive")).toBe(false);
@@ -53,8 +53,8 @@ describe("沉浸模式 · 镜像", () => {
   });
 });
 
-describe("沉浸模式 · 出口", () => {
-  it("toggleImmersive 点击 app 的底栏按钮（同一条 intent 链）", () => {
+describe("immersive mode · exit", () => {
+  it("toggleImmersive clicks the app's bottom-bar button (same intent chain)", () => {
     const s = createSandbox();
     const btn = mustGet(s.document, "#hr-immersive-btn");
     let clicks = 0;
@@ -68,7 +68,7 @@ describe("沉浸模式 · 出口", () => {
     s.dispose();
   });
 
-  it("按钮缺席且未在沉浸态时给出可读提示而不是静默失败", () => {
+  it("with the button absent and not immersive, shows a readable toast instead of failing silently", () => {
     const s = createSandbox();
     mustGet(s.document, "#hr-immersive-btn").remove();
     const toast = vi.spyOn(s.hrd, "showToast");
@@ -78,7 +78,7 @@ describe("沉浸模式 · 出口", () => {
     s.dispose();
   });
 
-  it("原生菜单动作经 __hrMenuAction 汇聚到同一个出口", () => {
+  it("native menu actions converge through __hrMenuAction to the same exit", () => {
     const s = createSandbox();
     const spy = vi.spyOn(s.hrd, "toggleImmersive");
     s.window.__hrMenuAction?.("toggle-immersive");
@@ -87,8 +87,8 @@ describe("沉浸模式 · 出口", () => {
   });
 });
 
-describe("沉浸模式 · CSS 闸门", () => {
-  it("workbench.css 里有针对 body[data-hrd-immersive] 的隐藏规则", () => {
+describe("immersive mode · CSS gate", () => {
+  it("workbench.css contains hide rules for body[data-hrd-immersive]", () => {
     for (const sel of [
       "body[data-hrd-immersive] #hr-statusbar",
       "body[data-hrd-immersive] #hr-library",
@@ -99,9 +99,9 @@ describe("沉浸模式 · CSS 闸门", () => {
     ]) {
       expect(WORKBENCH_CSS, `缺隐藏规则 ${sel}`).toContain(sel);
     }
-    // 底栏是 fixed+flex !important：光藏了不够，还得压掉它的定位才算真正消失。
+    // The bottom bar is fixed+flex !important: hiding alone is not enough — its positioning must be overridden to truly disappear.
     expect(WORKBENCH_CSS).toMatch(/body\[data-hrd-immersive\][^{]*\{[^}]*display: none !important/);
-    // 三栏 grid 同样带 !important：两列必须塌成 0，只藏元素会留白条。
+    // The three-pane grid is also !important: the two side columns must collapse to 0 — merely hiding elements leaves white strips.
     expect(WORKBENCH_CSS).toContain("grid-template-columns: 0px minmax(0, 1fr) 0px !important");
   });
 });

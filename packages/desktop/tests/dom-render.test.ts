@@ -1,12 +1,13 @@
-// 渲染层的注入安全与状态渲染：文件树/空状态/主题选项全部走 escapeHtmlText；
-// docError 必须只挡当前文档，不得把攻击面带进 innerHTML。
+// Injection safety and state rendering in the render layer: file tree / empty state / theme
+// options all go through escapeHtmlText; docError must block only the current document and
+// must not let an attack surface reach innerHTML.
 import { describe, expect, it, vi } from "vitest";
 import type { HTMLElement } from "happy-dom";
 
 import { createSandbox, mustGet } from "./harness.ts";
 
-describe("文件树渲染", () => {
-  it("文件名里的 HTML 被转义，不变成真节点", () => {
+describe("file tree rendering", () => {
+  it("escapes HTML inside file names instead of creating real nodes", () => {
     const s = createSandbox({
       ctx: {
         docId: "ok.html",
@@ -20,7 +21,7 @@ describe("文件树渲染", () => {
     s.dispose();
   });
 
-  it("目录嵌套 + 展开记忆 + 过滤", () => {
+  it("nested directories + expand memory + filter", () => {
     const s = createSandbox({
       ctx: {
         files: ["a/x.html", "a/deep/y.html", "b/z.html"],
@@ -50,17 +51,17 @@ describe("文件树渲染", () => {
     });
     s.hrd.renderFilesPanel("");
     const panel = mustGet(s.document, "#hr-files-panel");
-    // 未展开时子目录内容折叠但仍渲染。
+    // Collapsed subdirectories are folded but still rendered.
     expect(panel.querySelectorAll("[data-hrd-dir]").length).toBe(3);
     expect(panel.querySelectorAll("[data-hrd-file]").length).toBe(3);
-    // 过滤命中文件名：无关目录整棵消失。
+    // The filter hits a file name: unrelated directories vanish as a whole.
     s.hrd.renderFilesPanel("z.h");
     expect(panel.querySelectorAll("[data-hrd-file]").length).toBe(1);
     expect(panel.querySelector('[data-hrd-file="b/z.html"]')).not.toBeNull();
     s.dispose();
   });
 
-  it("当前文档所在目录被自动展开并持久化", () => {
+  it("auto-expands and persists the directory containing the current document", () => {
     const s = createSandbox({
       ctx: { docId: "a/deep/y.html", files: ["a/deep/y.html"] },
     });
@@ -74,8 +75,8 @@ describe("文件树渲染", () => {
   });
 });
 
-describe("空状态与 docError", () => {
-  it("docError 渲染错误标题与原因，且全部转义", () => {
+describe("empty state and docError", () => {
+  it("docError renders the error title and reason, all escaped", () => {
     const s = createSandbox({
       ctx: {
         docId: "",
@@ -93,7 +94,7 @@ describe("空状态与 docError", () => {
     s.dispose();
   });
 
-  it("docError 有重试按钮：点击回发 /open?doc= 桥导航", () => {
+  it("docError offers a retry button: clicking sends an /open?doc= bridge navigation", () => {
     const s = createSandbox({
       ctx: {
         docId: "",
@@ -107,7 +108,7 @@ describe("空状态与 docError", () => {
     s.dispose();
   });
 
-  it("无 docError 的空态不给重试按钮", () => {
+  it("empty state without docError has no retry button", () => {
     const s = createSandbox({ ctx: { docId: "" } });
     expect(s.document.querySelector("#hrd-empty-retry")).toBeNull();
     expect(s.document.querySelector("#hrd-empty-new")).not.toBeNull();
@@ -115,8 +116,8 @@ describe("空状态与 docError", () => {
   });
 });
 
-describe("主题选项与解析", () => {
-  it("buildUiThemeOptionsHtml 转义自定义主题名与 id", () => {
+describe("theme options and resolution", () => {
+  it("buildUiThemeOptionsHtml escapes custom theme names and ids", () => {
     const s = createSandbox({
       ctx: {
         customThemes: [
@@ -137,7 +138,7 @@ describe("主题选项与解析", () => {
     s.dispose();
   });
 
-  it("prefs.uiTheme 指向不存在的主题时回落 light", () => {
+  it("prefs.uiTheme pointing at a missing theme falls back to light", () => {
     const s = createSandbox({
       beforeLoad: (win) => {
         win.localStorage.setItem("hr_desktop_prefs_v3", JSON.stringify({ uiTheme: "ghost" }));
@@ -149,7 +150,7 @@ describe("主题选项与解析", () => {
     s.dispose();
   });
 
-  it("合法自定义主题应用 vars + css 到专属 style 元素", () => {
+  it("a valid custom theme applies vars + css into its own style element", () => {
     const s = createSandbox({
       beforeLoad: (win) => {
         win.localStorage.setItem("hr_desktop_prefs_v3", JSON.stringify({ uiTheme: "nord" }));
@@ -175,8 +176,8 @@ describe("主题选项与解析", () => {
   });
 });
 
-describe("标题面包屑与导出分发", () => {
-  it("updateDocBadge 转义 docId 里的 HTML", () => {
+describe("title breadcrumb and export dispatch", () => {
+  it("updateDocBadge escapes HTML inside the docId", () => {
     const s = createSandbox({
       ctx: { docId: "a/<img src=x onerror=alert(1)>.html" },
     });
@@ -187,7 +188,7 @@ describe("标题面包屑与导出分发", () => {
     s.dispose();
   });
 
-  it("runExportAction：print 调 window.print，reveal/export 走桥导航", () => {
+  it("runExportAction: print calls window.print; reveal/export go through bridge navigation", () => {
     const s = createSandbox({ ctx: { bridgeToken: "z", docId: "d.html" } });
     s.hrd.runExportAction("print");
     expect(s.print).toHaveBeenCalled();
@@ -198,7 +199,7 @@ describe("标题面包屑与导出分发", () => {
     s.dispose();
   });
 
-  it("空文档模式下 runExportAction 只放行 reveal", () => {
+  it("in empty-document mode runExportAction only lets reveal through", () => {
     const s = createSandbox({ ctx: { docId: "", bridgeToken: "z" } });
     s.hrd.showToast = vi.fn();
     s.hrd.runExportAction("pdf");

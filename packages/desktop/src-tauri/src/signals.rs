@@ -1,17 +1,21 @@
-//! SIGTERM/SIGINT → 优雅收尾。壳被杀时 daemon 也必须有归宿，否则端口被一个没人管的进程永远占着
-//! （`Child` 的 Drop 不会替你 kill）。
+//! SIGTERM/SIGINT → graceful shutdown. When the shell is killed the daemon must also have a fate,
+//! or the port stays held forever by an unmanaged process (`Child`'s Drop does not kill for you).
 //!
-//! 平台：Unix 使用 `signal-hook` 的安全高层 `flag::register` 接口写入原子标志，真正的收尾交给后台线程；
-//! Windows 没有这套机制，走空桩并依赖 `hr serve --exit-with-parent` 的父进程看门狗兜底。
+//! Platform: on Unix the safe high-level `flag::register` interface of `signal-hook` writes an
+//! atomic flag, and the real shutdown runs on a background thread; Windows has no such mechanism,
+//! so a no-op stub is used and `hr serve --exit-with-parent`'s parent watchdog is the fallback.
 
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
-/// `watch()` 的产物，也是 `connect_with` 的实参：没有它就调不通连 daemon 的那一步。
+/// The product of `watch()`, also the argument to `connect_with`: without it the daemon-connecting
+/// step cannot be called.
 ///
-/// 为什么做成类型而不是靠测试：`watch()` 必须早于 `connect()`——`connect` 里有"已 spawn、还没 own"
-/// 的窗口（最长 `READY_TIMEOUT`），那段时间要收尸。把顺序写成类型后，"先 connect 后 watch"直接编译不过。
-/// 字段私有：只有本模块的 `watch()`/`watch_with()` 造得出来，外部拿不到一个可伪造的 token。
+/// Why a type instead of relying on tests: `watch()` must come before `connect()` — `connect`
+/// contains the "spawned but not yet owned" window (up to `READY_TIMEOUT`) during which reaping
+/// is needed. Once the ordering is a type, "connect before watch" simply does not compile.
+/// The field is private: only this module's `watch()`/`watch_with()` can construct one, so no
+/// forgeable token exists outside.
 pub struct SignalSubscription {
     installed: bool,
 }
@@ -21,13 +25,13 @@ impl SignalSubscription {
         Self { installed }
     }
 
-    /// 装没装上要能被断言：`--hold` 的验证不能只靠"应该装上了"。
+    /// Whether it installed must be assertable: `--hold` verification cannot rest on "should have installed".
     pub fn installed(&self) -> bool {
         self.installed
     }
 }
 
-/// 平台注册器：把"信号 → 原子标志"交给操作系统；`Err` 表示这次没装上（调用方回滚并告警）。
+/// Platform registrar: hands "signal → atomic flag" to the OS; `Err` means it did not install this time (caller rolls back and warns).
 pub type Registrar = dyn Fn(i32, Arc<AtomicBool>) -> Result<(), String>;
 
 #[cfg(unix)]
@@ -38,8 +42,8 @@ mod platform {
 
     use signal_hook::consts::signal::{SIGINT, SIGTERM};
 
-    /// 信号收尾的全部可变状态。生产代码用 `GLOBAL` 单例；测试各自造一份独占夹具，
-    /// 于是用例之间不再共享状态，也不需要跑完再重置。
+    /// All mutable state of signal shutdown. Production uses the `GLOBAL` singleton; tests each
+    /// build a private fixture, so cases share no state and need no reset afterwards.
     pub(super) struct Hub {
         stopped: Arc<AtomicBool>,
         watched: AtomicBool,
@@ -61,13 +65,14 @@ mod platform {
             self.stopped.load(Ordering::Relaxed)
         }
 
-        /// 幂等：`run()` 与 `window::run()` 都会调，重复注册只会装一次。
+        /// Idempotent: both `run()` and `window::run()` call it, and repeated registration only installs once.
         pub fn watch(&self) -> super::SignalSubscription {
             match self.watch_with(&register) {
                 Ok(subscription) => subscription,
                 Err(reason) => {
-                    // 不阻断启动：没有信号收尾时，退出兜底还有 `--exit-with-parent` 的父进程看门狗。
-                    // 只喊一次：失败已经记在 `failed` 上，每个调用点再喊一遍只会把日志刷成噪音。
+                    // Do not block startup: without signal shutdown, the exit fallback is the
+                    // `--exit-with-parent` parent watchdog.
+                    // Warn only once: the failure is already recorded in `failed`; shouting again at every call site only turns the log into noise.
                     if !self.announced.swap(true, Ordering::SeqCst) {
                         eprintln!(
                             "装不上信号处理器（{reason}）：退出收尾交给 --exit-with-parent 看门狗"
@@ -78,8 +83,9 @@ mod platform {
             }
         }
 
-        /// 装了哪些、装没装上都要能说清楚：注册失败必须回滚，且不再重试——
-        /// 回滚 + 重试会让每个调用点各失败一次、各告警一次，而注册器那边并没有"再试就好"的理由。
+        /// What was registered and whether it took must both be accountable: a registration
+        /// failure must roll back and is never retried — rollback + retry would make every call
+        /// site fail once and warn once each, while the registrar has no reason why "one more try" would help.
         pub fn watch_with(
             &self,
             registrar: &super::Registrar,
@@ -107,7 +113,7 @@ mod platform {
         }
     }
 
-    /// 生产单例：真的接操作系统信号的那一份。
+    /// The production singleton: the one that really hooks OS signals.
     pub(super) static GLOBAL: LazyLock<Hub> = LazyLock::new(Hub::new);
 
     const POLL: Duration = Duration::from_millis(50);
@@ -130,7 +136,7 @@ mod platform {
         GLOBAL.watch_with(registrar)
     }
 
-    /// 收到信号后调一次 `on_stop`（在普通线程里跑，所以可以安全地碰 tauri 事件循环）。
+    /// Call `on_stop` once when a signal arrives (runs on a normal thread, so it may safely touch the tauri event loop).
     pub fn on_stop(on_stop: impl FnOnce() + Send + 'static) {
         std::thread::spawn(move || {
             while !stopped() {
@@ -140,9 +146,9 @@ mod platform {
         });
     }
 
-    /// 无窗口模式（`--hold`）：等到信号或超时，返回后调用方的 `Drop` 会收尸。
+    /// Windowless mode (`--hold`): wait for a signal or the timeout; after returning, the caller's `Drop` reaps.
     pub fn wait_or_timeout(timeout: Duration) {
-        // options 层已把 --hold 卡在 86400s；这里 checked_add 兜底，溢出按"立即超时"收口而不是 panic。
+        // The options layer already caps --hold at 86400s; checked_add is the fallback here — an overflow closes as "immediate timeout" instead of panicking.
         let deadline = std::time::Instant::now()
             .checked_add(timeout)
             .unwrap_or_else(std::time::Instant::now);
@@ -152,12 +158,12 @@ mod platform {
     }
 }
 
-/// Windows：没有可移植的 SIGTERM 收尾，一律空操作。调用点不需要 `cfg`（签名与 Unix 版一致）。
+/// Windows: no portable SIGTERM shutdown exists — all no-ops. Call sites need no `cfg` (signatures match the Unix version).
 #[cfg(not(unix))]
 mod platform {
     use std::time::Duration;
 
-    /// Windows 上没有信号状态；这个类型只为让测试与 Unix 版共用一套"每用例独占夹具"的写法。
+    /// There is no signal state on Windows; this type only exists so tests share the "private fixture per case" pattern with the Unix version.
     pub(super) struct Hub;
 
     impl Hub {
@@ -203,7 +209,7 @@ mod platform {
 
     pub fn on_stop(_on_stop: impl FnOnce() + Send + 'static) {}
 
-    /// 只能等超时：Windows 上 `--hold` 的提前退出不存在。
+    /// Only the timeout can be awaited: an early exit for `--hold` does not exist on Windows.
     pub fn wait_or_timeout(timeout: Duration) {
         std::thread::sleep(timeout);
     }

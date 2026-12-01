@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 为 Tauri 打包准备内置静态资源：独立 CLI (`cli.mjs` + `styles/`) 与前端 (`app/dist/`)。
+// Prepare the bundled static resources for Tauri packaging: the standalone CLI (`cli.mjs` + `styles/`) and the frontend (`app/dist/`).
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";

@@ -1,4 +1,4 @@
-// HTML 源码视图、单块 HTML 弹窗、字数与批注角标统计、批注交互增强。
+// HTML source view, single-block HTML popup, word count and annotation badge stats, and annotation interaction enhancements.
 const hrd = window.__hrd;
 
 function renderSourceCardHtml(el) {

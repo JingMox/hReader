@@ -1,4 +1,4 @@
-// 左侧工作区文件树渲染、目录展开状态持久化与大纲过滤。
+// Left workspace file-tree rendering, directory expand-state persistence, and outline filtering.
 const hrd = window.__hrd;
 
 const THUMB_PAGE_SIZE = 1000;

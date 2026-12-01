@@ -1,4 +1,4 @@
-// 原生菜单动作分发与捕获阶段快捷键处理。
+// Native menu action dispatch and capture-phase shortcut handling.
 const hrd = window.__hrd;
 
 const MENU_ACTIONS = {

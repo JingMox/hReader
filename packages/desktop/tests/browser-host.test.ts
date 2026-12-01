@@ -48,7 +48,7 @@ describe("settings modal · browser extension section", () => {
     s.dispose();
   });
 
-  it("maps installed-without-launcher to 需要修复 and an unregistered workspace", () => {
+  it("maps installed-without-launcher to the needs-repair state and an unregistered workspace", () => {
     const s = createSandbox();
     s.hrd.openSettingsModal();
     pushStatus(s, {

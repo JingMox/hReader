@@ -1,4 +1,4 @@
-//! `--open <file>` / LaunchServices 传入的文档路径 → 动作（纯函数，不碰文件系统）。
+//! `--open <file>` / the document path handed over by LaunchServices → action (pure functions, never touches the filesystem).
 
 use std::path::{Component, Path, PathBuf};
 
@@ -8,9 +8,9 @@ const HTML_EXTENSIONS: [&str; 2] = ["html", "htm"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
-    /// `doc_id` 是 workspace 相对路径，直接交给 `hr serve <file>`。
+    /// `doc_id` is a workspace-relative path, handed straight to `hr serve <file>`.
     OpenDocument { doc_id: String },
-    /// 没有文档参数：不报错，就起空窗口。
+    /// No document argument: no error — just open an empty window.
     NoAction,
 }
 
@@ -21,7 +21,7 @@ pub enum OpenArgError {
     NotHtmlDocument { path: String },
 }
 
-/// 先看 `--open <path>`，再看第一个真正的位置参数（Finder 双击时 argv 就是那个路径）。
+/// Look at `--open <path>` first, then the first real positional argument (on a Finder double-click argv carries exactly that path).
 fn document_argument(argv: &[String]) -> Result<Option<&str>, OpenArgError> {
     if let Some(index) = argv.iter().position(|token| token == "--open") {
         return argv
@@ -60,7 +60,7 @@ fn doc_id_of(raw: &str, workspace: &Path) -> Result<String, OpenArgError> {
     };
     let absolute = absolutize(raw, workspace);
     let relative = absolute.strip_prefix(workspace).map_err(|_| outside())?;
-    // 工作区在文件系统根时 strip_prefix 对残留的 `..` 段也放行，这里兜底。
+    // When the workspace is the filesystem root, strip_prefix also lets residual `..` segments through — this is the backstop.
     if relative
         .components()
         .any(|component| matches!(component, Component::ParentDir))
@@ -216,8 +216,8 @@ mod tests {
         );
     }
 
-    /// 工作区在文件系统根时，`strip_prefix("/")` 对 `/../x.html` 也成功——残留的 `..`
-    /// 段会让 doc_id 越过工作区上界。残留的 ParentDir 一律按越界处理。
+    /// When the workspace is the filesystem root, `strip_prefix("/")` also succeeds on `/../x.html` —
+    /// a residual `..` segment would let doc_id escape the workspace boundary. Any residual ParentDir is treated as an escape.
     #[test]
     fn residual_parent_segments_at_root_workspace_are_rejected() {
         let root = Path::new("/");

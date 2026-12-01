@@ -1,4 +1,4 @@
-//! 注入 Webview 的工作台上下文序列化与脚本拼接。
+//! Serialization of the workbench context injected into the Webview, plus script assembly.
 
 use serde::Serialize;
 
@@ -7,7 +7,7 @@ use super::tree::TreeNode;
 
 const WORKBENCH_CSS: &str = include_str!("../../../webview/workbench.css");
 
-// 拼接顺序是确定性的：基础状态与常量先行，随后按依赖顺序注册各功能模块，最后装配入口与快捷键。
+// The assembly order is deterministic: base state and constants first, then feature modules in dependency order, and finally the entry point and shortcuts.
 const WORKBENCH_JS_MODULES: &[&str] = &[
     include_str!("../../../webview/state.js"),
     include_str!("../../../webview/components.js"),
@@ -25,8 +25,8 @@ const WORKBENCH_JS_MODULES: &[&str] = &[
     include_str!("../../../webview/bootstrap.js"),
 ];
 
-/// 单份文档打开失败：只挡这一份，文件树照常可用。
-/// `hr serve` 起不来的原因由 core/CLI 决定（分类、拒绝码），壳只做搬运。
+/// A single document failing to open: only that document is blocked, the file tree still works.
+/// Why `hr serve` cannot come up is decided by core/CLI (classification, rejection code); the shell only carries it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DocError {
@@ -34,7 +34,7 @@ pub struct DocError {
     pub message: String,
 }
 
-/// 注入前端的工作台上下文（通过 `initialization_script` 与 `on_page_load` 同步到 `window.__HR_DESKTOP_CTX__`）。
+/// The workbench context injected into the frontend (synced to `window.__HR_DESKTOP_CTX__` via `initialization_script` and `on_page_load`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkbenchContext {
@@ -44,37 +44,40 @@ pub struct WorkbenchContext {
     pub tree: Vec<TreeNode>,
     pub custom_themes: Vec<CustomTheme>,
     pub is_macos: bool,
-    /// `Some` 时当前没有打开成功的文档：前端在正文区渲染"这份文档打不开"。
+    /// When `Some`, no document is currently open: the frontend renders "this document cannot be opened" in the body area.
     pub doc_error: Option<DocError>,
     /// Default template id from settings: `None` = new documents use the blank path.
     pub default_template: Option<String>,
-    /// 原生桥导航（`hr-desktop.local`）的会话令牌：页面 JS 必须回带它壳才认账。
-    /// **只经 `sync_payload_js` 投递**（`win.eval` 只跑主 frame）；`init_script`
-    /// 里该字段恒为空串——见那里的注释。
+    /// Session token for native bridge navigations (`hr-desktop.local`): page JS must echo it back before the shell honors it.
+    /// **Only delivered via `sync_payload_js`** (`win.eval` only runs in the main frame); in `init_script`
+    /// this field is always the empty string — see the comment there.
     pub bridge_token: String,
 }
 
 fn serialize_context(ctx: &WorkbenchContext) -> String {
-    // payload 会原样落进 HTML 的 <script> 槽位：主题名、docError 文案、文件名都可控，
-    // 里面的 `</script>` 会提前终止初始化脚本变成注入。JSON 字符串里 `\/` 与 `/` 等价。
+    // The payload lands verbatim in the HTML <script> slot: theme names, docError text and file
+    // names are all attacker-controllable, and a `</script>` inside would terminate the init script
+    // early — an injection. In JSON strings `\/` and `/` are equivalent.
     serde_json::to_string(ctx)
         .expect("WorkbenchContext 序列化不应失败")
         .replace("</", "<\\/")
 }
 
-/// 序列化实时工作台上下文，用于在 `on_page_load` 时刷新前端文档与工作区状态。
+/// Serialize the live workbench context, used to refresh frontend document and workspace state on `on_page_load`.
 pub fn sync_payload_js(ctx: &WorkbenchContext) -> String {
     let payload = serialize_context(ctx);
     format!("window.__hrDesktopSync && window.__hrDesktopSync({payload});")
 }
 
-/// 生成注入到 Webview 窗口的完整初始化脚本。
+/// Build the complete initialization script injected into the Webview window.
 ///
-/// **桥令牌绝不进 init 脚本**：`initialization_script` 在 WebView2（Windows）会注入
-/// 所有 frame——外来文档的沙箱 iframe 也在其列（wry `for_main_frame_only` 在 Windows
-/// 无效）。拿到令牌的外来页面就能伪造 `hr-desktop.local/bridge?t=…` 触发原生动作。
-/// 这里把令牌置空，真值只经 `sync_payload_js` 投递（`win.eval` 只跑主 frame）。
-/// macOS 上 WKUserScript 本就 for_main_frame_only，此举是跨平台一致的最小权限。
+/// **The bridge token never goes into the init script**: `initialization_script` on WebView2
+/// (Windows) injects into all frames — including the sandboxed iframe of a foreign document (wry's
+/// `for_main_frame_only` is ineffective on Windows). A foreign page holding the token could forge
+/// `hr-desktop.local/bridge?t=…` and trigger native actions.
+/// So the token is blanked here; the real value only travels via `sync_payload_js` (`win.eval`
+/// only runs in the main frame).
+/// On macOS WKUserScript is already for_main_frame_only — this is least-privilege made consistent across platforms.
 pub fn init_script(ctx: &WorkbenchContext) -> String {
     let mut sanitized = ctx.clone();
     sanitized.bridge_token = String::new();
@@ -164,9 +167,10 @@ mod tests {
         assert!(sync_payload_js(&ctx).contains("window.__hrDesktopSync"));
     }
 
-    /// 注入脚本被原样塞进 HTML 的 script 槽位：payload 里任何 `</` 序列（主题名、
-    /// docError 文案、文件路径都可能带）都必须写成 `<\/`，否则 `</script>` 直接截断
-    /// 初始化脚本，攻击者控制的主题 JSON 就能在 webview 里注入任意代码。
+    /// The injected script lands verbatim in the HTML script slot: every `</` sequence in the
+    /// payload (which theme names, docError text and file paths can all carry) must be written as
+    /// `<\/`, or `</script>` would truncate the init script outright and attacker-controlled theme
+    /// JSON could inject arbitrary code into the webview.
     #[test]
     fn payloads_never_emit_a_literal_close_tag_sequence() {
         let ctx = WorkbenchContext {
@@ -197,8 +201,9 @@ mod tests {
         }
     }
 
-    /// 桥令牌只走主 frame 的 eval 同步：`init_script` 在 Windows/WebView2 会注入外来
-    /// 文档 iframe，里面出现的任何令牌都能被外来脚本读去伪造桥导航。
+    /// The bridge token only syncs via the main-frame eval: `init_script` on Windows/WebView2 is
+    /// injected into foreign document iframes, and any token appearing there could be read by
+    /// foreign scripts to forge bridge navigations.
     #[test]
     fn init_script_never_embeds_the_bridge_token() {
         let ctx = WorkbenchContext {
@@ -221,12 +226,12 @@ mod tests {
             script.contains("\"bridgeToken\":\"\""),
             "init 载荷里的桥令牌必须置空：{script}"
         );
-        // 主 frame 的真值由 sync eval 投递（evaluate_script 不注入子 frame）。
+        // The real value for the main frame is delivered by sync eval (evaluate_script does not inject into subframes).
         assert!(sync_payload_js(&ctx).contains("s3cr3t-bridge-token"));
     }
 
-    /// 前端按 `ctx.bridgeToken`（camelCase）读令牌——`rename_all` 一旦断掉，
-    /// 字段变成 `bridge_token`，页面拿到的就是 undefined，全部原生动作失灵。
+    /// The frontend reads the token as `ctx.bridgeToken` (camelCase) — if `rename_all` ever
+    /// breaks, the field becomes `bridge_token`, the page gets undefined, and every native action dies.
     #[test]
     fn sync_payload_carries_the_token_under_the_js_field_name() {
         let ctx = WorkbenchContext {
@@ -271,7 +276,7 @@ mod tests {
         assert!(script.contains(
             "\"docError\":{\"docId\":\"bad.html\",\"message\":\"hr serve 拒绝了这份文档：invalid_document\"}"
         ));
-        // 前端按 docError 渲染正文区错误提示（sidebar.js 的空状态分支）。
+        // The frontend renders the body-area error message from docError (the empty-state branch in sidebar.js).
         assert!(script.contains("docError"));
     }
 }

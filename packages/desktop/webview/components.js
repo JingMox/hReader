@@ -1,4 +1,4 @@
-// 结构化排版组件目录与内置 SVG 图标。
+// Structured layout-component catalog and builtin SVG icons.
 const hrd = window.__hrd;
 
 hrd.COMPONENTS = [
