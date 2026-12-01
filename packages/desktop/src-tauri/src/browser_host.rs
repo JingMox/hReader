@@ -296,19 +296,23 @@ mod tests {
         // The registered "lib" label could match a same-named dir anywhere —
         // only the CLI's realpath comparison is trusted, so the field parses
         // verbatim and everything else defaults to false.
-        assert!(parse_host_status(
-            r#"{"ok":true,"data":{"registry":"ok","workspaceRegistered":true}}"#
-        )
-        .expect("verdict parses")
-        .workspace_registered);
-        assert!(!parse_host_status(r#"{"ok":true,"data":{"registry":"ok"}}"#)
-            .expect("absent key still parses")
-            .workspace_registered);
-        assert!(!parse_host_status(
-            r#"{"ok":true,"data":{"registry":"ok","workspaceRegistered":"yes"}}"#
-        )
-        .expect("non-bool degrades")
-        .workspace_registered);
+        assert!(
+            parse_host_status(r#"{"ok":true,"data":{"registry":"ok","workspaceRegistered":true}}"#)
+                .expect("verdict parses")
+                .workspace_registered
+        );
+        assert!(
+            !parse_host_status(r#"{"ok":true,"data":{"registry":"ok"}}"#)
+                .expect("absent key still parses")
+                .workspace_registered
+        );
+        assert!(
+            !parse_host_status(
+                r#"{"ok":true,"data":{"registry":"ok","workspaceRegistered":"yes"}}"#
+            )
+            .expect("non-bool degrades")
+            .workspace_registered
+        );
     }
 
     #[test]
