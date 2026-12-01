@@ -12,7 +12,6 @@ import {
   readDocGrant,
   readGlobalModes,
   settingsPathOf,
-  writeDocGrant,
   writeGlobalModes,
   type DocGrant,
   type PermissionMode,
@@ -54,7 +53,7 @@ interface World {
   readonly targetOf: (doc: string) => ReturnType<typeof resolveTarget>;
 }
 
-/** A minimal world in the fake fs: workspace + a foreign document, with reads/writes going through `readDocGrant`/`writeDocGrant`. */
+/** A minimal world in the fake fs: workspace + a foreign document, with reads/writes going through `readDocGrant`/`patchDocGrant` (a full-dimension patch writes a whole grant). */
 const worldOf = (
   seed: Readonly<Record<string, string>>,
   docs: readonly string[] = [DOC],
@@ -70,7 +69,9 @@ const worldOf = (
     targetOf,
     read: async (bytes = DOC_BYTES, doc = DOC) =>
       readDocGrant({ target: await targetOf(doc), bytes }, deps),
-    write: async (grant, doc = DOC) => writeDocGrant({ target: await targetOf(doc), grant }, deps),
+    write: async (grant, doc = DOC) => {
+      await patchDocGrant({ target: await targetOf(doc), patch: grant, bytes: DOC_BYTES }, deps);
+    },
     patch: async (patch, doc = DOC, bytes = DOC_BYTES) =>
       patchDocGrant({ target: await targetOf(doc), patch, bytes }, deps),
   };
@@ -127,7 +128,7 @@ describe("readDocGrant · read fallback", () => {
   });
 });
 
-describe("readDocGrant/writeDocGrant · path-key semantics", () => {
+describe("readDocGrant/patchDocGrant · path-key semantics", () => {
   it("should persist the grant keyed by workspace-relative path", async () => {
     const world = worldOf({});
 
@@ -385,7 +386,10 @@ describe("permissions · real-disk path semantics", () => {
       await writeFile(docPath, "<div>v1</div>");
       const target = await resolveTarget({ workspace, file: "doc.html" }, nodePatchDeps.fs);
 
-      await writeDocGrant({ target, grant: { scripts: true, network: true } }, nodePatchDeps);
+      await patchDocGrant(
+        { target, patch: { scripts: true, network: true }, bytes: DOC_BYTES },
+        nodePatchDeps,
+      );
       // Content edits do not lose the grant (including hReader's own style writes —
       // bytes change, the path does not).
       await writeFile(docPath, "<div>v2</div>");

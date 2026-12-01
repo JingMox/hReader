@@ -61,7 +61,6 @@ describe("facade export surface", () => {
       "settingsPathOf",
       "undoPatch",
       "writeAtomic",
-      "writeDocGrant",
       "writeDocMetaFile",
       "writeGlobalModes",
       "writeSidecarFile",
