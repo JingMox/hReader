@@ -1,4 +1,5 @@
-// 这层管：`hasExecutableContent`——元素级（script/iframe/SMIL）与属性级（on*/伪协议/srcdoc/meta refresh）探测。
+// This layer owns `hasExecutableContent` — element-level (script/iframe/SMIL) and
+// attribute-level (on*/pseudo-protocols/srcdoc/meta refresh) detection.
 
 import { describe, expect, it } from "vitest";
 
@@ -6,7 +7,7 @@ import { hasExecutableContent, parseHtml } from "@hreader/core";
 
 const hasExec = (html: string): boolean => hasExecutableContent(parseHtml(html).root);
 
-describe("hasExecutableContent · 元素级", () => {
+describe("hasExecutableContent · element level", () => {
   it.each(["script", "iframe", "object", "embed", "applet", "set", "foreignObject"])(
     "should report executable when the doc contains <%s>",
     (tag) => {
@@ -21,7 +22,7 @@ describe("hasExecutableContent · 元素级", () => {
   });
 });
 
-describe("hasExecutableContent · 属性级", () => {
+describe("hasExecutableContent · attribute level", () => {
   it("should report executable for on* event attributes", () => {
     expect(hasExec('<p onclick="go()">x</p>')).toBe(true);
     expect(hasExec('<svg onload="go()"></svg>')).toBe(true);
@@ -47,13 +48,13 @@ describe("hasExecutableContent · 属性级", () => {
   });
 
   it("should not treat a content attribute on non-meta elements as executable", () => {
-    // meta refresh 的判定锚在 <meta> 上：content 属性出现在普通元素里只是普通属性。
+    // The meta-refresh check anchors on <meta>: a content attribute on an ordinary element is just an ordinary attribute.
     expect(hasExec('<p content="0; url=javascript:go()">x</p>')).toBe(false);
     expect(hasExec('<div content="javascript:go()">x</div>')).toBe(false);
   });
 });
 
-describe("hasExecutableContent · 干净文档", () => {
+describe("hasExecutableContent · clean document", () => {
   it("should report non-executable for plain content and safe links", () => {
     expect(
       hasExec(

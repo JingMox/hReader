@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-// 跨包只走包名。解析链 = tsconfig.base paths + vitest resolve.alias（同一份源码）。
+// Cross-package access goes through the package name only. Resolution chain = tsconfig.base paths
+// + vitest resolve.alias (the same source).
 import { HrError } from "@hreader/core";
 
 function caughtFromThrow(): unknown {

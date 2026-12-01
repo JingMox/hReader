@@ -1,5 +1,6 @@
-// 这层管：`classifyDocument` 在边缘文档上的三分类稳定性与互斥性——
-// 每个断言都同时锁"分档"与"articles 计数"，两次调用必须逐字节同判。
+// This layer owns `classifyDocument`'s three-way stability and exclusivity on edge documents —
+// every assertion locks both "the verdict" and "the articles count"; two calls must judge
+// byte-identically.
 
 import { describe, expect, it } from "vitest";
 
@@ -8,7 +9,7 @@ import type { Classification } from "../src/index";
 
 const cls = (html: string): Classification => classifyDocument(parseHtml(html));
 
-/** 稳定性：同一输入连判两次结果全等；分档恒在三值之一。 */
+/** Stability: the same input judged twice gives equal results; the verdict is always one of the three values. */
 const stable = (html: string): Classification => {
   const once = cls(html);
   const twice = cls(html);
@@ -17,7 +18,7 @@ const stable = (html: string): Classification => {
   return once;
 };
 
-describe("classifyDocument · 空与骨架", () => {
+describe("classifyDocument · empty and skeleton", () => {
   it.each([
     ["empty string", ""],
     ["whitespace only", "  \n\t  "],
@@ -35,7 +36,7 @@ describe("classifyDocument · 空与骨架", () => {
   });
 });
 
-describe("classifyDocument · article 计数", () => {
+describe("classifyDocument · article counts", () => {
   it("should count a bare article at top level (parser moves it into body)", () => {
     expect(stable('<article data-hr-id="a"><p>x</p></article>').cls).toBe("managed");
   });
@@ -56,10 +57,11 @@ describe("classifyDocument · article 计数", () => {
   });
 });
 
-describe("classifyDocument · 伪装与怪形 id", () => {
+describe("classifyDocument · forged and malformed ids", () => {
   it("should treat a forged valid-shaped data-hr-id as managed (id presence is the whole test)", () => {
-    // 外来文档伪造 `data-hr-id="root"`：classify 只看"article 上一个合法 id"，
-    // 无从分辨真伪——这是既定口径，下游（normalize/patch）不再重复判。
+    // A foreign document forges `data-hr-id="root"`: classify only looks at "a legal id on
+    // article" and cannot tell true from forged — that is the established convention, and
+    // downstream (normalize/patch) does not judge again.
     expect(stable('<article data-hr-id="root"><p>x</p></article>').cls).toBe("managed");
   });
 
@@ -79,7 +81,7 @@ describe("classifyDocument · 伪装与怪形 id", () => {
   });
 
   it("should read the first value when data-hr-id is duplicated on the article", () => {
-    // parse5 对重复属性保第一个：第一个合法 → managed；第一个非法 → normalizable。
+    // parse5 keeps the first of duplicated attributes: first legal → managed; first illegal → normalizable.
     expect(stable('<article data-hr-id="good" data-hr-id="bad id"><p>x</p></article>').cls).toBe(
       "managed",
     );
@@ -89,10 +91,10 @@ describe("classifyDocument · 伪装与怪形 id", () => {
   });
 });
 
-describe("classifyDocument · 惰性/外来内容里的 article", () => {
+describe("classifyDocument · article inside inert/foreign content", () => {
   it("should count an article inside <template> (inert content still counts)", () => {
-    // 现状口径：树遍历进 template.content，惰性 article 也计入。
-    // `<template><article>` 的外来页会被判 normalizable/managed 而不是 foreign——记录现行行为。
+    // Current convention: tree traversal enters template.content, so an inert article counts too.
+    // A foreign page with `<template><article>` is judged normalizable/managed rather than foreign — records current behavior.
     expect(stable("<template><article>x</article></template>").cls).toBe("normalizable");
     expect(stable('<template><article data-hr-id="a">x</article></template>').cls).toBe("managed");
   });
@@ -102,8 +104,8 @@ describe("classifyDocument · 惰性/外来内容里的 article", () => {
   });
 
   it("should count a tag named article inside <svg> foreign content", () => {
-    // `<svg><article>` 不是 HTML 的 article（article 不在 foreign breakout 名单），
-    // 但本树没有命名空间信息，tag 匹配即计入——记录现行行为。
+    // `<svg><article>` is not HTML's article (article is not on the foreign breakout list), but
+    // this tree carries no namespace info, so a tag match counts — records current behavior.
     expect(stable('<svg><article data-hr-id="a"></article></svg>').cls).toBe("managed");
   });
 
@@ -115,7 +117,7 @@ describe("classifyDocument · 惰性/外来内容里的 article", () => {
   });
 });
 
-describe("classifyDocument · 大文档与 loadDocument 一致性", () => {
+describe("classifyDocument · large documents and loadDocument consistency", () => {
   it("should classify a large document with the article at the end", () => {
     const padding = `<div>${"<p>填充</p>".repeat(200)}</div>`.repeat(40);
     const result = stable(`${padding}<article data-hr-id="a"><p>x</p></article>`);

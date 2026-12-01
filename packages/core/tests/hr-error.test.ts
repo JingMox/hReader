@@ -3,9 +3,9 @@ import { describe, expect, it } from "vitest";
 import { HrError } from "../src/index";
 import type { HrErrorCode } from "../src/index";
 
-// 用例表的单一事实源：Record<HrErrorCode, true> 缺键即 TS2741，由 `pnpm typecheck` 拦截
-// （单根 tsconfig.json，include 含 packages/*/tests/**）。实测：删掉 locked 键 → exit 2
-// 。
+// Single source of truth for the case table: a missing key in Record<HrErrorCode, true> is
+// TS2741, caught by `pnpm typecheck` (single-root tsconfig.json, include covers
+// packages/*/tests/**). Measured: deleting the locked key → exit 2.
 const CODE_MATRIX: Record<HrErrorCode, true> = {
   invalid_html: true,
   no_article: true,
@@ -46,9 +46,10 @@ const CODE_MATRIX: Record<HrErrorCode, true> = {
   render_empty: true,
   needs_normalize: true,
   port_in_use: true,
-  // 片段内容模型与目标容器不兼容（列表尾：与 `HrErrorCode` 的声明顺序一致）
+  // Fragment content model incompatible with the target container (list tail: same order as the
+  // `HrErrorCode` declaration)
   content_model_conflict: true,
-  // 同一文档里两个元素共用同一个 `data-hr-id`，读/写入口直接 exit 2。
+  // Two elements in the same document share one `data-hr-id`; the read/write entries exit 2 outright.
   duplicate_id: true,
   unknown_template: true,
   invalid_template: true,
@@ -154,16 +155,18 @@ describe("HrError observable surface", () => {
   it("should keep the enumerable surface to name/code/data (serialisable, no cause/stack)", () => {
     const error = new HrError("invalid_html", "serialisable", { cause: "deep" });
 
-    // 可枚举面即 JSON.stringify 面：`data` 是程序可面，
-    // 让调用方用 `reason` 判别两种 `invalid_selector` 成因），其余 message/cause/stack 不得外泄。
+    // The enumerable surface is the JSON.stringify surface: `data` is the machine-readable side
+    // (letting callers use `reason` to tell the two `invalid_selector` causes apart); nothing else
+    // — message/cause/stack — may leak out.
     expect(Object.keys(error).sort()).toEqual(["code", "data", "name"]);
     expect(Object.prototype.propertyIsEnumerable.call(error, "message")).toBe(false);
     expect(Object.prototype.propertyIsEnumerable.call(error, "cause")).toBe(false);
   });
 
   it("should carry `data` through JSON and omit it when the caller gave none", () => {
-    // 多义报文要能被 Agent 解析：`reason/count/candidates` 必须出现在序列化结果里；
-    // 没带 `data` 的码（如单纯 node_not_found）不得凭空长出这个键。
+    // The ambiguous message must be parseable by an agent: `reason/count/candidates` must appear
+    // in the serialized result; codes without `data` (like plain node_not_found) must not grow
+    // this key out of thin air.
     const withData = new HrError("invalid_selector", "多义", {
       data: { reason: "ambiguous", count: 7, candidates: ["hr-a"] },
     });

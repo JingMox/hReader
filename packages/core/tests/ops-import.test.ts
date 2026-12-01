@@ -1,4 +1,5 @@
-// 这层管：`importForeign` 的外来 → 托管转换——主干选择、import 剥离、分节、标题来源、确定性与产物自证。
+// This layer owns `importForeign`'s foreign → managed conversion: trunk selection, import
+// stripping, sectioning, title source, determinism, and product self-verification.
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -29,7 +30,7 @@ const errorOf = (html: string): { code: string; message: string } => {
   throw new Error("预期 importForeign 抛错");
 };
 
-describe("importForeign · 主干选择", () => {
+describe("importForeign · trunk selection", () => {
   it("should pick <main> over a dominant sibling", () => {
     const report = reportOf(
       "<body><div>导航模板导航模板导航模板</div><main><p>正文</p></main></body>",
@@ -40,7 +41,7 @@ describe("importForeign · 主干选择", () => {
   });
 
   it("should pick the dominant body subtree when there is no <main>", () => {
-    // 支配者排在第二也能赢（比较的是文本量不是次序）；空白/无文本子树不当候选。
+    // The dominant piece wins even in second position (text volume is compared, not order); whitespace/text-less subtrees are not candidates.
     const report = reportOf(
       '<body><div>小</div><div id="content"><p>正文比其它兄弟加起来都长得多得多</p></div>' +
         "<div></div><nav>菜单</nav></body>",
@@ -70,7 +71,7 @@ describe("importForeign · 主干选择", () => {
   });
 
   it("should count out-of-trunk elements once at their outermost node", () => {
-    // head（装着 script）、trunk 的前后兄弟各计一次"主干之外"，子孙不重复计。
+    // head (holding script) and the siblings before/after the trunk each count once as "outside the trunk"; descendants are not counted again.
     const { report } = importForeign(
       "<html><head><title>t</title><script>boot()</script></head>" +
         "<body><nav>菜单</nav><main><p>正文</p></main><footer>页脚</footer></body></html>",
@@ -93,7 +94,7 @@ describe("importForeign · 主干选择", () => {
   });
 });
 
-describe("importForeign · 剥离", () => {
+describe("importForeign · stripping", () => {
   it("should drop executable and non-content elements with reasons", () => {
     const html =
       '<body><main><script>alert(1)</script><style>.a{}</style><iframe src="x"></iframe>' +
@@ -183,7 +184,7 @@ describe("importForeign · 剥离", () => {
   });
 });
 
-describe("importForeign · 分节与形态", () => {
+describe("importForeign · sectioning and shape", () => {
   it("should start a new section on h1 and h2 and demote section headings to h2", () => {
     const { html, report } = importForeign(
       "<body><div><h1>标题</h1><p>一</p><h2>第二节</h2><p>二</p><h3>小节</h3><p>三</p></div></body>",
@@ -215,12 +216,12 @@ describe("importForeign · 分节与形态", () => {
     expect(report.kind).toBe("slides");
     expect(report.sections).toBe(2);
     expect(html).toContain('<article data-hr-id="root" data-hr-kind="slides">');
-    // slides 骨架不包 .hr-layout：每页要占满视口。
+    // The slides skeleton does not wrap .hr-layout: each page must fill the viewport.
     expect(html).not.toContain("hr-layout");
   });
 });
 
-describe("importForeign · 标题来源", () => {
+describe("importForeign · title source", () => {
   const SOURCE =
     "<html><head><title>页签标题</title></head><body><div><h1>大标题</h1><p>x</p></div></body></html>";
 
@@ -252,7 +253,7 @@ describe("importForeign · 标题来源", () => {
 
     expect(report.title).toBe("文档名");
     expect(report.titleSource).toBe("h1");
-    // h1 被吃成文档标题：正文里只剩那一个 <h1>，不会重复出现一遍。
+    // The h1 is consumed as the document title: only that one <h1> remains in the body, it does not appear twice.
     expect(html.match(/<h1/gu)).toHaveLength(1);
   });
 
@@ -271,7 +272,7 @@ describe("importForeign · 标题来源", () => {
   });
 });
 
-describe("importForeign · 确定性与产物自证", () => {
+describe("importForeign · determinism and product self-verification", () => {
   it("should produce byte-identical output for the same input", () => {
     const html = readFileSync(join(REPO, "fixtures/import/deck-foreign.html"), "utf8");
 
@@ -290,7 +291,7 @@ describe("importForeign · 确定性与产物自证", () => {
 
     expect(classifyDocument(parsed).cls).toBe("managed");
     expect(errors).toEqual([]);
-    // 演示稿式输入：脚本 / SMIL 风险面 / 装饰 div 全清，页数与内容都对得上。
+    // A slide-deck-style input: script / SMIL risk surfaces / decorative divs are all cleaned, and the page count and contents check out.
     expect(report.sections).toBe(3);
     expect(report.title).toBe("季度路演 · 内部版");
     expect(product).not.toContain("<script");
@@ -307,7 +308,7 @@ describe("importForeign · 确定性与产物自证", () => {
   });
 });
 
-describe("importForeign · 语义投影", () => {
+describe("importForeign · semantic projection", () => {
   it("should unwrap unknown containers and fold inline runs into paragraphs", () => {
     const { html } = importForeign(
       '<body><div class="wrap"><section><p><span class="hl">高亮</span>与<code>code</code></p>' +

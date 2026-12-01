@@ -1,8 +1,9 @@
-// 对抗面：print 预设 style 属性的外链 CSS 逃逸面。
-// 姊妹用例钉住了 `url(...)` 族（含 CSS 转义解码）；本文件打**不带 url( 的取图函数**——
-// `image-set("https://…")`、`-webkit-image-set()`、`image("…")`、`cross-fade("…","…")`、`src("…")`
-// 按 CSS Images 语法都接受裸字符串 URL，Chrome 对 image-set 的裸串写法历史支持，
-// 而 print 导出稿会进 Chrome 渲染（pdf/png）——漏放就是内网/本机文件 SSRF。
+// Adversarial surface: external CSS escape surfaces in the print preset's style attribute.
+// The sister cases pin the `url(...)` family (including CSS escape decoding); this file hits the
+// **image functions without url(** — `image-set("https://…")`, `-webkit-image-set()`,
+// `image("…")`, `cross-fade("…","…")`, `src("…")` all accept bare-string URLs per CSS Images
+// syntax, Chrome historically supports image-set's bare-string form, and print exports are
+// rendered by Chrome (pdf/png) — letting one through is intranet/local-file SSRF.
 
 import { describe, expect, it } from "vitest";
 
@@ -29,13 +30,13 @@ const styleAttrOf = (html: string): string | undefined =>
     .flatMap((node) => node.attrs)
     .find(([name]) => name.toLowerCase() === "style")?.[1];
 
-/** print 预设剥完 style 还在不在：留了值 = 外链串混进了导出稿。 */
+/** Whether a style survives the print preset's stripping: a surviving value = an external-link string leaked into the export. */
 const keptStyleOf = (html: string): string | undefined =>
   elementsOf(html)
     .flatMap((node) => sanitizedAttributesOf(node, "print"))
     .find(([name]) => name === "style")?.[1];
 
-describe("print style 里的裸串取图函数", () => {
+describe("bare-string image functions inside print style", () => {
   it.each([
     'background:image-set("https://intranet.example/x.png" 1x)',
     'background:-webkit-image-set("https://intranet.example/x.png" 1x)',
@@ -48,7 +49,7 @@ describe("print style 里的裸串取图函数", () => {
     'background:image("https://intranet.example/x.png")',
     'background:src("https://intranet.example/x.png")',
     'background:im\\61 ge-set("https://intranet.example/x.png" 1x)',
-  ])("裸串外链一律剥 style：%s", (style) => {
+  ])("a bare-string external link always strips style: %s", (style) => {
     const html = `<p style="${style.replaceAll('"', "&quot;")}">x</p>`;
     expect(keptStyleOf(html)).toBeUndefined();
   });
@@ -56,13 +57,13 @@ describe("print style 里的裸串取图函数", () => {
   it.each([
     "background:image-set(url(https://intranet.example/x.png) 1x)",
     "background:-webkit-image-set(url(//intranet.example/x.png) 1x)",
-  ])("函数里再套 url( 也一并剥：%s", (style) => {
+  ])("nesting url( inside a function is stripped too: %s", (style) => {
     const html = `<p style="${style.replaceAll('"', "&quot;")}">x</p>`;
     expect(keptStyleOf(html)).toBeUndefined();
   });
 
   it.each(["background:image-set('x.png' 1x, 'y.png' 2x)", "background:url(x.png)", "color:red"])(
-    "相对路径与纯属性不误伤：%s",
+    "relative paths and pure attributes are not hurt: %s",
     (style) => {
       const html = `<p style="${style.replaceAll('"', "&quot;")}">x</p>`;
       expect(keptStyleOf(html)).toBe(style);
@@ -70,22 +71,22 @@ describe("print style 里的裸串取图函数", () => {
   );
 });
 
-describe("url() 取图函数防线钉住", () => {
+describe("url() image-function defense pinned", () => {
   it.each([
     "background:url(https://intranet.example/x.png)",
     "background: url( ' //intranet.example/x.png' )",
     "background:u\\72 l(//intranet.example/x.png)",
     "background:URL(HTTPS://INTRANET.EXAMPLE/x.png)",
     "background:url(https://evil:80@127.0.0.1/x.png)",
-  ])("url() 外链仍被剥：%s", (style) => {
+  ])("url() external links still stripped: %s", (style) => {
     const html = `<p style="${style.replaceAll('"', "&quot;")}">x</p>`;
     expect(keptStyleOf(html)).toBeUndefined();
-    // 确认输入真的带 style（别把"剥光"误判成"没写过"）。
+    // Confirm the input really carries style (don't misread "stripped everything" as "never written").
     expect(styleAttrOf(html)).toBeDefined();
   });
 
   it("should strip a style that splits url( across a CSS line continuation", () => {
-    // `\` + 换行按 CSS 语法是行接续（解码后删掉）：`u\<LF>rl(` 与 `url(` 是同一个请求。
+    // `\` + newline is line continuation per CSS syntax (deleted after decoding): `u\<LF>rl(` is the same request as `url(`.
     const style = "background:u\\\nrl(http://intranet.example/x.png)";
     const html = `<p style="${style}">x</p>`;
 
@@ -94,7 +95,7 @@ describe("url() 取图函数防线钉住", () => {
   });
 
   it("should keep a style whose decoded escape is not an ASCII url char", () => {
-    // `\d800` 是代理区码点，解码成 U+FFFD（非 ASCII）：`//` 不在参数首位就不算外链，属性保留。
+    // `\d800` is a surrogate code point, decoding to U+FFFD (non-ASCII): `//` not at the parameter's start does not count as external, so the attribute stays.
     const style = "background:url(\\d800//intranet.example/x.png)";
     const html = `<p style="${style}">x</p>`;
 

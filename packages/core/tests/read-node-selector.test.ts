@@ -1,4 +1,5 @@
-// 这层管：`hr_read_node` 的选择器文法（4 形态 + 非法拒绝）；不测截断/批注/外壳。
+// This layer owns `hr_read_node`'s selector grammar (4 forms + illegal rejection); truncation,
+// annotations and shell are not tested here.
 
 import { describe, expect, it } from "vitest";
 
@@ -14,7 +15,7 @@ const DOC =
 const read = (target: string, html: string = DOC): ReadNodeResult =>
   readNode(parseHtml(html), target);
 
-/** 返回错误码而不是抛：矩阵用例要同时证明 `instanceof HrError` 与 `code`。 */
+/** Return the error instead of throwing: the matrix cases must prove both `instanceof HrError` and `code`. */
 const codeOf = (target: string, html: string = DOC): string => {
   const error = errorOf(target, html);
   return error instanceof HrError ? error.code : "no-throw";
@@ -61,7 +62,7 @@ describe("selector · the four legal shapes", () => {
   });
 
   it("should accept an uppercase #id because data-hr-id allows uppercase (contract)", () => {
-    // `HR_ID_PATTERN` 允许 `hr-Ab12` 这类大写 id，所以选择器窄文法必须同样收下，不得把 `#hr-Ab12` 判非法。
+    // `HR_ID_PATTERN` allows uppercase ids like `hr-Ab12`, so the narrow selector grammar must accept them too — `#hr-Ab12` must not be judged illegal.
     const html = '<article data-hr-id="hr-Root"><p data-hr-id="hr-Ab12">正文</p></article>';
 
     expect(read("#hr-Ab12", html).html).toBe('<p data-hr-id="hr-Ab12">正文</p>');
@@ -80,7 +81,7 @@ describe("selector · child combinators and nth-of-type", () => {
   });
 
   it("should count nth-of-type among same-tag siblings, not globally", () => {
-    // `<section>` 在 article 里的序号是"同标签第几个"，中间夹 `<div>` 不影响。
+    // A `<section>`'s index inside the article is "the Nth of the same tag"; an interleaved `<div>` does not affect it.
     expect(read("article > section:nth-of-type(2)").html).toContain("s2");
     expect(codeOf("article > section:nth-of-type(3)")).toBe("node_not_found");
   });
@@ -98,9 +99,11 @@ describe("selector · child combinators and nth-of-type", () => {
 });
 
 describe("selector · the #id synonym trap", () => {
-  // 同一文档里 `id="twin"` 与 `data-hr-id="twin"` 落在**不同**元素上，且壳元素在前。
-  // 若实现误用原生 id 属性（或 getElementById），就会读到壳元素而不是正文元素 —— 这正是
-  // 要封的洞：`#x` 与 `[data-hr-id=x]` 都只认 `data-hr-id`，原生 `id` 完全不参与。
+  // In one document `id="twin"` and `data-hr-id="twin"` sit on **different** elements, the shell
+  // element first. If the implementation mistakenly used the native id attribute (or
+  // getElementById), it would read the shell element instead of the body element — exactly the
+  // hole to close: `#x` and `[data-hr-id=x]` only honor `data-hr-id`; the native `id` plays no
+  // part.
   const TRAP =
     '<article data-hr-id="post"><div id="twin">壳</div><section data-hr-id="twin">正文</section></article>';
 
@@ -150,32 +153,32 @@ interface Illegal {
 }
 
 const ILLEGAL: readonly Illegal[] = [
-  { input: "", why: "空串" },
-  { input: "   ", why: "纯空白" },
-  { input: "*", why: "通配" },
-  { input: "a,b", why: "逗号并列" },
-  { input: "a b", why: "后代选择器" },
-  { input: "a > *", why: "子选择器 + 通配" },
-  { input: ":not(.x)", why: "伪类" },
-  { input: ":first-child", why: "结构性伪类" },
-  { input: "[href]", why: "非 data-hr-id 的属性选择器" },
-  { input: "[data-hr-id]", why: "缺少值" },
-  { input: '[data-hr-id="s1', why: "引号未闭合" },
-  { input: '[data-hr-id="s1"', why: "方括号未闭合" },
-  { input: '[data-hr-id="s1"]x', why: "尾随垃圾" },
-  { input: "article > section:nth-of-type(0)", why: "序号 0" },
-  { input: "article > section:nth-of-type(-1)", why: "负序号" },
-  { input: "article > section:nth-of-type(1.5)", why: "小数序号" },
-  { input: "article > section:nth-of-type(+2)", why: "带符号序号" },
-  { input: "article > section:nth-of-type( 2 )", why: "序号内空格" },
-  { input: "article > section:nth-of-type(2)x", why: "序号后垃圾" },
-  { input: "article >", why: "子选择器缺右侧" },
-  { input: "(", why: "裸括号" },
-  { input: "#", why: "井号后缺少 id" },
-  { input: "#s2 x", why: "id 后尾随" },
-  { input: "my-tag", why: "标签名含连字符" },
-  { input: "＃s2", why: "全角井号" },
-  { input: `#${"a".repeat(200_000)}!`, why: "超长串带尾随垃圾" },
+  { input: "", why: "empty string" },
+  { input: "   ", why: "pure whitespace" },
+  { input: "*", why: "wildcard" },
+  { input: "a,b", why: "comma list" },
+  { input: "a b", why: "descendant selector" },
+  { input: "a > *", why: "child selector + wildcard" },
+  { input: ":not(.x)", why: "pseudo-class" },
+  { input: ":first-child", why: "structural pseudo-class" },
+  { input: "[href]", why: "attribute selector other than data-hr-id" },
+  { input: "[data-hr-id]", why: "missing value" },
+  { input: '[data-hr-id="s1', why: "unclosed quote" },
+  { input: '[data-hr-id="s1"', why: "unclosed bracket" },
+  { input: '[data-hr-id="s1"]x', why: "trailing garbage" },
+  { input: "article > section:nth-of-type(0)", why: "index 0" },
+  { input: "article > section:nth-of-type(-1)", why: "negative index" },
+  { input: "article > section:nth-of-type(1.5)", why: "fractional index" },
+  { input: "article > section:nth-of-type(+2)", why: "signed index" },
+  { input: "article > section:nth-of-type( 2 )", why: "spaces inside the index" },
+  { input: "article > section:nth-of-type(2)x", why: "garbage after the index" },
+  { input: "article >", why: "child selector missing right side" },
+  { input: "(", why: "bare paren" },
+  { input: "#", why: "missing id after #" },
+  { input: "#s2 x", why: "trailing after id" },
+  { input: "my-tag", why: "tag name with a hyphen" },
+  { input: "＃s2", why: "fullwidth hash" },
+  { input: `#${"a".repeat(200_000)}!`, why: "overlong string with trailing garbage" },
 ];
 
 describe("selector · illegal grammar is rejected, never degraded", () => {
@@ -202,7 +205,7 @@ describe("selector · missing targets (not a grammar error)", () => {
   });
 
   it("should treat an uppercase #id as a miss, not a grammar error (contract)", () => {
-    // `#S2` 文法合法（大写 id 可写），只是文档里只有小写 `s2`，所以是“找不到”而不是“非法”。
+    // `#S2` is grammatically legal (uppercase ids may be written); the document only has lowercase `s2`, so it is "not found" rather than "illegal".
     expect(codeOf("#S2")).toBe("node_not_found");
   });
 });

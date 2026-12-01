@@ -1,4 +1,5 @@
-// 这层管：`checkLayout` 的判定面（组件根标签 / 子元素个数 / 必备子元素 / 内联 style）与 path 口径、上限。
+// This layer owns the `checkLayout` decision surface (component root tag / child count / required
+// children / inline style), the path convention, and the issue limit.
 
 import { describe, expect, it } from "vitest";
 
@@ -22,7 +23,7 @@ const CLEAN = [
   '<figure data-hr-component="media-card"><audio controls src="a.m4a"></audio><figcaption>录音</figcaption></figure>',
 ].join("");
 
-describe("checkLayout · 合规文档", () => {
+describe("checkLayout · compliant document", () => {
   it("should report nothing when every component follows its rule", () => {
     expect(issuesOf(CLEAN)).toEqual([]);
   });
@@ -36,7 +37,7 @@ describe("checkLayout · 合规文档", () => {
   });
 });
 
-describe("checkLayout · 组件结构", () => {
+describe("checkLayout · component structure", () => {
   it("should flag a component on the wrong root tag", () => {
     expect(issuesOf('<ul data-hr-component="step-timeline"><li>一</li></ul>')).toEqual([
       { code: "component_root", message: "组件 step-timeline 的根应是 <ol>，现在是 <ul>" },
@@ -76,7 +77,7 @@ describe("checkLayout · 组件结构", () => {
   });
 });
 
-describe("checkLayout · 必备子元素", () => {
+describe("checkLayout · required children", () => {
   it("should flag a missing required child", () => {
     expect(issuesOf('<details data-hr-component="deep-dive"><p>细节</p></details>')).toEqual([
       { code: "component_shape", message: "组件 deep-dive 缺少直接子元素 <summary>：<details>" },
@@ -101,7 +102,7 @@ describe("checkLayout · 必备子元素", () => {
   });
 });
 
-describe("checkLayout · 内联 style", () => {
+describe("checkLayout · inline style", () => {
   it("should flag an inline style with warning severity and the node path", () => {
     const parsed = parseHtml('<article data-hr-id="root"><p style="color:red">红字</p></article>');
 
@@ -139,7 +140,7 @@ describe("checkLayout · 内联 style", () => {
   });
 });
 
-describe("checkLayout · 片段根与上限", () => {
+describe("checkLayout · fragment root and limit", () => {
   it("should label a fragment root as <tag>[0]", () => {
     const root = parseFragment('<p style="color:red">红字</p>');
 

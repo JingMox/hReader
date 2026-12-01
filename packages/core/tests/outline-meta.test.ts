@@ -1,4 +1,4 @@
-// 这层管：`<script id="hr-meta">` 的读取与 `pendingAnnotations`。
+// This layer owns `<script id="hr-meta">` reading and `pendingAnnotations`.
 
 import { describe, expect, it } from "vitest";
 
@@ -23,7 +23,7 @@ const annotation = (targetId: string, comment: string, status: string): string =
 const metaOf = (annotations: readonly string[]): string =>
   `{"annotations":[${annotations.join(",")}]}`;
 
-describe("hr_outline · hr-meta 畸形输入", () => {
+describe("hr_outline · malformed hr-meta input", () => {
   it("should treat a missing hr-meta as legal: no annotations, no diagnostic", () => {
     const outline = outlineOf('<article data-hr-id="art"><h2 data-hr-id="sec">标题</h2></article>');
 
@@ -47,7 +47,7 @@ describe("hr_outline · hr-meta 畸形输入", () => {
     );
   });
 });
-describe("hr_outline · hr-meta 畸形输入 · 续 1", () => {
+describe("hr_outline · malformed hr-meta input · part 1", () => {
   it("should diagnose a top-level array", () => {
     const outline = outlineOf(withMeta("[1,2,3]"));
 
@@ -78,7 +78,7 @@ describe("hr_outline · hr-meta 畸形输入 · 续 1", () => {
   });
 });
 
-describe("hr_outline · hr-meta 注入与原型污染", () => {
+describe("hr_outline · hr-meta injection and prototype pollution", () => {
   it("should keep a comment containing </script> diagnosable rather than silently dropped", () => {
     const outline = outlineOf(
       withMeta('{"annotations":[{"id":"a","targetId":"sec","comment":"x</script>"}]}'),
@@ -107,7 +107,7 @@ describe("hr_outline · hr-meta 注入与原型污染", () => {
   // failing pin goes first; it turns red once the implementation is fixed and reminds us
   // to flip it.
 });
-describe("hr_outline · hr-meta 注入与原型污染 · 续 1", () => {
+describe("hr_outline · hr-meta injection and prototype pollution · part 1", () => {
   it("should survive a multi-megabyte meta body ([1MB])", () => {
     const outline = outlineOf(withMeta(`{"annotations":[]}${"".padEnd(1024 * 1024, " ")}`));
 
@@ -115,10 +115,12 @@ describe("hr_outline · hr-meta 注入与原型污染 · 续 1", () => {
     expect([...outline.pendingAnnotations]).toEqual([]);
   });
 
-  // 为什么不用 `it.fails`：同一探针两次跑结果不同（单独跑 10MB 全过，跑到本文件里 8MB 起就抛），
-  // 把“偶发”钉成“必抛”会变成 flaky 测试；何况覆盖插桩会改变堆形态。故改为只容忍已知模式。
+  // Why not `it.fails`: the same probe gives different results on two runs (a standalone run
+  // passes at 10MB; inside this file it throws from 8MB up), and pinning "flaky" as "must throw"
+  // makes a flaky test — coverage instrumentation also changes the heap shape. So it tolerates
+  // only the known patterns instead.
 });
-describe("hr_outline · hr-meta 注入与原型污染 · 续 1", () => {
+describe("hr_outline · hr-meta injection and prototype pollution · part 1", () => {
   it("should only ever fail a 10MB meta body with RangeError (RangeError contract)", () => {
     try {
       const outline = outlineOf(withMeta("a".repeat(10 * 1024 * 1024)));
@@ -130,7 +132,7 @@ describe("hr_outline · hr-meta 注入与原型污染 · 续 1", () => {
     }
   }, 30_000);
 });
-describe("hr_outline · hr-meta 注入与原型污染 · 续 1", () => {
+describe("hr_outline · hr-meta injection and prototype pollution · part 1", () => {
   it("should read a meta script that lives outside the article", () => {
     const outline = outlineOf(
       `<head><script id="hr-meta">${metaOf([annotation("sec", "页头批注", "pending_ai")])}</script></head>` +
@@ -152,7 +154,7 @@ describe("hr_outline · hr-meta 注入与原型污染 · 续 1", () => {
   });
 });
 
-describe("hr_outline · pendingAnnotations 选择", () => {
+describe("hr_outline · pendingAnnotations selection", () => {
   it("should keep only pending_ai annotations", () => {
     const outline = outlineOf(
       withMeta(
@@ -180,7 +182,7 @@ describe("hr_outline · pendingAnnotations 选择", () => {
     );
   });
 });
-describe("hr_outline · pendingAnnotations 选择 · 续 1", () => {
+describe("hr_outline · pendingAnnotations selection · part 1", () => {
   it("should match targetId case-sensitively", () => {
     const outline = outlineOf(withMeta(metaOf([annotation("SEC", "大写", "pending_ai")])));
 
@@ -198,7 +200,7 @@ describe("hr_outline · pendingAnnotations 选择 · 续 1", () => {
     expect(codesOf(outline)).toEqual([]);
   });
 });
-describe("hr_outline · pendingAnnotations 选择 · 续 1", () => {
+describe("hr_outline · pendingAnnotations selection · part 1", () => {
   it("should keep duplicate annotation ids as-is without deduplicating (pin)", () => {
     const outline = outlineOf(
       withMeta(
@@ -222,7 +224,7 @@ describe("hr_outline · pendingAnnotations 选择 · 续 1", () => {
   });
 });
 
-describe("hr_outline · comment 截断（200 码点）", () => {
+describe("hr_outline · comment truncation (200 code points)", () => {
   const commentOf = (comment: string): PendingAnnotation => {
     const [first] = outlineOf(
       withMeta(metaOf([annotation("sec", comment, "pending_ai")])),
@@ -260,7 +262,7 @@ describe("hr_outline · comment 截断（200 码点）", () => {
   });
 });
 
-describe("hr_outline · 预算裁剪（批注侧）", () => {
+describe("hr_outline · budget pruning (annotation side)", () => {
   it("should treat a meta object without an annotations key as empty", () => {
     const outline = outlineOf(withMeta("{}"));
 
@@ -282,7 +284,7 @@ describe("hr_outline · 预算裁剪（批注侧）", () => {
   });
 });
 
-describe("hr_outline · 批注字段可选性", () => {
+describe("hr_outline · optionality of annotation fields", () => {
   it("should default both missing comment and missing status", () => {
     const outline = outlineOf(withMeta('{"annotations":[{"id":"a","targetId":"sec"}]}'));
 

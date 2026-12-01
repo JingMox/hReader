@@ -1,7 +1,9 @@
-// 这层管：**已知缺陷登记表（KD）的机器校验**——仓库不许出现"没有登记的 it.fails"，
-// 也不许出现"用普通 it 断言坏行为"的负向钉住。
-// 规则：每条 `it.fails` 必须带 `// KD-nn`，每个编号必须在 `tests/known-defects.ts` 里登记，
-// 且唯一编号数不得超过 `KNOWN_DEFECTS_CAP`（只减不增）。叙述性台账留在本地，不进版本库。
+// This layer owns **machine verification of the known-defects registry (KD)**: the repo must not
+// contain an unregistered `it.fails`, nor a negative pinning that asserts bad behavior via a
+// plain `it`.
+// Rules: every `it.fails` must carry `// KD-nn`, every number must be registered in
+// `tests/known-defects.ts`, and the unique count must not exceed `KNOWN_DEFECTS_CAP` (a ratchet
+// that only decreases). The narrative ledger stays local and is never committed.
 
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -38,9 +40,9 @@ interface Site {
   readonly marker: string | undefined;
 }
 
-/** `it.fails(` 的位置 + 就近 2 行内（上方）的 `// KD-nn` 标记。 */
+/** Position of `it.fails(` plus the `// KD-nn` marker in the 2 lines above it. */
 const sitesOf = (file: string): Site[] => {
-  // 本文件里也会出现字面量 `it.fails(`（扫描器自身的判断），排除掉以免自指。
+  // This file itself also contains the literal `it.fails(` (the scanner's own check); exclude it to avoid self-reference.
   const lines = readFileSync(file, "utf8").split("\n");
   const sites: Site[] = [];
   for (const [index, text] of lines.entries()) {
@@ -52,7 +54,7 @@ const sitesOf = (file: string): Site[] => {
   return sites;
 };
 
-describe("KD 登记表 · 源码与表一致", () => {
+describe("KD registry · sources match the table", () => {
   const sites = testFilesOf(PACKAGES)
     .filter((file) => file !== import.meta.filename)
     .flatMap(sitesOf);
@@ -85,7 +87,7 @@ describe("KD 登记表 · 源码与表一致", () => {
   });
 });
 
-describe("KD 登记表 · 上限", () => {
+describe("KD registry · cap", () => {
   const sites = testFilesOf(PACKAGES).flatMap(sitesOf);
 
   it("should keep the registry free of entries that no longer have an it.fails", () => {
@@ -119,9 +121,11 @@ describe("KD 登记表 · 上限", () => {
   });
 });
 
-// ---- 负向钉住禁令 ----
-// 缺陷只能走 `it.fails` + KD 表；普通 `it` 里"断言坏行为还在"一律违规。
-// 机器可判的部分：用例标题带"现状/today/钉住缺陷"这类标记词，却写成普通 `it`。
+// ---- Negative pinning ban ----
+// Defects may only be pinned via `it.fails` + the KD table; asserting "the bad behavior is still
+// there" inside a plain `it` is always an offence.
+// The machine-checkable part: a case title carries a marker word like "today" or "still broken"
+// yet is written as a plain `it`.
 const NEGATIVE_TITLE = /today|现状|钉住缺陷|仍是坏的|仍然是坏的/iu;
 
 const plainTitlesOf = (file: string): { file: string; line: number; title: string }[] => {
@@ -133,7 +137,7 @@ const plainTitlesOf = (file: string): { file: string; line: number; title: strin
   });
 };
 
-describe("负向钉住禁令", () => {
+describe("negative pinning ban", () => {
   it("should never pin a defect with a plain it(): use it.fails + KD instead", () => {
     const offences = testFilesOf(PACKAGES)
       .flatMap(plainTitlesOf)

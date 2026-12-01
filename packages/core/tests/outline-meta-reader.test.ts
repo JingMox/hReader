@@ -1,4 +1,5 @@
-// 这层管：阅读器写入的新版批注（`nodeId` / `note` / `pending`）能进 `pendingAnnotations`，旧版 meta 照常可读。
+// This layer owns: reader-written new-format annotations (`nodeId` / `note` / `pending`) must
+// reach `pendingAnnotations`, and legacy meta stays readable.
 
 import { describe, expect, it } from "vitest";
 
@@ -27,7 +28,7 @@ const readerAnnotation = (nodeId: string, note: string, status: string): string 
     createdAt: "2026-11-21T00:00:00.000Z",
   });
 
-describe("hr_outline · 阅读器写入的新版批注", () => {
+describe("hr_outline · reader-written new-format annotations", () => {
   it("should surface a reader-written pending annotation to the agent", () => {
     const outline = outlineOf(withMeta(metaOf([readerAnnotation("sec", "补一个例子", "pending")])));
 
@@ -44,7 +45,7 @@ describe("hr_outline · 阅读器写入的新版批注", () => {
   });
 });
 
-describe("hr_outline · 新旧两套字段共存", () => {
+describe("hr_outline · old and new field sets coexisting", () => {
   it("should keep reading legacy pending_ai annotations alongside new ones", () => {
     const outline = outlineOf(
       withMeta(

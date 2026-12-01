@@ -3,8 +3,9 @@ import { describe, expect, it } from "vitest";
 import { injectNodeIds, parseHtml, toDocumentModel } from "../src/index";
 import type { DocumentModel } from "../src/index";
 
-// 模型契约：模型节点与数组深层冻结、写操作无效或抛 TypeError、
-// 两次派生深等但非同一引用（不可共享可变子结构）。这里用迭代遍历，4000 深也不会自伤。
+// Model contract: model nodes and arrays are deeply frozen, writes are no-ops or throw
+// TypeError, and two derivations are deep-equal but not the same reference (no shared mutable
+// substructure). Iterative traversal is used here, so 4000 deep does no self-harm.
 
 const SAMPLE = [
   "<article>",
@@ -17,7 +18,7 @@ const SAMPLE = [
 const modelOf = (html: string): DocumentModel =>
   toDocumentModel(injectNodeIds(parseHtml(html)).parsed);
 
-/** 先序收集整棵模型（含各层 children 数组），用于"逐个检查"而不是抽查根节点。 */
+/** Collect the whole model pre-order (including each level's children array), for "check each one" rather than sampling the root. */
 const walk = (root: DocumentModel): readonly DocumentModel[] => {
   const seen: DocumentModel[] = [];
   const stack: DocumentModel[] = [root];
@@ -36,7 +37,7 @@ const walk = (root: DocumentModel): readonly DocumentModel[] => {
 
 const rootOf = (model: DocumentModel): DocumentModel => model;
 
-describe("DocumentModel · 深层冻结", () => {
+describe("DocumentModel · deep freezing", () => {
   it("should freeze every node and every children array", () => {
     const nodes = walk(modelOf(SAMPLE));
 
@@ -76,7 +77,7 @@ describe("DocumentModel · 深层冻结", () => {
   });
 });
 
-describe("DocumentModel · 纯数据与多次派生", () => {
+describe("DocumentModel · pure data and repeated derivation", () => {
   it("should survive structuredClone unchanged", () => {
     const model = modelOf(SAMPLE);
     const clone: DocumentModel = structuredClone(model);
@@ -96,17 +97,17 @@ describe("DocumentModel · 纯数据与多次派生", () => {
     expect(first).toEqual(second);
     expect(first).not.toBe(second);
     expect(first.children).not.toBe(second.children);
-    // 逐节点比对引用：只要任何一层复用了同一个对象，这里就会抓到。
+    // Compare references node by node: if any level reused the same object, this catches it.
     expect(shared).toEqual([]);
   });
 });
 
-describe("DocumentModel · 纯数据与多次派生 · 续", () => {
+describe("DocumentModel · pure data and repeated derivation · continued", () => {
   it("should not be affected by mutating a clone", () => {
     const model = modelOf(SAMPLE);
     const clone: DocumentModel = structuredClone(model);
 
-    // clone 未冻结，所以可以直接 push；原模型若与 clone 共享数组，这里会一起变长。
+    // The clone is not frozen so push works directly; if the original model shared the array with the clone, it would grow here too.
     Reflect.apply(Array.prototype.push, clone.children, [clone]);
 
     expect(model.children).toHaveLength(3);

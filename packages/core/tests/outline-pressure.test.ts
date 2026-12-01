@@ -1,6 +1,8 @@
-// 这层管：诊断/体积压力的边界路径 —— 去折叠、按 code 限额、三级收敛、容器缺 id、注释节点。
-// 这些用例不是"凑覆盖率"：每一条都对应 `diagnostics.ts` / `budget.ts` / `walk.ts` 里一个具体分支，
-// 断言的仍是**用户可见**的结果（诊断条数、报文里的规模、截断只报一条）。
+// This layer owns the boundary paths under diagnostic/size pressure — un-folding, per-code
+// caps, three-level convergence, containers missing ids, comment nodes.
+// These cases are not "coverage padding": each maps to a concrete branch in `diagnostics.ts` /
+// `budget.ts` / `walk.ts`, and the assertions still pin **user-visible** results (diagnostic
+// counts, sizes in messages, truncation reported once).
 
 import { describe, expect, it } from "vitest";
 
@@ -14,7 +16,7 @@ const codesOf = (outline: Outline): readonly string[] =>
 
 const article = (body: string): string => `<article data-hr-id="doc">${body}</article>`;
 
-describe("hr_outline · 诊断限额与去折叠", () => {
+describe("hr_outline · diagnostic caps and un-folding", () => {
   it("should report a container without data-hr-id (not only headings)", () => {
     const outline = outlineOf(article('<section><h2 data-hr-id="a">标题</h2></section>'));
 
@@ -40,7 +42,7 @@ describe("hr_outline · 诊断限额与去折叠", () => {
     expect(codesOf(outline).filter((code) => code === "outline_node_without_id").length).toBe(3);
   });
 });
-describe("hr_outline · 诊断限额与去折叠 · 续 1", () => {
+describe("hr_outline · diagnostic caps and un-folding · part 1", () => {
   it("should fall back to one entry per code when even three exceed the byte limit", () => {
     const longTarget = "t".repeat(600);
     const meta = JSON.stringify({
@@ -59,7 +61,7 @@ describe("hr_outline · 诊断限额与去折叠 · 续 1", () => {
   });
 });
 
-describe("hr_outline · 诊断报文规模", () => {
+describe("hr_outline · diagnostic message sizes", () => {
   it("should count omitted diagnostics in the truncation message", () => {
     const outline = outlineOf(
       article("<section><p>x</p></section><header><p>y</p></header><h2>a</h2><h3>b</h3>"),
@@ -70,7 +72,7 @@ describe("hr_outline · 诊断报文规模", () => {
   });
 });
 
-describe("hr_outline · 三级收敛（最严一级）", () => {
+describe("hr_outline · three-level convergence (the strictest level)", () => {
   it("should keep only the truncation report when a single entry exceeds the byte limit", () => {
     const meta = JSON.stringify({
       annotations: [{ id: "a1", targetId: "x".repeat(2_000), comment: "c", status: "pending_ai" }],
@@ -82,7 +84,7 @@ describe("hr_outline · 三级收敛（最严一级）", () => {
   });
 });
 
-describe("hr_outline · 层级继承", () => {
+describe("hr_outline · level inheritance", () => {
   // Pinned current behavior: an inner section with no heading of its own inherits the
   // parent's level=2 but an empty text (it does not inherit the parent's heading text).
   // The spec only says "a section takes its first heading" and is silent on whether a

@@ -1,21 +1,26 @@
-// 这层管：三集合（BLOCK_TAGS / ADDRESSABLE_TAGS / PATCHABLE_TAGS）之间的包含关系；纯数据断言，不碰 IO。
+// This layer owns the containment relations among the three sets (BLOCK_TAGS /
+// ADDRESSABLE_TAGS / PATCHABLE_TAGS); pure data assertions, no IO.
 //
-// 三条都是模型节点必有 id + "只减项" 的硬前提：
-// 1. BLOCK_TAGS ⊆ ADDRESSABLE_TAGS：块级投影出来的每个元素都必须能被寻址（拿到 data-hr-id）。
-// 2. PATCHABLE_TAGS ⊆ ADDRESSABLE_TAGS：patch 目标是寻址面的减项，只能减不能凭空加。
-// 3. PATCHABLE_TAGS.size <= ADDRESSABLE_TAGS.size：同上，用基数再兜一层（防止同集被悄悄扩大）。
-// 破坏任一前提都应在 CI 变红，而不是等到"拿不到 id / 批注无处可挂 / patch 命中不存在的标签"才暴露。
+// All three are hard preconditions of "model nodes always have ids" + "subtractions only":
+// 1. BLOCK_TAGS ⊆ ADDRESSABLE_TAGS: every element projected as a block must be addressable
+//    (get a data-hr-id).
+// 2. PATCHABLE_TAGS ⊆ ADDRESSABLE_TAGS: patch targets are subtractions from the addressable
+//    surface — they may only shrink, never appear out of thin air.
+// 3. PATCHABLE_TAGS.size <= ADDRESSABLE_TAGS.size: same idea, backstopped once more by
+//    cardinality (prevents the set from being quietly enlarged).
+// Breaking any precondition should go red in CI, not wait until "can't get an id / nowhere to
+// hang an annotation / patch hits a nonexistent tag" shows up.
 
 import { ADDRESSABLE_TAGS, BLOCK_TAGS, PATCHABLE_TAGS } from "../src/html/constants";
 import { describe, expect, it } from "vitest";
 
-describe("html constants: 三集合关系", () => {
+describe("html constants: three-set relations", () => {
   it("should keep every BLOCK_TAGS entry inside ADDRESSABLE_TAGS", () => {
     const missing = [...BLOCK_TAGS].filter((tag) => !ADDRESSABLE_TAGS.has(tag));
     expect(missing).toEqual([]);
   });
 
-  it("should keep every PATCHABLE_TAGS entry inside ADDRESSABLE_TAGS (only 减项)", () => {
+  it("should keep every PATCHABLE_TAGS entry inside ADDRESSABLE_TAGS (subtractions only)", () => {
     const missing = [...PATCHABLE_TAGS].filter((tag) => !ADDRESSABLE_TAGS.has(tag));
     expect(missing).toEqual([]);
   });

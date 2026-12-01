@@ -1,5 +1,7 @@
-// 这层管：sanitize 双预设的对抗测试——以"解析→裁切→序列化→浏览器再解析"整条链判风险，
-// 不是只判单点决策。覆盖 mXSS、命名空间混淆、伪协议编码、raw-text 壳与幂等性。
+// This layer owns the adversarial tests for sanitize's two presets — judging risk across the
+// whole "parse → strip → serialize → re-parse in a browser" chain, not only single-point
+// verdicts. Covers mXSS, namespace confusion, pseudo-protocol encoding, raw-text shells and
+// idempotency.
 
 import { parse as parse5 } from "parse5";
 import type { DefaultTreeAdapterTypes } from "parse5";
@@ -23,8 +25,10 @@ import { ARTICLE_DOC, DOC_FILE } from "./io/fixtures";
 import { readTextAt, withWorkspace, writeBytesAt } from "./io/harness";
 
 /**
- * 打印稿管线的等价裁切（print-html.ts 的判定组合）：整删命中 → 外链资源命中 → 剥属性。
- * 与 `ops/import` 的剥离层同构但不去壳/不投影——这里只测 sanitize 判定，不测 import 的块投影。
+ * The print pipeline's equivalent stripping (print-html.ts's verdict combination): whole-removal
+ * hit → external-resource hit → attribute stripping.
+ * Isomorphic to `ops/import`'s stripping layer but without shell removal/projection — this file
+ * only tests sanitize verdicts, not import's block projection.
  */
 const cleaned = (node: HtmlNode, preset: SanitizePreset): HtmlNode | undefined => {
   if (node.kind === "document") {
@@ -59,7 +63,7 @@ const sanitizedToHtml = (html: string, preset: SanitizePreset): string => {
   });
 };
 
-/** 浏览器视角：`hr export`/`hr pdf` 的产物在开启脚本的浏览器里解析——`<noscript>` 是 raw text。 */
+/** Browser view: the `hr export`/`hr pdf` product parsed in a scripting-enabled browser — `<noscript>` is raw text. */
 const browserParsedElements = (html: string): HtmlElementNode[] => {
   const document = parse5(html, { scriptingEnabled: true });
   const found: HtmlElementNode[] = [];
@@ -72,7 +76,7 @@ const browserParsedElements = (html: string): HtmlElementNode[] => {
         children: [],
       });
     }
-    // Template 的真身内容在 `.content`（parse5 的 `childNodes` 为空）；其余 ParentNode 直接取 childNodes。
+    // A template's real content lives in `.content` (parse5's `childNodes` is empty); other ParentNodes use childNodes directly.
     const children =
       "childNodes" in node ? ("content" in node ? node.content.childNodes : node.childNodes) : [];
     for (const child of children) walk(child);
@@ -88,39 +92,44 @@ const liveEventAttributes = (html: string): readonly string[] =>
       .map(([name, value]) => `${element.tag} ${name}=${value}`),
   );
 
-describe("sanitize 对抗 · 已知疑点结论：<xmp> 文本透传", () => {
+describe("sanitize adversarial · resolved doubt: <xmp> text pass-through", () => {
   const DOC = "<article><xmp><script>alert(1)</script></xmp><p>正文</p></article>";
 
   it("should keep <xmp> and pass its script-looking text through under print", () => {
     const out = sanitizedToHtml(DOC, "print");
 
-    // 透传是事实：text 不转义（xmp 在 RAW_TEXT_TAGS）。这是本测试要记录的既有行为。
+    // Pass-through is a fact: text is not escaped (xmp is in RAW_TEXT_TAGS). This test records the existing behavior.
     expect(out).toContain("<xmp><script>alert(1)</script></xmp>");
   });
 
   it("should prove the xmp passthrough is inert when a browser re-parses it", () => {
     const out = sanitizedToHtml(DOC, "print");
 
-    // 结论：不构成真实 XSS——`<xmp>` 在解析器与浏览器两侧都是 raw text，
-    // 透传的是文本节点不是元素；且经解析器产出的 text 不可能含 `</xmp`（它在那里截断）。
+    // Conclusion: no real XSS — `<xmp>` is raw text on both the parser and the browser side, so
+    // what passes through is a text node, not an element; and a text produced by the parser
+    // cannot contain `</xmp` (it was already cut there).
     const elements = browserParsedElements(out);
     expect(elements.filter((element) => element.tag === "script")).toEqual([]);
     expect(liveEventAttributes(out)).toEqual([]);
   });
 });
 
-describe("sanitize 对抗 · <noscript> 的 raw-text 歧义", () => {
-  // `<noscript>` 内容被解析成标记后序列化回 HTML，其中属性值/注释里的 `</noscript>`
-  // 会在脚本开启的浏览器里截断 raw text 造出活元素（mXSS）。整删整个子树是唯一收口：
-  // 只剥属性仍会留下 `</noscript>` 边界字符被当文本/标记重新切开。
+describe("sanitize adversarial · the <noscript> raw-text ambiguity", () => {
+  // `<noscript>` content parsed as markup and serialized back to HTML — a `</noscript>` inside
+  // attribute values/comments would cut the raw text short in a scripting-enabled browser and
+  // produce live elements (mXSS). Removing the whole subtree is the only closing option:
+  // stripping attributes only still leaves the `</noscript>` boundary characters to be re-cut as
+  // text/markup.
   const ATTR_ESCAPE =
     '<div><noscript><p title="</noscript><img src=x onerror=alert(1)>"></noscript></div>';
 
   it("should drop noscript and its whole subtree under print, leaving no live element", async () => {
     await withWorkspace(async (dir) => {
       await writeBytesAt(join(dir, DOC_FILE), new TextEncoder().encode(ARTICLE_DOC));
-      // 注入链与汇报一致：`hr_patch_node` 的 append 允许 `<noscript>`（它不在片段禁用名单里），
-      // 属性值里的 `</noscript>` 也只是普通字符——真正的防线在打印裁切侧。
+      // Consistent with the injection chain and the report: `hr_patch_node`'s append allows
+      // `<noscript>` (it is not on the fragment blocklist), and a `</noscript>` inside an
+      // attribute value is just ordinary characters — the real defense is on the print-stripping
+      // side.
       const result = await patchFile(
         {
           workspace: dir,
@@ -151,7 +160,7 @@ describe("sanitize 对抗 · <noscript> 的 raw-text 歧义", () => {
   });
 });
 
-describe("sanitize 对抗 · 命名空间与二次入口", () => {
+describe("sanitize adversarial · namespaces and second entry points", () => {
   it.each([
     "<svg><script>alert(1)</script></svg>",
     '<math><annotation-xml encoding="text/html"><script>alert(1)</script></annotation-xml></math>',
@@ -167,7 +176,7 @@ describe("sanitize 对抗 · 命名空间与二次入口", () => {
   });
 
   it("should strip mXSS-shaped markup down to inert content under print", () => {
-    // 经典 mglyph/mtext 混合命名空间逃逸形：无论解析器怎么重排，out 里不许出现事件属性。
+    // The classic mglyph/mtext mixed-namespace escape shape: however the parser reorders it, no event attribute may appear in the output.
     const hostile =
       '<math><mtext><table><mglyph><style><!--</style><img title="--><img src=1 onerror=alert(1)>">';
     const out = sanitizedToHtml(`<article>${hostile}</article>`, "print");
@@ -176,7 +185,7 @@ describe("sanitize 对抗 · 命名空间与二次入口", () => {
   });
 });
 
-describe("sanitize 对抗 · 伪协议编码", () => {
+describe("sanitize adversarial · pseudo-protocol encoding", () => {
   it.each([
     '<a href="&#106;avascript:alert(1)">x</a>',
     '<a href="java&Tab;script:alert(1)">x</a>',
@@ -190,9 +199,10 @@ describe("sanitize 对抗 · 伪协议编码", () => {
   });
 });
 
-describe("sanitize 对抗 · style 属性的外链 url() 口径", () => {
-  // 判定前先按 CSS 规范解码转义、容忍引号内空白与大小写变体：浏览器拿到 `url(\68 ttp://…)`
-  // 或 `url( ' http://…' )` 会真发外链请求，只看字面 `url(//` 等于漏判。
+describe("sanitize adversarial · external url() convention in style attributes", () => {
+  // The verdict first decodes escapes per CSS spec and tolerates whitespace inside quotes and
+  // case variants: a browser handed `url(\68 ttp://…)` or `url( ' http://…' )` really issues the
+  // external request, so matching only the literal `url(//` would be a miss.
   it.each([
     '<p style="background:url(http://evil.example/x.png)">x</p>',
     '<p style="background:url(//evil.example/x.png)">x</p>',
@@ -215,8 +225,9 @@ describe("sanitize 对抗 · style 属性的外链 url() 口径", () => {
   });
 
   it("should treat non-hex escapes, line continuations and invalid code points per CSS Syntax", () => {
-    // 解码器的其余三条支路：`\!` 是单字符转义、`\<LF>` 是行接续（删掉）、
-    // `\0`/`\110000`/`\d800` 越界或代理项一律归一 U+FFFD——都不是 url()，样式原样保留。
+    // The decoder's other three branches: `\!` is a single-char escape, `\<LF>` is a line
+    // continuation (deleted), and `\0`/`\110000`/`\d800` (out-of-range or surrogate) all
+    // normalize to U+FFFD — none is url(), so the style is kept verbatim.
     const out = sanitizedToHtml(
       "<article><p style=\"content:'\\!\\\n\\0 \\110000 \\d800 x'\">x</p></article>",
       "print",
@@ -227,7 +238,7 @@ describe("sanitize 对抗 · style 属性的外链 url() 口径", () => {
   });
 });
 
-describe("sanitize 对抗 · 整删名单的完整覆盖", () => {
+describe("sanitize adversarial · full coverage of the whole-removal list", () => {
   it.each([
     '<iframe srcdoc="<script>alert(1)</script>"></iframe>',
     '<base href="https://evil.example/">',
@@ -246,7 +257,7 @@ describe("sanitize 对抗 · 整删名单的完整覆盖", () => {
   });
 });
 
-describe("sanitize 对抗 · 幂等性", () => {
+describe("sanitize adversarial · idempotency", () => {
   const HOSTILES = [
     '<article><noscript><p title="</noscript><img src=x onerror=alert(1)>"></noscript><p>ok</p></article>',
     '<article><xmp><script>alert(1)</script></xmp><p style="color:red" onclick="f()">ok</p></article>',
@@ -266,7 +277,7 @@ describe("sanitize 对抗 · 幂等性", () => {
   );
 });
 
-describe("hasExecutableContent · 漏报面", () => {
+describe("hasExecutableContent · false-negative surface", () => {
   it("should report executable for javascript: in form action", () => {
     expect(
       hasExecutableContent(parseHtml('<form action="javascript:alert(1)"><p>x</p></form>').root),

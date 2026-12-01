@@ -1,4 +1,5 @@
-// 这层管：`classifyDocument` 的三档划分——managed / normalizable / foreign（含 articles 计数与 reason 文案）。
+// This layer owns `classifyDocument`'s three-way verdict — managed / normalizable / foreign
+// (including the articles count and the reason wording).
 
 import { describe, expect, it } from "vitest";
 

@@ -1,4 +1,5 @@
-// 这层管：排版约束在写入时就生效——`applyPatch` 照常落盘，但把片段的排版问题随 warnings 带出来。
+// This layer owns: layout constraints take effect at write time — `applyPatch` still lands on
+// disk as usual, but carries the fragment's layout problems out as warnings.
 
 import { describe, expect, it } from "vitest";
 
@@ -11,7 +12,7 @@ const warningsOf = (html: string): readonly string[] =>
     (warning) => `${warning.code}@${warning.path ?? ""}`,
   );
 
-describe("applyPatch · 排版警告", () => {
+describe("applyPatch · layout warnings", () => {
   it("should surface an inline style in the fragment as a warning and still patch", () => {
     const outcome = applyPatch(DOC, {
       targetId: "p1",

@@ -4,16 +4,17 @@ import { injectNodeIds, parseHtml, validateDocument } from "../src/index";
 import { DIAGNOSTIC_SEVERITY } from "../src/html/constants";
 import type { Diagnostic, DiagnosticCode } from "../src/index";
 
-// 契约：validateDocument 与解析层的诊断同处一个 code 空间、按文档序稳定、
-// 按 `code|path|message` 去重；四个新码的严重度与“每处一条”的粒度都在这里钉住。
+// Contract: validateDocument's diagnostics share the parse layer's code space, are stable in
+// document order, and dedupe on `code|path|message`; the four new codes' severity and "one per
+// occurrence" granularity are pinned here.
 //
-// 注入会先把重复 id 去掉（保留第一个，其余给 `id_reassigned`），
-// 所以 `duplicate_id` 只能由**未注入**的输入落出来——这正是读入口看到的形态。
+// Injection removes duplicate ids first (keeps the first, the rest get `id_reassigned`), so
+// `duplicate_id` can only fall out of **un-injected** input — exactly the shape the read entry sees.
 
 const validate = (html: string): readonly Diagnostic[] =>
   validateDocument(injectNodeIds(parseHtml(html)).parsed);
 
-/** 绕过注入：直接喂原始解析结果，重复 id 还在。 */
+/** Bypass injection: feed the raw parse result, so the duplicate ids are still there. */
 const validateRaw = (html: string): readonly Diagnostic[] => validateDocument(parseHtml(html));
 
 const triplesOf = (diagnostics: readonly Diagnostic[]): readonly string[] =>
@@ -45,7 +46,7 @@ describe("validateDocument · duplicate_id", () => {
   });
 });
 
-describe("validateDocument · duplicate_id · 续", () => {
+describe("validateDocument · duplicate_id · continued", () => {
   it("should count the article itself when it shares the id", () => {
     const diagnostics = validateRaw(
       '<article data-hr-id="dup"><p data-hr-id="dup">a</p><p data-hr-id="dup">b</p></article>',
@@ -69,7 +70,7 @@ describe("validateDocument · duplicate_id · 续", () => {
   });
 
   it("should leave no duplicate_id behind once injection has renamed the repeats", () => {
-    // 注入是“先改名”的那一半：第二个 `d` 变成新 id，于是 validate 看不到重复。
+    // Injection is the "rename first" half: the second `d` becomes a new id, so validate sees no duplicate.
     const diagnostics = validate(
       '<article data-hr-id="doc"><p data-hr-id="d">a</p><p data-hr-id="d">b</p></article>',
     );
@@ -86,7 +87,7 @@ describe("validateDocument · heading_level_jump", () => {
     expect(diagnostics.map((diagnostic) => diagnostic.code)).toEqual(["heading_level_jump"]);
     expect(diagnostics[0]?.severity).toBe("warning");
     expect(diagnostics[0]?.message).toBe("标题层级从 h2 跳到 h4（跳级 >1）");
-    // 序号是本节点在父节点 children 里的下标：h2 占 0，所以 h4 是 `h4[1]`。
+    // The index is the node's own index in the parent's children: h2 takes 0, so h4 is `h4[1]`.
     expect(diagnostics[0]?.path).toBe("html[0]>body[1]>article[0]>h4[1]");
   });
 
@@ -116,7 +117,7 @@ describe("validateDocument · heading_level_jump", () => {
   });
 });
 
-describe("validateDocument · article 数量", () => {
+describe("validateDocument · article counts", () => {
   it("should report multiple_article once per surplus article", () => {
     const diagnostics = validate(
       '<article data-hr-id="a1">x</article><article data-hr-id="a2">y</article><article data-hr-id="a3">z</article>',
@@ -144,10 +145,10 @@ describe("validateDocument · article 数量", () => {
   });
 });
 
-describe("validateDocument · 与解析诊断合并", () => {
+describe("validateDocument · merging with parse diagnostics", () => {
   it("should keep parser diagnostics first and remain stable across calls", () => {
-    // 注入先改名：`Bad Id` → invalid_hr_id（原地的）、第二个 `dup` → id_reassigned；
-    // 没过注入的 `duplicate_id` 在这里已经不存在了。
+    // Injection renames first: `Bad Id` → invalid_hr_id (in place), the second `dup` →
+    // id_reassigned; `duplicate_id` that injection would have handled no longer exists here.
     const html =
       "<article><h2>a</h2><h4>b</h4><p data-hr-id='Bad Id'>x</p><p data-hr-id='dup'>1</p><p data-hr-id='dup'>2</p></article>";
     const injected = injectNodeIds(parseHtml(html));
@@ -179,7 +180,7 @@ describe("validateDocument · 与解析诊断合并", () => {
   });
 });
 
-describe("validateDocument · 与解析诊断合并 · 续", () => {
+describe("validateDocument · merging with parse diagnostics · continued", () => {
   it("should flag an illegal id that reached validate without injection", () => {
     const diagnostics = validateDocument(
       parseHtml('<article data-hr-id="Bad Id"><p>a</p></article>'),
@@ -205,7 +206,7 @@ describe("validateDocument · 与解析诊断合并 · 续", () => {
   });
 
   it("should report an article without data-hr-id instead of throwing", () => {
-    // 未注入的输入：validate 只诊断（可恢复），toDocumentModel 才抛 invalid_document（不可恢复）。
+    // Un-injected input: validate only diagnoses (recoverable); toDocumentModel throws invalid_document (unrecoverable).
     const diagnostics = validateDocument(parseHtml("<article><p>a</p></article>"));
 
     expect(diagnostics.map((diagnostic) => diagnostic.code)).toEqual(["invalid_hr_id"]);
@@ -214,14 +215,18 @@ describe("validateDocument · 与解析诊断合并 · 续", () => {
   });
 });
 
-// 两层的 path 必须逐字同构（无前导 `>`，语法 `tag[i]>tag[i]>…`，锚在 `html[0]`）。
-// 下面这条把**同一份源文本、同一个 `<p>`** 同时送进两层：该 `<p>` 的 `data-hr-id` 对两层都不合法，
-// 于是 inject 层与 validate 层各报一条 `invalid_hr_id`，两条的 `path` 可以直接 `===` 比对。
-// 任何一层改口径（加前导 `>`、换分隔符、从 body 起算、兄弟序号偏位）都会红。
-// 注：不能用“合法重复 id”来构造 —— inject 的 `used` 集合是**预扫描**的（实测：生成 id 遇到文档已有的
-// `hr-xxxxxxxx` 会退避成 `hr-xxxxxxxx-2`），所以注入完成后不可能出现与已有 id 相同的重复，两层永远
-// 不会在同一个节上分别报 `invalid_hr_id` 与 `duplicate_id`。
-describe("validateDocument · path 与 injectNodeIds 同构", () => {
+// The two layers' paths must be verbatim-identical (no leading `>`, grammar `tag[i]>tag[i]>…`,
+// anchored at `html[0]`).
+// The case below feeds **the same source text, the same `<p>`** into both layers: that `<p>`'s
+// `data-hr-id` is illegal for both layers, so the inject layer and the validate layer each report
+// one `invalid_hr_id`, and the two `path`s can be compared with `===`.
+// Changing the convention on either side (adding a leading `>`, swapping the separator, counting
+// from body, off-by-one sibling index) turns this red.
+// Note: a "legal duplicate id" cannot be used to build this — inject's `used` set is
+// **pre-scanned** (observed: a generated id that collides with an existing `hr-xxxxxxxx` backs
+// off to `hr-xxxxxxxx-2`), so after injection no duplicate of an existing id can exist, and the
+// two layers can never report `invalid_hr_id` vs `duplicate_id` on the same node.
+describe("validateDocument · path isomorphic with injectNodeIds", () => {
   const CLASH = '<article data-hr-id="doc"><div><p data-hr-id="Bad Id">a</p></div></article>';
 
   it("should give one element byte-identical paths in both layers", () => {
@@ -238,10 +243,11 @@ describe("validateDocument · path 与 injectNodeIds 同构", () => {
   });
 });
 
-// 合并键是 `code|path|message`，而 `multiple_article` / `missing_article` 没有 path ——
-// 所以同一批诊断里必然同时出现"有 path"与"无 path"两种键。这条用例专门喂这两类，
-// 让 `validate.ts` 合并时 `diagnostic.path ?? ""` 的两条路径都真的被执行。
-describe("validateDocument · 合并键的 path 缺省", () => {
+// The merge key is `code|path|message`, and `multiple_article` / `missing_article` have no path —
+// so one batch of diagnostics necessarily contains both "has path" and "no path" keys. This case
+// feeds exactly those two kinds, so both paths of `diagnostic.path ?? ""` in `validate.ts`'s
+// merge really execute.
+describe("validateDocument · the merge key's missing path", () => {
   it("should merge a path-less diagnostic together with a path-bearing one", () => {
     const diagnostics = validateDocument(parseHtml('<div data-hr-id="Bad Id">x</div>'));
     const byCode = new Map(diagnostics.map((diagnostic) => [diagnostic.code, diagnostic]));

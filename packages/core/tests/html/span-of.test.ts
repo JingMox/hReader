@@ -1,6 +1,9 @@
-// 这层管：`spanOf`（`packages/core/src/html/span.ts`）——元素源码区间的单一存在性判据。
-// 三条臂都要真跑：有区间 / 元素在但没有 `span`（→ 零宽 `ZERO_SPAN`）/ 元素不存在（→ `null`）。
-// `null` 只表示"元素不存在"；"元素在但位置是零宽"必须由调用点自己判 `span.end <= span.start`。
+// This layer owns `spanOf` (`packages/core/src/html/span.ts`) — the single existence criterion
+// for an element's source span.
+// All three arms must really run: has a span / element exists but has no `span` (→ zero-width
+// `ZERO_SPAN`) / element does not exist (→ `null`).
+// `null` only means "element does not exist"; "element exists but is zero-width" must be judged
+// by the call site itself via `span.end <= span.start`.
 
 import { describe, expect, it } from "vitest";
 
@@ -34,21 +37,22 @@ const articleOf = (locations = true): HtmlElementNode => {
   return article;
 };
 
-describe("spanOf · 三种输入", () => {
+describe("spanOf · three inputs", () => {
   it("should return the span of an element parsed with locations", () => {
     const article = articleOf();
 
     const span = spanOf(article);
 
-    // 区间是**源码坐标**：整棵树的 `<article>` 必然覆盖 `[0, HTML.length)`。
+    // The span is a **source coordinate**: the `<article>` of the whole tree necessarily covers `[0, HTML.length)`.
     expect(span).toStrictEqual(article.span);
     expect(span.start).toBe(0);
     expect(span.end).toBe(HTML.length);
   });
 
   it("should return a zero-width span for an element without a span", () => {
-    // `locations: false` 的树**根本没有** `span` 字段（`span?: SourceSpan`）：元素在，所以答案是零宽，
-    // 不是 `null`——`null` 被保留给"元素不存在"，否则调用点会把"零宽"误当成"没有这个元素"。
+    // A `locations: false` tree has **no** `span` field at all (`span?: SourceSpan`): the element
+    // exists, so the answer is zero-width, not `null` — `null` is reserved for "element does not
+    // exist", otherwise call sites would mistake "zero-width" for "no such element".
     const bare = articleOf(false);
     expect(bare).not.toHaveProperty("span");
 
@@ -56,7 +60,7 @@ describe("spanOf · 三种输入", () => {
   });
 
   it("should return null when the element is missing", () => {
-    // 调用点常用 `.at(-1)`：没有这个元素时不能抛。
+    // Call sites often use `.at(-1)`: it must not throw when there is no such element.
     expect(spanOf(undefined)).toBeNull();
   });
 });
