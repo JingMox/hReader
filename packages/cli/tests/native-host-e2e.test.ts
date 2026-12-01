@@ -293,10 +293,17 @@ describe("hr install-browser-host", () => {
         });
         const after = await runCli(["install-browser-host", "--status", "--json"], {
           env: { HREADER_HOME: home },
+          cwd: workspace,
         });
         expect(after.code).toBe(0);
         const data = fieldOf(parseJsonLine(after.stdout), "data");
-        expect(keysOf(data)).toEqual(["browsers", "workspaces", "defaultWorkspaceId", "registry"]);
+        expect(keysOf(data)).toEqual([
+          "browsers",
+          "workspaces",
+          "defaultWorkspaceId",
+          "registry",
+          "workspaceRegistered",
+        ]);
         expect(fieldOf(fieldOf(data, "browsers"), "chrome")).toEqual({
           installed: true,
           launcherOk: true,
@@ -310,8 +317,19 @@ describe("hr install-browser-host", () => {
         // Labels must be bare names — a path in here is exactly the leak the checker guards.
         expect(String(fieldOf(workspaces[0], "label"))).not.toContain("/");
         expect(fieldOf(data, "registry")).toBe("ok");
+        // The verdict is cwd-relative: inside the registered dir it is true, elsewhere false.
+        expect(fieldOf(data, "workspaceRegistered")).toBe(true);
         assertNoHostPaths(after.stdout, [workspace, home]);
         assertNoHostPaths(after.stderr, [workspace, home]);
+        const elsewhere = await runCli(["install-browser-host", "--status", "--json"], {
+          env: { HREADER_HOME: home },
+          cwd: home,
+        });
+        expect(elsewhere.code).toBe(0);
+        expect(
+          fieldOf(fieldOf(parseJsonLine(elsewhere.stdout), "data"), "workspaceRegistered"),
+        ).toBe(false);
+        assertNoHostPaths(elsewhere.stdout + elsewhere.stderr, [workspace, home]);
       });
     });
   });

@@ -4,10 +4,12 @@
 // and the command/run-level receipts. Output is asserted path-free — the JSON
 // is a desktop-shell contract that must never echo a host path.
 
+import { join } from "node:path";
+
 import { describe, expect, it } from "vitest";
 
 import { assertNoHostPaths } from "../../../tests/adversarial/no-host-paths.ts";
-import { fakeFs } from "../../core/tests/io/harness.ts";
+import { fakeFs, mkdirAt } from "../../core/tests/io/harness.ts";
 import {
   installBrowserHostCommand,
   type InstallBrowserHostInput,
@@ -96,6 +98,7 @@ describe("browserHostStatus", () => {
       workspaces: [],
       defaultWorkspaceId: null,
       registry: "missing",
+      workspaceRegistered: false,
     });
   });
 
@@ -211,7 +214,9 @@ describe("browserHostStatus", () => {
   });
 
   it("should fail closed on a manifest that cannot be parsed or is not an object", async () => {
-    for (const body of ["{corrupt", "[1,2]", '"just a string"', "{}"]) {
+    // `null` parses fine yet is not a record — dropping the null conjunct in
+    // manifestInstalled/launcherOkOf would throw instead of answering false.
+    for (const body of ["{corrupt", "[1,2]", '"just a string"', "null", "{}"]) {
       const fake = fakeFs({ [`${CHROME_DIR}/${MANIFEST_FILE}`]: body });
       fake.state.files.set(LAUNCHER, bytes("x"));
       const status = await browserHostStatus(
@@ -221,6 +226,52 @@ describe("browserHostStatus", () => {
       expect(status.browsers.chrome.installed).toBe(false);
       expect(status.browsers.chrome.launcherOk).toBe(false);
     }
+  });
+
+  it("should judge workspaceRegistered by the stored real path, never the basename", async () => {
+    const fake = fakeFs({});
+    fake.state.dirs.add("/a/lib");
+    fake.state.dirs.add("/b/lib");
+    fake.state.dirs.add("/ws/second");
+    fake.state.dirs.add("/other");
+    fake.state.links.set("/alias", "/a/lib");
+    await addWorkspace(HOME, "/a/lib", fake.port);
+    await addWorkspace(HOME, "/ws/second", fake.port);
+    const statusOf = (workspace?: string) =>
+      browserHostStatus({ home: HOME, platform: "linux", workspace }, installDepsOf(fake));
+    // The registered dir itself, and a symlinked alias that realpaths to it.
+    expect((await statusOf("/a/lib")).workspaceRegistered).toBe(true);
+    expect((await statusOf("/alias")).workspaceRegistered).toBe(true);
+    // A hit on any entry counts, not every entry.
+    expect((await statusOf("/ws/second")).workspaceRegistered).toBe(true);
+    // A different folder with the same name is NOT the registered workspace.
+    expect((await statusOf("/b/lib")).workspaceRegistered).toBe(false);
+    expect((await statusOf("/other")).workspaceRegistered).toBe(false);
+    // An unresolvable workspace and an absent argument both mean unregistered;
+    // the registry verdict itself is unaffected by a workspace that won't resolve.
+    const unresolvable = await statusOf("/missing");
+    expect(unresolvable.workspaceRegistered).toBe(false);
+    expect(unresolvable.registry).toBe("ok");
+    expect((await statusOf()).workspaceRegistered).toBe(false);
+  });
+
+  it("should report workspaceRegistered false when the registry is missing or invalid", async () => {
+    const missing = fakeFs({});
+    missing.state.dirs.add("/ws/lib");
+    const absent = await browserHostStatus(
+      { home: HOME, platform: "linux", workspace: "/ws/lib" },
+      installDepsOf(missing),
+    );
+    expect(absent.registry).toBe("missing");
+    expect(absent.workspaceRegistered).toBe(false);
+    const corrupt = fakeFs({ [hostConfigPathOf(HOME)]: "{corrupt" });
+    corrupt.state.dirs.add("/ws/lib");
+    const invalid = await browserHostStatus(
+      { home: HOME, platform: "linux", workspace: "/ws/lib" },
+      installDepsOf(corrupt),
+    );
+    expect(invalid.registry).toBe("invalid");
+    expect(invalid.workspaceRegistered).toBe(false);
   });
 
   it("should keep launcherOk honest when path is missing/non-string or origins do not pin the extension", async () => {
@@ -256,6 +307,18 @@ describe("browserHostStatus", () => {
       (await browserHostStatus({ home: HOME, platform: "linux" }, installDepsOf(foreign))).browsers
         .chrome,
     ).toEqual({ installed: false, launcherOk: true });
+
+    // Extra origins alongside ours do not disqualify the install — the pin is `some`, not `every`.
+    const shared = fakeFs({});
+    shared.state.files.set(
+      `${CHROME_DIR}/${MANIFEST_FILE}`,
+      bytes(manifest(LAUNCHER, [EXTENSION_ORIGIN, "chrome-extension://other/"])),
+    );
+    shared.state.files.set(LAUNCHER, bytes("#!/bin/sh\n"));
+    expect(
+      (await browserHostStatus({ home: HOME, platform: "linux" }, installDepsOf(shared))).browsers
+        .chrome,
+    ).toEqual({ installed: true, launcherOk: true });
   });
 });
 
@@ -388,6 +451,7 @@ describe("installBrowserHostCommand · --status receipt", () => {
     status: true,
     addWorkspace: undefined,
     removeWorkspace: undefined,
+    statusWorkspace: undefined,
     home: HOME,
     platform: "linux",
     execPath: "/usr/bin/node",
@@ -398,15 +462,21 @@ describe("installBrowserHostCommand · --status receipt", () => {
     ...over,
   });
 
-  it("should emit the pinned JSON shape — browsers/workspaces/defaultWorkspaceId/registry, no paths", async () => {
+  it("should emit the pinned JSON shape — browsers/workspaces/defaultWorkspaceId/registry/workspaceRegistered, no paths", async () => {
     const fake = fakeFs({});
     fake.state.dirs.add("/ws/lib");
     await addWorkspace(HOME, "/ws/lib", fake.port);
     await seedInstall(fake, ["chrome"]);
-    const text = await installBrowserHostCommand(statusInput(fake));
+    const text = await installBrowserHostCommand(statusInput(fake, { statusWorkspace: "/ws/lib" }));
     const envelope = parseJsonLine(text) as Record<string, unknown>;
     const data = fieldOf(envelope, "data");
-    expect(keysOf(data)).toEqual(["browsers", "workspaces", "defaultWorkspaceId", "registry"]);
+    expect(keysOf(data)).toEqual([
+      "browsers",
+      "workspaces",
+      "defaultWorkspaceId",
+      "registry",
+      "workspaceRegistered",
+    ]);
     expect(keysOf(fieldOf(data, "browsers"))).toEqual(["chrome", "edge"]);
     expect(fieldOf(fieldOf(data, "browsers"), "chrome")).toEqual({
       installed: true,
@@ -419,6 +489,7 @@ describe("installBrowserHostCommand · --status receipt", () => {
     expect(fieldOf(data, "workspaces")).toEqual([{ id: "lib", label: "lib" }]);
     expect(fieldOf(data, "defaultWorkspaceId")).toBe("lib");
     expect(fieldOf(data, "registry")).toBe("ok");
+    expect(fieldOf(data, "workspaceRegistered")).toBe(true);
     assertNoHostPaths(text, [HOME]);
   });
 
@@ -492,7 +563,35 @@ describe("run · install-browser-host --status dispatch", () => {
       });
       expect(fieldOf(data, "registry")).toBe("ok");
       expect(listOf(fieldOf(data, "workspaces")).length).toBe(1);
+      // The status ran with cwd = the registered workspace.
+      expect(fieldOf(data, "workspaceRegistered")).toBe(true);
       assertNoHostPaths(out.join(""), [home]);
+    });
+  });
+
+  it("should compare the invocation cwd against the stored real path, not the basename", async () => {
+    await withTempDir(async (root) => {
+      const home = join(root, "home");
+      const registered = join(root, "a", "lib");
+      const sameNamed = join(root, "b", "lib");
+      await mkdirAt(registered);
+      await mkdirAt(sameNamed);
+      await mkdirAt(home);
+      const install = ioOf(home, registered);
+      expect(
+        await run(["install-browser-host", "--workspace", registered, "--json"], install.io),
+      ).toBe(0);
+      // Same basename, different real dir: not the registered workspace.
+      const other = ioOf(home, sameNamed);
+      expect(await run(["install-browser-host", "--status", "--json"], other.io)).toBe(0);
+      expect(
+        fieldOf(fieldOf(parseJsonLine(other.out.join("")), "data"), "workspaceRegistered"),
+      ).toBe(false);
+      // The registered dir itself reports true.
+      const mine = ioOf(home, registered);
+      expect(await run(["install-browser-host", "--status", "--json"], mine.io)).toBe(0);
+      const data = fieldOf(parseJsonLine(mine.out.join("")), "data");
+      expect(fieldOf(data, "workspaceRegistered")).toBe(true);
     });
   });
 

@@ -14,6 +14,7 @@ import {
   type WriteCaptureInput,
 } from "../../src/capture/contracts";
 import { isCaptureDirSegment } from "../../src/capture/dir-segment";
+import { encodeUtf8 } from "../../src/io/bytes";
 import { writeCapture } from "../../src/capture/write";
 import { isInside } from "../../src/io/paths";
 import { parseHtml } from "../../src/html/parse";
@@ -350,6 +351,205 @@ describe("writeCapture · hostile asset paths", () => {
       await codeOfAsync(() => run(rig, { assets: [assetOf("ok.png"), { ...assetOf(path) }] })),
     ).toBe("invalid_input");
     expect(leftoversOf(rig.fake, before)).toEqual([]);
+  });
+
+  // Asset names are far more permissive than dir segments — spaces, dots,
+  // unicode controls all land verbatim under `assets/`. What they may not do
+  // is collide or break on a Windows checkout: no device-name stems (the part
+  // before the first `.`, with trailing spaces and dots trimmed, matched
+  // case-insensitively on every platform), no Windows-illegal characters
+  // (`<>:"|?*`, C0 controls, DEL — a `:` names an alternate data stream) and
+  // no trailing `.`/` `, which Windows strips so two spellings name one file.
+  const accepted = [
+    "icon.png",
+    "console.js",
+    "com10.png",
+    "nullish.css",
+    "conx",
+    "x.con",
+    "a name.png",
+    "sub/icon.png",
+    // Only trailing spaces are stripped — an internal one stays legal.
+    "a b.png",
+    "a-b_c(1).png",
+    "图.png",
+    "é.png",
+    // CONIN/CONOUT without the $ are plain names, not device aliases.
+    "conin.png",
+    "conout.js",
+  ] as const;
+
+  it.each(accepted)("should land asset path %j inside assets/", async (path) => {
+    const rig = rigOf();
+    const result = await run(rig, { assets: [assetOf(path)] });
+    expect(result.path).toBe("docs/my-page/index.html");
+    expect(rig.fake.state.files.has(join(WS, "docs/my-page/assets", path))).toBe(true);
+  });
+
+  // The shared corpus runs through the same check: entries a POSIX asset name
+  // may legitimately keep stay whitelisted (they land strictly inside
+  // `assets/`); everything else must come back `invalid_input` with zero
+  // writes — new corpus entries refuse by default until whitelisted here.
+  const containedCorpusPaths = new Set([
+    "pct-dotdot",
+    "pct-dotdot-slash",
+    "pct-slash",
+    "mixed-encoding",
+    "long-name-300",
+    "long-path-joined",
+    "leading-space",
+    "dotfile",
+    "hreader-meta",
+    "nbsp-in-name",
+    "ideographic-space",
+    "zwj-in-name",
+    "zwsp-in-name",
+    "rlo-in-name",
+    "lri-in-name",
+    "bom-prefix",
+    "double-space",
+    "cjk-leading-space",
+    "astral-64-256b",
+  ]);
+
+  it.each(HOSTILE_PATHS)(
+    "should refuse corpus asset path $id or land it inside assets/",
+    async ({ id, path }) => {
+      const rig = rigOf();
+      const before = pathsOf(rig.fake);
+      if (containedCorpusPaths.has(id)) {
+        const result = await run(rig, { assets: [assetOf(path)] });
+        expect(result.path).toBe("docs/my-page/index.html");
+        expect(rig.fake.state.files.has(join(WS, "docs/my-page/assets", path))).toBe(true);
+      } else {
+        expect(await codeOfAsync(() => run(rig, { assets: [assetOf(path)] }))).toBe(
+          "invalid_input",
+        );
+        expect(leftoversOf(rig.fake, before)).toEqual([]);
+      }
+    },
+  );
+
+  // The property's independent judge: the SAME Windows spec the writer
+  // implements, written from scratch — reserved stems (trimmed of trailing
+  // spaces and dots before the first `.`), the seven illegal characters, the
+  // C0 controls and DEL, and a trailing `.`/` ` — ANDed with the POSIX gates
+  // the writer already had (no NUL/backslash/leading `/`, no empty/`.`/`..`
+  // segment, the byte cap).
+  const JUDGE_RESERVED = new Set([
+    "con",
+    "prn",
+    "aux",
+    "nul",
+    "conin$",
+    "conout$",
+    "com0",
+    "com1",
+    "com2",
+    "com3",
+    "com4",
+    "com5",
+    "com6",
+    "com7",
+    "com8",
+    "com9",
+    "lpt0",
+    "lpt1",
+    "lpt2",
+    "lpt3",
+    "lpt4",
+    "lpt5",
+    "lpt6",
+    "lpt7",
+    "lpt8",
+    "lpt9",
+    "com¹",
+    "com²",
+    "com³",
+    "lpt¹",
+    "lpt²",
+    "lpt³",
+  ]);
+  /* eslint-disable-next-line no-control-regex -- the judge deliberately matches C0/DEL. */
+  const JUDGE_ILLEGAL = /[<>:"|?*\u0000-\u001f\u007f]/u;
+  const judgeAssetOk = (path: string): boolean => {
+    if (path.includes("\0") || path.includes("\\") || path.startsWith("/")) return false;
+    if (encodeUtf8(path).length > CAPTURE_LIMITS.assetPathBytes) return false;
+    for (const segment of path.split("/")) {
+      if (segment === "" || segment === "." || segment === "..") return false;
+      if (JUDGE_ILLEGAL.test(segment)) return false;
+      const stemEnd = segment.indexOf(".");
+      const stem = (stemEnd === -1 ? segment : segment.slice(0, stemEnd)).replace(/[. ]+$/u, "");
+      if (JUDGE_RESERVED.has(stem.toLowerCase())) return false;
+      if (segment.endsWith(".") || segment.endsWith(" ")) return false;
+    }
+    return true;
+  };
+
+  it("should accept a random asset path iff the independent Windows judge accepts it", async () => {
+    const piece = fc.constantFrom(
+      "a",
+      "b",
+      "con",
+      "CON",
+      "nul",
+      "aux",
+      "prn",
+      "com1",
+      "lpt9",
+      "com¹",
+      "conin$",
+      "CONOUT$",
+      "conin",
+      "conout",
+      ".",
+      "..",
+      " ",
+      "  ",
+      ".png",
+      ".css",
+      ". ",
+      " .",
+      "txt",
+      "图",
+      "é",
+      "_",
+      "-",
+      "(",
+      ")",
+      "%",
+      "name",
+      ":",
+      "<",
+      ">",
+      '"',
+      "|",
+      "?",
+      "*",
+      "\t",
+      "\x1f",
+      "\x7f",
+      "\n",
+      "\\",
+      "\0",
+      "/",
+      "console",
+      "com10",
+    );
+    const pathArb = fc
+      .array(piece, { minLength: 1, maxLength: 6 })
+      .map((pieces) => pieces.join(""));
+    await fc.assert(
+      fc.asyncProperty(pathArb, async (path) => {
+        const rig = rigOf();
+        const verdict = await codeOfAsync(() => run(rig, { assets: [assetOf(path)] }));
+        expect(verdict === "no_throw", JSON.stringify(path)).toBe(judgeAssetOk(path));
+        if (judgeAssetOk(path)) {
+          expect(rig.fake.state.files.has(join(WS, "docs/my-page/assets", path))).toBe(true);
+        }
+      }),
+      { numRuns: 300 },
+    );
   });
 
   it("should refuse a duplicated asset path before any write", async () => {

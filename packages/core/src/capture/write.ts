@@ -21,7 +21,7 @@ import type { FileStat, PatchDeps } from "../io/ports";
 import { setDocMeta } from "../ops/doc-meta-ops";
 import { cutAtCodePoint } from "../text/truncate";
 import { CAPTURE_LIMITS, type WriteCaptureInput, type WriteCaptureResult } from "./contracts";
-import { isCaptureDirSegment } from "./dir-segment";
+import { isCaptureDirSegment, isReservedDirSegment } from "./dir-segment";
 import { sanitizeCaptureHtml } from "./sanitize";
 import { slugOf } from "./slug";
 
@@ -72,11 +72,25 @@ const invalidAssetPath = (path: string): HrError =>
   );
 
 /**
+ * Characters Windows names may never carry, all POSIX-legal: `<>:"|?*` (the
+ * `:` names an NTFS alternate data stream), the C0 controls and DEL. A synced
+ * workspace must not hold them either, so the refusal is unconditional.
+ */
+/* eslint-disable-next-line no-control-regex -- the C0/DEL match is the whole point of the check. */
+const WINDOWS_ILLEGAL_ASSET_CHAR = /[<>:"|?*\u0000-\u001f\u007f]/u;
+
+/**
  * An asset path is relative to the page's `assets/` dir: normalized segments
  * only — no `.`/`..`, no empties, no leading `/`, no NUL, no backslash. With
  * those gates the lexical join below is provably inside `assets/` (there is no
  * `..` left to climb out, and every parent inside the fresh slug dir was
- * created by this call, so no pre-existing symlink can be hit either).
+ * created by this call, so no pre-existing symlink can be hit either). Three
+ * Windows collisions are refused on every platform, same as `dir` (a synced
+ * workspace must not hold them): a segment carrying a Windows-illegal
+ * character; a segment whose stem — the part before the FIRST `.`, trimmed of
+ * trailing spaces and dots — is a reserved device name (`con .txt` and
+ * `aux. .css` still fold to the device); and a segment ending in `.` or ` `
+ * (Windows strips the trailer, so `a.png.` and `a.png ` both name `a.png`).
  */
 const assetSegmentsOf = (path: string): readonly string[] | undefined => {
   if (path.includes("\0") || path.includes("\\") || path.startsWith("/")) return undefined;
@@ -84,6 +98,11 @@ const assetSegmentsOf = (path: string): readonly string[] | undefined => {
   const segments = path.split("/");
   for (const segment of segments) {
     if (segment === "" || segment === "." || segment === "..") return undefined;
+    if (WINDOWS_ILLEGAL_ASSET_CHAR.test(segment)) return undefined;
+    const stemEnd = segment.indexOf(".");
+    const stem = stemEnd === -1 ? segment : segment.slice(0, stemEnd);
+    if (isReservedDirSegment(stem.replace(/[. ]+$/u, ""))) return undefined;
+    if (segment.endsWith(".") || segment.endsWith(" ")) return undefined;
   }
   return segments;
 };
