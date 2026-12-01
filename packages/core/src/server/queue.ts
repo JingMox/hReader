@@ -1,22 +1,24 @@
-// 这层管：进程内按文档的串行队列；跨进程互斥仍归文件锁，这里既不替代它也不改它的语义。
+// This layer: in-process per-document serial queue; cross-process mutual exclusion still belongs to the file lock — this neither replaces it nor changes its semantics.
 
 import { resolve } from "node:path";
 
-/** `Map` 里存的是“该 key 上最后一个任务跑完的信号”，不是任务本身。 */
+/** The `Map` stores "a signal that the last task on this key finished", not the task itself. */
 const tails = new Map<string, Promise<void>>();
 
 /**
- * `\0` 不会出现在路径或 docId 里，两段拼不成歧义键；`repo` 由调用方给启动期已 realpath 的根
- * （CLI 会做），这里只做纯字符串归一，不在热路径上碰磁盘。
+ * `\0` can't appear in a path or docId, so the two segments can't form an ambiguous key; `repo` is given
+ * by the caller as a startup-time realpath'd root (the CLI does it) — here it's only pure-string
+ * normalization, no disk on the hot path.
  */
 export const docQueueKey = (repo: string, docId: string): string => `${resolve(repo)}\0${docId}`;
 
-/** 成功与失败都要放行下一单：链尾只看“跑完了”，所以两条臂用同一个回调。 */
+/** Success and failure both release the next order: the chain tail only watches "finished", so both arms use the same callback. */
 const settled = (): undefined => undefined;
 
 /**
- * 先排队再拿文件锁：同文档并发时后来者停在内存里，不再每 `LOCK_RETRY_MS` 去 open/read 一次锁文件。
- * 前一个任务失败也要放行下一个（`then` 的两支同一个回调），否则一次失败会把队列焊死。
+ * Queue first, then take the file lock: same-document concurrency parks in memory instead of open/reading
+ * the lock file every `LOCK_RETRY_MS`. A failed task must still release the next one (the `then`'s two arms
+ * share a callback), otherwise one failure would weld the queue shut.
  */
 export const withDocQueue = <T>(key: string, work: () => Promise<T>): Promise<T> => {
   const previous = tails.get(key);

@@ -1,10 +1,10 @@
-// 这层管：服务端的裸类型（选项、daemon 记录、SSE 事件、HTTP 回复计划）；不含逻辑、不碰 IO。
-// diff 响应体删掉 `originNodeId` 与 `reason`——app 侧零读取，
-// `degraded` + `degradedReason` 已把"降没降级、为什么"说完。
+// This layer: the server's bare types (options, daemon record, SSE events, HTTP reply plans); no logic, no IO.
+// The diff response body drops `originNodeId` and `reason` — the app side reads neither,
+// and `degraded` + `degradedReason` already say "degraded or not, and why".
 
 import type { DiffResult } from "../annotations/diff";
 
-/** 三个超时都可通过 `timeouts` 覆盖（测试传 50 ms，不必真等 10 秒）。 */
+/** All three timeouts are overridable via `timeouts` (tests pass 50 ms instead of really waiting 10 seconds). */
 export interface Timeouts {
   readonly headersMs: number;
   readonly bodyMs: number;
@@ -26,21 +26,21 @@ export interface ThumbRequest {
 export type ThumbRender = (request: ThumbRequest) => Promise<Uint8Array>;
 
 export interface ServerOptions {
-  /** workspace 的真实路径：所有 docId 相对它解析，越界一律 403。 */
+  /** The workspace's real path: all docIds resolve relative to it; out-of-bounds is uniformly 403. */
   readonly workspace: string;
-  /** `0` 表示交给系统分配；`startServer` 返回真实端口。 */
+  /** `0` means let the system assign; `startServer` returns the real port. */
   readonly port: number;
-  /** `~/.hreader/daemon.json` 的父目录。 */
+  /** Parent directory of `~/.hreader/daemon.json`. */
   readonly home: string;
-  /** 打开的那篇文档（相对 workspace 的路径）：`/api/events` 的默认目标。 */
+  /** The document being opened (workspace-relative path): `/api/events`' default target. */
   readonly docId: string;
-  /** 构建产物目录（`index.html` + `assets/`）：`GET /`、`GET /assets/*` 从这里读；缺省由 CLI 补 `packages/app/dist`。 */
+  /** Build-artifact directory (`index.html` + `assets/`): `GET /`, `GET /assets/*` read from here; default is CLI-supplied `packages/app/dist`. */
   readonly appDir?: string;
-  /** `--allow-host` 的整体替换值；缺省用回环两种写法（`127.0.0.1:<port>`/`localhost:<port>`）。 */
+  /** `--allow-host`'s wholesale replacement value; defaults to the two loopback spellings (`127.0.0.1:<port>`/`localhost:<port>`). */
   readonly allowHosts?: readonly string[];
-  /** 诊断出口（帧头被替换、内部错误细节）；缺省丢弃，`--debug` 时由 CLI 接到 stderr。 */
+  /** Diagnostic outlet (replaced frame heads, internal error details); dropped by default, wired to stderr by the CLI under `--debug`. */
   readonly diagnose?: (message: string) => void;
-  /** 头部/体/空闲三档超时；缺省 10 s / 10 s / 30 s。 */
+  /** Header/body/idle timeout tiers; defaults 10 s / 10 s / 30 s. */
   readonly timeouts?: Partial<Timeouts>;
   /**
    * Injected thumbnail generator (`GET /api/doc/<docId>/thumb`): the CLI wires
@@ -58,23 +58,24 @@ export interface SseEvent {
 }
 
 /**
- * `GET /api/doc/<docId>/notes/<anId>/diff` 的响应体。
- * `nodeId` 是**当前文档**里那块的真实 id（重识别成功时与批注记录的旧 id 不同）。
+ * `GET /api/doc/<docId>/notes/<anId>/diff`'s response body.
+ * `nodeId` is that block's real id in the **current document** (differs from the annotation record's old id
+ * when re-identification succeeded).
  */
 export interface AnnotationDiffBody {
-  /** 供客户端据此丢弃过期 diff（响应可能比 `doc.changed` 先到）；**当前 app 尚未使用**。 */
+  /** Lets the client discard a stale diff (the response may arrive before `doc.changed`); **not yet used by the current app**. */
   readonly revision: string;
   readonly nodeId: string;
-  /** `chunks` 的可重建自证输入（起点）：core 侧测试用 `rebuild(chunks)` 与 `after` 交叉验证，`chunks` 才不是孤证。 */
+  /** `chunks`' rebuildable self-verification input (start): core-side tests cross-verify `rebuild(chunks)` against `after`, so `chunks` isn't sole evidence. */
   readonly before: string;
-  /** `chunks` 的可重建自证输入（终点）：`before` + `chunks` 必须逐字复原它。 */
+  /** `chunks`' rebuildable self-verification input (end): `before` + `chunks` must reproduce it verbatim. */
   readonly after: string;
   readonly chunks: DiffResult["chunks"];
   readonly degraded: boolean;
   readonly degradedReason?: string;
 }
 
-/** 处理器只产出数据，写 socket 与加安全头由 `server.ts` 统一做（处理器因此可单测）。 */
+/** Handlers only produce data; socket writing and security headers are done uniformly by `server.ts` (which keeps handlers unit-testable). */
 export interface Reply {
   readonly status: number;
   readonly headers: Readonly<Record<string, string>>;

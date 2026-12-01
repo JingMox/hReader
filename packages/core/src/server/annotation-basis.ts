@@ -1,5 +1,5 @@
-// 这层管：批注 diff 的"这块在哪"——块文本、先序槽位、快照基版与重识别。
-// 只回答位置与基版，不组装响应、不做错误映射（响应在 `annotation-replies.ts`）。
+// This layer: the annotation diff's "where is this block" — block text, pre-order slot, snapshot base version and re-identification.
+// Only answers position and base version — no response assembly, no error mapping (responses are in `annotation-replies.ts`).
 
 import { join } from "node:path";
 
@@ -15,7 +15,7 @@ import type { HandlerContext } from "./handlers";
 export const modelOf = (bytes: Uint8Array, label: string): DocumentModel =>
   toDocumentModel(parseHtml(decodeUtf8(bytes, label)));
 
-/** 一个模型节点 + 它的嵌套层数（根 = 0）。 */
+/** A model node + its nesting depth (root = 0). */
 interface FlatNode {
   readonly node: DocumentModel;
   readonly depth: number;
@@ -26,8 +26,8 @@ const flattenWithDepthOf = (model: DocumentModel): readonly FlatNode[] => {
   const stack: FlatNode[] = [{ node: model, depth: 0 }];
   for (let item = stack.pop(); item !== undefined; item = stack.pop()) {
     nodes.push(item);
-    // 先序 = 文档序：子节点反着入栈，这样"同位置"才有意义（位置兜底）。
-    // `depth` 是同一处兜底的另一半：只比 tag 会把“嵌套 li”错配到“另一个列表的顶层 li”（同型 P1）。
+    // Pre-order = document order: children push onto the stack in reverse — that's what makes "same position" meaningful (position fallback).
+    // `depth` is the other half of the same fallback: comparing only tags would mis-match a "nested li" to "another list's top-level li" (same-type P1).
     const children = item.node.children;
     for (let index = children.length - 1; index >= 0; index -= 1) {
       const child = children[index];
@@ -40,13 +40,13 @@ const flattenWithDepthOf = (model: DocumentModel): readonly FlatNode[] => {
 export const flattenOf = (model: DocumentModel): readonly DocumentModel[] =>
   flattenWithDepthOf(model).map((item) => item.node);
 
-/** 该块在模型里的文本；块不存在 → `undefined`（空块与"块没了"必须分开）。 */
+/** This block's text in the model; block missing → `undefined` (an empty block and "block gone" must stay distinct). */
 const blockTextOf = (model: DocumentModel, nodeId: string): string | undefined => {
   const nodes = flattenOf(model).filter((node) => node.id === nodeId);
   return nodes.length === 0 ? undefined : nodes.map((node) => node.text).join("\n");
 };
 
-/** 快照与当前文档里的"同一槽位"：先序位置 + 同 tag + 同嵌套层（三者缺一就只能算"块没了"）。 */
+/** "Same slot" in snapshot vs current document: pre-order position + same tag + same nesting depth (missing any one means "block gone"). */
 const sameSlotAs = (previous: FlatNode, slot: FlatNode | undefined): slot is FlatNode =>
   slot?.node.tag === previous.node.tag && slot.depth === previous.depth;
 
@@ -56,21 +56,23 @@ interface BlockBasis {
   readonly before: string;
   readonly after: string;
   /**
-   * 三档语义。这两个字段不上 wire，**只作 core 内部的重识别判据**：
-   * - 命中：`nodeId` = 命中 id，`originNodeId` 缺省（新旧相同，给了是噪音）；
-   * - 重识别成功：`nodeId` = 当前文档里那块的真实 id（旧 id 常已被 patch 换掉），
-   *   `originNodeId` = 批注记录里的旧 id，内部用它区分“同一块换了 id”与“另一块顶了位”；
-   * - `block_missing`：`nodeId` 与 `originNodeId` 都等于旧 id。
+   * Three semantic tiers. These two fields don't go on the wire — they're **core-internal re-identification
+   * criteria** only:
+   * - hit: `nodeId` = hit id, `originNodeId` omitted (old == new; supplying it is noise);
+   * - re-identified: `nodeId` = the block's real id in the current document (the old id was usually swapped
+   *   by patch), `originNodeId` = the old id in the annotation record — internally distinguishes "same
+   *   block, new id" from "another block took the slot";
+   * - `block_missing`: `nodeId` and `originNodeId` both equal the old id.
    */
   readonly nodeId: string;
   readonly originNodeId?: string;
-  /** 不是文案，是 `degraded` 的驱动输入：只要它出现，响应就必须声明降级。 */
+  /** Not copy — the driving input of `degraded`: whenever it appears, the response must declare degradation. */
   readonly reason?: ReidentifyReason;
-  /** 人话文案：前端直接显示，不做码表翻译。 */
+  /** Human copy: the frontend displays it verbatim, no code-table translation. */
   readonly degradedReason?: string;
 }
 
-/** 直接命中：有基版就用基版；历史里没有基版仍是这条批注自己的块，只报缺失（`originNodeId` 同值）。 */
+/** Direct hit: use the base version when available; without a base in history it's still this annotation's own block — report missing only (`originNodeId` same value). */
 const hitBasisOf = (nodeId: string, after: string, before: string | undefined): BlockBasis =>
   before === undefined
     ? {
@@ -84,11 +86,12 @@ const hitBasisOf = (nodeId: string, after: string, before: string | undefined): 
     : { before, after, nodeId };
 
 /**
- * 为什么会需要"重新识别"：`replace` 保留**片段根**的 id，但片段子树里的 id 由 `injectNodeIds`
- * 按"标签 + 兄弟序 + 文本前缀 + 路径摘要"重算；批注锚在子树里（或藏在片段之外的文桲里）
- * 就可能指向一个已不在盘上的 id。因此三档：`nodeId` 命中 → 正常；未命中但快照里同块在模型
- * 先序里同位置、同 tag、同嵌套层 → 按位置重识别（声明降级）；都不中 → 块已不存在（声明降级）。
- * **不**假装身份已确认。
+ * Why "re-identification" is needed: `replace` keeps the **fragment root**'s id, but ids inside the
+ * fragment subtree are recomputed by `injectNodeIds` from "tag + sibling ordinal + text prefix + path
+ * digest"; an annotation anchored inside the subtree (or hidden in text outside the fragment) may point
+ * at an id no longer on disk. Hence three tiers: `nodeId` hit → normal; missed but the same block in the
+ * snapshot sits at the same model pre-order position, same tag, same nesting depth → re-identify by
+ * position (declare degraded); neither → block is gone (declare degraded). Identity is **not** feigned.
  */
 export const blockBasisOf = async (
   ctx: HandlerContext,
@@ -101,9 +104,9 @@ export const blockBasisOf = async (
   const snapshots = await listSnapshots(ctx.deps, dir);
   const latest = latestOf(snapshots);
   if (latest === undefined) {
-    // 工作区还没有任何快照：当前文档里块还在 → 没有基版可比，整块都算新增（不降级）；
-    // 块也一起没了 → 两侧文本都是空串，但**不是"无变化"**：`degraded:false` 会被读成
-    // "字符级对比、两版一致"，而真相是块丢了（见 annotations-diff-basis.test.ts）。
+    // No snapshot in the workspace yet: the block still exists in the current document → no base to compare — count the whole block as new (not degraded);
+    // if the block is gone too → both texts are empty strings, but **not "no change"**: `degraded:false` would read as
+    // "character-level compare, two versions identical", while the truth is the block was lost (see annotations-diff-basis.test.ts).
     return direct === undefined
       ? {
           before: "",
@@ -125,7 +128,7 @@ export const blockBasisOf = async (
   return hitBasisOf(nodeId, direct, blockTextOf(latestModel, nodeId));
 };
 
-/** ID 已重建时按先序位置找"同一块"（位置 + tag + 嵌套层）；找不到同槽位的替身就老实报缺失。 */
+/** When the ID was rebuilt, find "the same block" by pre-order slot (position + tag + depth); if no same-slot substitute exists, honestly report missing. */
 interface ReidentifyArgs {
   readonly current: DocumentModel;
   readonly latestModel: DocumentModel;
@@ -133,11 +136,11 @@ interface ReidentifyArgs {
   readonly snapshots: Awaited<ReturnType<typeof listSnapshots>>;
 }
 
-/** 快照里这块的基版文本：就地改过就用快照里的新文本，否则用旧文本。 */
+/** This block's base text in the snapshot: if it was modified in place use the snapshot's new text, otherwise the old. */
 const beforeOfSlot = (previous: FlatNode, latestSlot: FlatNode | undefined): string =>
   sameSlotAs(previous, latestSlot) ? latestSlot.node.text : previous.node.text;
 
-/** 同一槽位的两档：当前文档里同位置同 tag 同层 → 重识别成功；否则块已不存在。 */
+/** Two tiers for a same-slot candidate: same position + same tag + same depth in the current document → re-identified; otherwise the block is gone. */
 const slotBasisOf = (
   previous: FlatNode,
   latestSlot: FlatNode | undefined,
@@ -148,7 +151,7 @@ const slotBasisOf = (
     ? {
         before: beforeOfSlot(previous, latestSlot),
         after: replacement.node.text,
-        // 重识别后 ID 已变：`nodeId` 给当前文档的真实 id，旧 id 只能当 `originNodeId` 用。
+        // The ID changed after re-identification: `nodeId` gets the real id in the current document; the old id can only serve as `originNodeId`.
         nodeId: replacement.node.id,
         originNodeId,
         reason: "block_reidentified",

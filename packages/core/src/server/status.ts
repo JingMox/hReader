@@ -1,10 +1,10 @@
-// 这层管：冻结错误码 → HTTP 状态码的唯一映射；不生成报文、不判鉴权。
+// This layer: the single frozen-error-code → HTTP-status mapping; doesn't generate messages, doesn't judge auth.
 
 import type { HrErrorCode } from "../hr-error";
 
-/** 服务端**会抛**的码；`anchor_lost` 是客户端的"锚点失效"reason，服务端永不抛。
- *  `llm_failure` / `file_exists` 只由 CLI 侧的风格提取抛出（提取不经 HTTP），同样不进本表；
- *  `empty_document` 同理只由 `hr export print` 在本地渲染层抛出；
+/** Codes the server **throws**; `anchor_lost` is the client's "anchor invalidated" reason — the server never throws it.
+ *  `llm_failure` / `file_exists` are only thrown by CLI-side style extraction (extraction doesn't go over HTTP), so they don't enter this table either;
+ *  `empty_document` likewise is only thrown by `hr export print` at the local rendering layer;
  *  the four Chrome codes all belong to CLI-side local rendering (launch/timeout/empty output) — the HTTP layer never throws them;
  *  the two template codes are only thrown by CLI/MCP-side template operations — the HTTP layer has no template route.
  */
@@ -28,7 +28,7 @@ export type ServerCode = Exclude<
   | "unknown_type"
 >;
 
-/** 客户端专用的码：HTTP 层永不抛它们，也不会为它们分配状态码。 */
+/** Client-only codes: the HTTP layer never throws them and never assigns them a status. */
 const CLIENT_ONLY_CODES: ReadonlySet<HrErrorCode> = new Set<HrErrorCode>([
   "anchor_lost",
   "llm_failure",
@@ -48,10 +48,10 @@ const CLIENT_ONLY_CODES: ReadonlySet<HrErrorCode> = new Set<HrErrorCode>([
   "unknown_type",
 ]);
 
-/** 类型守卫：`Set.has` 不缩窄联合类型，而 `statusOf` / 响应体都要缩窄后的码。 */
+/** Type guard: `Set.has` doesn't narrow the union, while `statusOf` / response bodies need the narrowed code. */
 export const isServerCode = (code: HrErrorCode): code is ServerCode => !CLIENT_ONLY_CODES.has(code);
 
-/** 4xx 只给"客户端能改对"的错；服务端自身故障一律 500，避免把基础设施问题伪装成输入问题。 */
+/** 4xx only for errors "the client can fix"; server-side failures are all 500 — don't dress infrastructure problems as input problems. */
 const STATUS: Readonly<Record<ServerCode, number>> = {
   invalid_html: 400,
   no_article: 422,
@@ -84,7 +84,7 @@ const STATUS: Readonly<Record<ServerCode, number>> = {
   daemon_already_running: 409,
   invalid_payload: 400,
   nothing_to_undo: 409,
-  // 文档缺 `data-hr-id` 与服务端口被占都是“可一步修好的状态”，不是请求本身写错了。
+  // A document missing `data-hr-id` and the server port being taken are both "states fixable in one step", not wrongly-written requests.
   needs_normalize: 409,
   port_in_use: 409,
   // A stale block address is likewise a "fixable in one step" state: re-list for a fresh address, then retry.

@@ -1,4 +1,4 @@
-// 这层管：`~/.hreader/daemon.json` 的读写删（原子写 + 0600）与"是否有点在听"的探活；不管 HTTP。
+// This layer: read/write/delete of `~/.hreader/daemon.json` (atomic write + 0600) and the "is anyone listening" probe; not HTTP.
 
 import { chmod } from "node:fs/promises";
 import { connect } from "node:net";
@@ -22,7 +22,7 @@ export const daemonFileOf = (home: string): string => join(home, STORE_DIR, DAEM
 const positiveInt = z.number().int().positive();
 const nonEmpty = z.string().min(1);
 
-/** `daemon.json` 的形状：CLI 与浏览器都靠它拿端口与一次性 token。 */
+/** `daemon.json`'s shape: both the CLI and the browser get the port and one-time token from it. */
 const daemonSchema = z.object({
   port: positiveInt,
   token: nonEmpty,
@@ -32,7 +32,7 @@ const daemonSchema = z.object({
 
 export type DaemonInfo = Readonly<z.infer<typeof daemonSchema>>;
 
-/** 字段类型不对就当"没有 daemon"：坏文件不能把新进程挡在门外，也不能被当成自己的。 */
+/** Wrong field types count as "no daemon": a corrupt file must neither block a new process nor be mistaken for ours. */
 export const parseDaemon = (text: string): DaemonInfo | undefined => {
   const parsed = daemonSchema.safeParse(parseJson(text));
   return parsed.success ? parsed.data : undefined;
@@ -53,7 +53,7 @@ export const readDaemonOf = async (
   return parseDaemon(decodeUtf8(bytes, file));
 };
 
-/** 先落到同目录 tmp 再 rename：读者要么看不到文件，要么看到完整 JSON，不会读到半截。 */
+/** Land in a same-directory tmp then rename: readers either see no file or a complete JSON — never a half-written one. */
 export const writeDaemonOf = async (
   info: DaemonInfo,
   home: string,
@@ -68,14 +68,14 @@ export const writeDaemonOf = async (
     await chmod(tmp, 0o600);
     await deps.fs.rename(tmp, file);
   } catch (error: unknown) {
-    // 写/改权限/rename 任一步失败都不能留 tmp：目录里躺着一个 0600 的 token 文件等于泄漏。
+    // Any failed step among write/chmod/rename must not leave the tmp: a 0600 token file lying in the directory is a leak.
     await deps.fs.unlink(tmp).catch(() => undefined);
     throw failureOf("写 daemon.json", tmp, error);
   }
   return file;
 };
 
-/** 只删自己写的：pid 变了说明另一个 daemon 已经接管，删掉会误伤别人。 */
+/** Only delete what we wrote: a changed pid means another daemon took over — deleting would hurt them. */
 export const removeDaemonOf = async (
   home: string,
   pid: number,
@@ -96,15 +96,15 @@ export const removeDaemonOf = async (
 export const daemonAlive = (info: DaemonInfo): boolean => isProcessAlive(info.pid);
 
 /**
- * 陈旧 = 记录里的持有者已经不在了（`EPERM` 按存活算）：这种文件只是垃圾，删掉继续。
- * `isAlive` 可注入，便于测试用假 pid 覆盖“活着/已死/无权限”三态。
+ * Stale = the record's holder is gone (`EPERM` counts as alive): such a file is just garbage — delete and
+ * continue. `isAlive` is injectable so tests can cover the alive/dead/no-permission triad with a fake pid.
  */
 export const staleDaemonOf = (
   info: DaemonInfo,
   isAlive: (pid: number) => boolean = isProcessAlive,
 ): boolean => !isAlive(info.pid);
 
-/** 探活用真连接：pid 可能是被复用的无关进程，端口能连上才算"有一个 daemon 在听"。 */
+/** Liveness probing uses a real connection: the pid may be a reused unrelated process — only a connectable port counts as "a daemon is listening". */
 export const portOpen = (port: number, timeoutMs: number): Promise<boolean> =>
   new Promise((resolve) => {
     const socket = connect({ host: "127.0.0.1", port });

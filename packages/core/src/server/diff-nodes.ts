@@ -1,4 +1,4 @@
-// 这层管：两份文档模型的差异（新增/删除/文本或元素变化）→ 变更节点 id 列表；不解析 HTML、不碰 IO。
+// This layer: differences between two document models (added/removed/text-or-element changes) → the list of changed node ids; doesn't parse HTML, no IO.
 
 import type { DocumentModel } from "../model";
 
@@ -7,11 +7,11 @@ const flatten = (node: DocumentModel, into: Map<string, DocumentModel>): void =>
   for (const child of node.children) flatten(child, into);
 };
 
-/** 模型里没有属性：改属性（如主题色）不会出现在 `changedNodes` 里，见报告"已知限制"。 */
+/** The model has no attributes: an attribute change (e.g. theme color) won't appear in `changedNodes` — see "known limitations" in the report. */
 const differs = (before: DocumentModel, after: DocumentModel): boolean =>
   before.text !== after.text || before.tag !== after.tag || before.component !== after.component;
 
-/** 顺序 = 新文档的先序（新增/变化），再把已删除的 id 按旧文档序接上。 */
+/** Order = the new document's pre-order (adds/changes), then removed ids appended in old-document order. */
 export const diffNodes = (prev: DocumentModel, next: DocumentModel): readonly string[] => {
   const before = new Map<string, DocumentModel>();
   flatten(prev, before);

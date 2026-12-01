@@ -1,4 +1,4 @@
-// 这层管：请求体的上限常量，以及把 zod 校验失败统一翻成 `invalid_request`；不读 socket。
+// This layer: request-body cap constants, plus uniformly translating zod validation failures into `invalid_request`; doesn't read sockets.
 
 import { z } from "zod";
 
@@ -7,10 +7,10 @@ import { looseString } from "../schema";
 
 export const MAX_BODY_BYTES = 1_048_576;
 
-/** 缺失、类型不对与空串同一口径：都算"没给"。 */
+/** Missing, wrong type and empty string share one accounting: all count as "not given". */
 export const requiredString = z.string().min(1);
 
-/** 类型不对按没给处理（历史宽松口径）。 */
+/** Wrong type is handled as not-given (historical lax accounting). */
 export const optionalString = looseString;
 
 export const integer = z.number().int();
@@ -27,7 +27,7 @@ const messageOf = (issue: z.ZodIssue): string => {
   return `缺少字符串字段 \`${key}\``;
 };
 
-/** 只报第一条：与逐字段取值时"遇错即抛"的历史口径一致。 */
+/** Only the first error is reported: consistent with the historical "throw on first error" accounting of per-field extraction. */
 export const parseBody = <Out>(
   schema: z.ZodType<Out, z.ZodTypeDef, unknown>,
   body: unknown,

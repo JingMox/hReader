@@ -1,4 +1,4 @@
-// 这层管：server 子模块门面（启动入口 + 被测试直接使用的可单测部件）；不承载实现。
+// This layer: the server sub-module facade (startup entry + unit-testable parts used directly by tests); carries no implementation.
 
 export { startServer } from "./server";
 export type { RunningServer, ServerDeps } from "./server";

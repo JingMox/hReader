@@ -1,9 +1,9 @@
-// 这层管：SSE 事件环（单调 id + 容量裁剪 + `Last-Event-ID` 查找）与帧文本；不含 socket。
+// This layer: the SSE event ring (monotonic ids + capacity trimming + `Last-Event-ID` lookup) and frame text; no sockets.
 
 import type { SseEvent } from "./contracts";
 
 export interface RingLookup {
-  /** `false` = 断线期间的事件已被裁掉，客户端只能整页刷新。 */
+  /** `false` = events during the disconnect were trimmed away — the client can only do a full-page refresh. */
   readonly hit: boolean;
   readonly events: readonly SseEvent[];
 }
@@ -15,8 +15,8 @@ export interface EventRing {
 }
 
 /**
- * `ready` 帧固定用 `id: 0`（不在环里）：客户端不传 `Last-Event-ID` 时从头开始，
- * 传 0 的客户端也能把环里的全部事件补回来。
+ * The `ready` frame always uses `id: 0` (not in the ring): a client sending no `Last-Event-ID` starts
+ * from scratch; a client sending 0 can still catch up on every event in the ring.
  */
 export const createEventRing = (capacity: number): EventRing => {
   const events: SseEvent[] = [];
@@ -45,8 +45,9 @@ export const createEventRing = (capacity: number): EventRing => {
 };
 
 /**
- * 帧头 token（`id:`/`event:`）的转义：先把 `\` 写成 `\\`，再把 CR/LF 折成 `-`。
- * 只折换行不转义反斜杠的话，字面量 `\n` 回放时会被读成真换行（帧头被裁断、`Last-Event-ID` 对不上）。
+ * Escaping for frame-head tokens (`id:`/`event:`): write `\` as `\\` first, then fold CR/LF into `-`.
+ * Folding newlines without escaping backslashes lets a literal `\n` replay as a real newline (frame head
+ * truncated, `Last-Event-ID` mismatched).
  */
 export const frameTokenOf = (value: string, note?: (message: string) => void): string => {
   const escaped = value.replace(/\\/gu, "\\\\").replace(/[\r\n]/gu, "-");
@@ -55,8 +56,9 @@ export const frameTokenOf = (value: string, note?: (message: string) => void): s
 };
 
 /**
- * `data:` 行里的类型不值得转义反斜杠：那一层由 `JSON.stringify` 负责（它会把 `\` 保成 `\\`，解码回原值），
- * 这里只把真 CR/LF 折成 `-` 并记诊断——再预转义反斜杠反而会让类型在客户端变形。
+ * The `data:` line's type isn't worth escaping backslashes for: that layer is `JSON.stringify`'s job (it
+ * preserves `\` as `\\`, decoding back to the original); here only real CR/LF fold into `-` with a
+ * diagnostic — pre-escaping backslashes would deform the type on the client.
  */
 const foldTypeToken = (value: string, note?: (message: string) => void): string => {
   if (!/[\r\n]/u.test(value)) return value;
@@ -75,10 +77,10 @@ export const READY_FRAME = 'retry: 2000\nid: 0\ndata: {"type":"ready"}\n\n';
 
 export const KEEP_ALIVE_FRAME = ": keep-alive\n\n";
 
-/** 载荷里已有 `type` 时以它为准的写法会让"事件类型"有两个来源；这里只认事件自身的 `type`。 */
+/** Letting a `type` already in the payload take precedence would give "event type" two sources; here only the event's own `type` counts. */
 export const frameOf = (event: SseEvent, note?: (message: string) => void): string =>
   `id: ${frameTokenOf(String(event.id), note)}\ndata: ${payloadLine({ ...event.payload, type: event.type }, note)}\n\n`;
 
-/** `reset` 没有环内 id（不是事件）：只发 data 行，仍走同一套转义。 */
+/** `reset` has no in-ring id (it isn't an event): only a data line is sent, still through the same escaping. */
 export const resetFrameOf = (note?: (message: string) => void): string =>
   `data: ${payloadLine({ type: "reset", reason: "events_expired" }, note)}\n\n`;

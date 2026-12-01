@@ -1,4 +1,4 @@
-// 这层管：服务端装配（监听 / 计划式分发 / SSE 接入 / daemon.json 生命周期）；运行期状态在 `runtime.ts`。
+// This layer: server assembly (listen / plan-style dispatch / SSE intake / daemon.json lifecycle); runtime state is in `runtime.ts`.
 
 import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
@@ -24,7 +24,7 @@ import type { WatchFn } from "./watcher";
 export interface ServerDeps {
   readonly patch: PatchDeps;
   readonly style: StyleDeps;
-  /** 去抖 / 回声窗口 / uptime 都用它，便于测试注入假时钟。 */
+  /** Debounce / echo window / uptime all use it, so tests inject a fake clock. */
   readonly now: () => number;
   readonly watch?: WatchFn;
 }
@@ -42,7 +42,7 @@ const COOKIE_MAX_AGE_S = 86_400;
 const cookieOfToken = (token: string): string =>
   `${COOKIE_NAME}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${String(COOKIE_MAX_AGE_S)}`;
 
-/** 一次请求的结论：先算成计划，再执行；分支因此不散落在 socket 写入里。 */
+/** A request's conclusion: computed into a plan first, then executed — branches don't scatter into socket writes. */
 type Plan =
   | { readonly kind: "reply"; readonly reply: Reply }
   | { readonly kind: "redirect"; readonly location: string }
@@ -64,7 +64,7 @@ interface ServeEnv {
   readonly allowHosts: readonly string[] | undefined;
 }
 
-/** Host/Origin 先判：token 进了 cookie 之后，剩下的攻击面是"让浏览器把我们的域名解析到攻击者的 IP"。 */
+/** Host/Origin judged first: once the token is in a cookie, the remaining attack surface is "make the browser resolve our domain to the attacker's IP". */
 const hostCount = (req: IncomingMessage): number => {
   const headers = req.rawHeaders;
   let count = 0;
@@ -75,7 +75,7 @@ const hostCount = (req: IncomingMessage): number => {
 };
 
 const gateOf = (env: ServeEnv, req: IncomingMessage, nullOriginOk: boolean): Reply | undefined => {
-  // 重复 Host（RFC 7230 §5.4 要求 400）：Node 只保留第一个，`req.headers` 看不出重复，只能数原文。
+  // Duplicate Host (RFC 7230 §5.4 wants 400): Node keeps only the first — `req.headers` can't see the dup, only the raw text can count it.
   if (hostCount(req) > 1) {
     return jsonOf(400, { code: "invalid_request", message: "重复的 Host 头" });
   }
@@ -91,7 +91,7 @@ const gateOf = (env: ServeEnv, req: IncomingMessage, nullOriginOk: boolean): Rep
   return hostOk ? undefined : jsonOf(403, { code: "forbidden_origin" });
 };
 
-/** 不碰构建产物、也不碰文档的唯一一页：`/healthz`；其余交给 `planOf`/`runtime`。 */
+/** The only page that touches neither build artifacts nor the document: `/healthz`; everything else goes to `planOf`/`runtime`. */
 const pageOf = (env: ServeEnv, route: Route): Reply | undefined =>
   route.kind === "healthz" ? healthzReply(env.now() - env.startedAt) : undefined;
 
@@ -102,7 +102,7 @@ const planOf = (env: ServeEnv, req: IncomingMessage, url: URL): Plan => {
   if (lookup.kind === "none") return { kind: "reply", reply: jsonOf(404, { code: "not_found" }) };
   if (lookup.kind === "method") return { kind: "reply", reply: methodNotAllowed(lookup.allowed) };
   const auth = authOf(lookup.route, req, url, env.token);
-  // 首页的 401 用页面说人话：用户是把 `hr serve` 打印的地址弄丢了，不是在用 curl 调 API。
+  // The homepage's 401 speaks human on a page: the user lost the address `hr serve` printed — they aren't curl-ing an API.
   if (auth.denied !== undefined)
     return {
       kind: "reply",
@@ -118,7 +118,7 @@ const planOf = (env: ServeEnv, req: IncomingMessage, url: URL): Plan => {
   return { kind: "dispatch", route: lookup.route, params: decoded.params };
 };
 
-/** @internal 边界测试用：真实请求的 `req.url` 总有值，`undefined` 一支不可达。 */
+/** @internal For boundary tests: a real request's `req.url` always has a value — the `undefined` arm is unreachable. */
 export const baseUrlOf = (rawUrl: string | undefined, port: number): URL =>
   new URL(rawUrl ?? "/", `http://127.0.0.1:${String(port)}`);
 const serve = async (env: ServeEnv, req: IncomingMessage, res: ServerResponse): Promise<void> => {
@@ -144,7 +144,7 @@ const serve = async (env: ServeEnv, req: IncomingMessage, res: ServerResponse): 
   sendResult(res, await env.runtime.dispatch(plan.route, plan.params, req));
 };
 
-/** 内部导出仅供边界测试（不进公共面）：daemon 只监听 TCP，`string` 一支只出现在 unix socket 上。
+/** Internal export for boundary tests only (not part of the public face): a daemon only listens on TCP; the `string` arm only appears on unix sockets.
  * @internal */
 export const portFrom = (address: AddressInfo | string | null, fallback: number): number =>
   address === null || typeof address === "string" ? fallback : address.port;
@@ -153,7 +153,7 @@ const boardOf = (
   options: ServerOptions,
   env: Omit<ServeEnv, "port">,
 ): { readonly server: Server; readonly port: () => number } => {
-  // 三档全部交给 Node 内置计时器：头部/请求超限时它自己收尾（请求体超限回 408），空闲由 `keepAliveTimeout` 关。
+  // All three timeout tiers go to Node's built-in timers: on header/request over-limit it finishes up itself (body over-limit answers 408); idle closes via `keepAliveTimeout`.
   const timeouts = timeoutsOf(options);
   const server = createServer({
     headersTimeout: timeouts.headersMs,
@@ -165,7 +165,7 @@ const boardOf = (
   server.on("request", (req, res) => {
     void serve({ ...env, port }, req, res).catch((error: unknown) => {
       const reply = errorReply(error);
-      // 5xx 是服务端自己的故障：订阅者必须收到 `error` 事件，而不是流被静默掐断。
+      // 5xx is the server's own failure: subscribers must get an `error` event, not a silently cut stream.
       if (reply.status >= 500) {
         env.hub.publish("error", {
           code: "io_failure",
@@ -176,7 +176,7 @@ const boardOf = (
       if (!res.headersSent) {
         sendResult(res, reply);
       } else res.end();
-      // 408/413 之后 body 可能还没读完：不关连接等于把没读完的体留给下一个请求（走私面）。
+      // After 408/413 the body may be unfinished: not closing the connection leaves the unread body for the next request (a smuggling surface).
       if (error instanceof HttpFault) req.destroy();
     });
   });
@@ -196,7 +196,7 @@ interface Parts {
   readonly server: Server;
 }
 
-/** 校验 + 监听是一组：任何一步失败都要把已建好的 hub/runtime/server 收干净。 */
+/** Validation + listen come as a group: any failed step must clean up the already-built hub/runtime/server. */
 const armOf = async (options: ServerOptions, deps: ServerDeps, parts: Parts): Promise<void> => {
   await ensureNoDaemon(options, deps);
   await parts.runtime.remember(options.docId);
@@ -205,7 +205,7 @@ const armOf = async (options: ServerOptions, deps: ServerDeps, parts: Parts): Pr
   } catch (error: unknown) {
     throw bindErrorOf(options.port, error);
   }
-  // 真绑上了才探：探到占用只提示——v4 能用，但 IPv6 访问会被别的进程接走。
+  // Probe only after a real bind: a detected occupation is advisory only — v4 works, but IPv6 accesses would go to the other process.
   if (options.port !== 0 && (await ipv6Occupied(options.port))) {
     options.diagnose?.(
       `注意：:: 上已有监听，经 IPv6 访问端口 ${String(options.port)} 的流量可能被别的进程接走`,
@@ -264,7 +264,7 @@ export const startServer = async (
   deps: ServerDeps,
 ): Promise<RunningServer> => {
   const parts = assemble(options, deps);
-  // 启动期任何一步失败都要把监听器/心跳/daemon.json 收干净，否则失败进程会挂住不退。
+  // Any failed startup step must clean up listener/heartbeat/daemon.json, otherwise the failing process hangs without exiting.
   try {
     await armOf(options, deps, parts);
     const info: DaemonInfo = {

@@ -1,9 +1,9 @@
-// 这层管：路由表与精确匹配（按 `/` 分段逐段比较、无正则、无回溯）；不解析请求体、不写响应。
+// This layer: the route table and exact matching (segment-by-segment `/` comparison, no regex, no backtracking); doesn't parse request bodies, doesn't write responses.
 
 export type HttpMethod = "GET" | "POST";
 
-/** `token` = 允许 `?t=` / `?token=` 的入口（`/` 与 `/s/<docId>`）；`cookie+csrf` = 写命令；
- *  `capability` = `/f/<cap>/` 的目录能力令牌——cookie 既不必须也不被采信，核对在分发层。 */
+/** `token` = entries allowing `?t=` / `?token=` (`/` and `/s/<docId>`); `cookie+csrf` = write commands;
+ *  `capability` = the `/f/<cap>/` directory capability token — cookie neither required nor trusted; checking is in the dispatch layer. */
 export type AuthKind = "none" | "cookie" | "token" | "cookie+csrf" | "capability";
 
 export type RouteKind =
@@ -45,20 +45,20 @@ export type RouteKind =
 
 const DOC_PARAM = ":docId";
 
-/** 批注 id（`an-<8 hex>`）：只占一段，不匹配任何带 `/` 的值。 */
+/** Annotation id (`an-<8 hex>`): occupies one segment, never matches a value containing `/`. */
 const AN_PARAM = ":anId";
 
-/** 吞掉剩余全部段（`/assets/<path>`，允许子目录）；空段与越界由 `handlers.assetReply` 再判。 */
+/** Swallows all remaining segments (`/assets/<path>`, subdirectories allowed); empty segments and out-of-bounds are re-judged by `handlers.assetReply`. */
 const REST_PARAM = ":path";
 
-/** `/f/<cap>` 的目录能力令牌：只占一段，base64url 形状没有 `/` 可吞。 */
+/** `/f/<cap>`'s directory capability token: occupies one segment — base64url has no `/` to swallow. */
 const CAP_PARAM = ":cap";
 
-/** `%2F` 解码后可以带 `/`，所以只有 `DOC_PARAM` 与 `REST_PARAM` 两个占位符，不做正则。 */
+/** `%2F` decodes to `/`, so there are only the two placeholders `DOC_PARAM` and `REST_PARAM` — no regex. */
 
 export interface Route {
   readonly method: HttpMethod;
-  /** 字面段原样比较；`DOC_PARAM` 占一个段（其中的 `%2F` 解码后可以是子路径）。 */
+  /** Literal segments compare verbatim; `DOC_PARAM` occupies one segment (whose `%2F` may decode to a subpath). */
   readonly segments: readonly string[];
   readonly auth: AuthKind;
   readonly kind: RouteKind;
@@ -81,7 +81,7 @@ const route = (
 ): Route => Object.freeze({ method, segments: Object.freeze(segments), auth, kind });
 
 export const ROUTES: readonly Route[] = Object.freeze([
-  // `/` 也吃 token：`hr serve` 打印的就是 `/?token=…`，首访落 cookie 后 302 回干净的 `/`。
+  // `/` also takes a token: `hr serve` prints `/?token=…`; after the first visit drops the cookie it 302s back to a clean `/`.
   route("GET", [], "token", "home"),
   route("GET", ["assets", REST_PARAM], "none", "assets"),
   route("GET", ["f", CAP_PARAM, REST_PARAM], "capability", "docAsset"),
@@ -151,7 +151,7 @@ export const ROUTES: readonly Route[] = Object.freeze([
   route("GET", ["api", "search"], "cookie", "search"),
 ]);
 
-/** 空段（`//`、尾斜杠）直接判不匹配：路由表里没有"宽松"写法，避免 `%2f` 与 `/` 两套口径。 */
+/** Empty segments (`//`, trailing slash) are a non-match outright: the route table has no "loose" spellings, avoiding dual accounting for `%2f` vs `/`. */
 const segmentsOf = (pathname: string): readonly string[] | undefined => {
   if (!pathname.startsWith("/")) return undefined;
   if (pathname === "/") return [];
@@ -169,8 +169,8 @@ const paramsOf = (
     return undefined;
   }
   const params: Record<string, string> = {};
-  // 按 pattern 遍历、按位置从段里"取一个"：`slice+join` 不产生未定义值与死分支，
-  // 少段时的 `""` 一定被下面的 `wanted !== actual` 判成不匹配（空段在更早的守卫里已被拒）。
+  // Walk by pattern, "take one" from the segments by position: `slice+join` produces no undefined values or dead branches,
+  // and a missing segment's `""` is judged non-match by `wanted !== actual` below (empty segments were already refused by an earlier guard).
   for (const [index, wanted] of pattern.entries()) {
     const actual = segments.slice(index, index + 1).join("");
     if (wanted === REST_PARAM) {
@@ -186,7 +186,7 @@ const paramsOf = (
 export const matchRoute = (method: string, pathname: string): RouteLookup => {
   const segments = segmentsOf(pathname);
   if (segments === undefined) return { kind: "none" };
-  // RFC 9110 §9.1：method token 区分大小写——`get` 不是 `GET`，不许静默大写放行。
+  // RFC 9110 §9.1: method tokens are case-sensitive — `get` isn't `GET`; no silent uppercasing allowed.
   const allowed: HttpMethod[] = [];
   for (const candidate of ROUTES) {
     const params = paramsOf(candidate, segments);
@@ -200,9 +200,10 @@ export const matchRoute = (method: string, pathname: string): RouteLookup => {
 };
 
 /**
- * 具名参数取值：命中就返回，缺失才用 `fallback`。
- * 写成循环而不是 `params[key] ?? fallback`，是因为后者在"路由保证一定有这个参数"的地方
- * 会留下一条**永远取不到**的默认值臂；循环的两条臂共享同一行，都是真实路径。
+ * Named-parameter extraction: return on hit, `fallback` only when absent.
+ * Written as a loop rather than `params[key] ?? fallback`, because the latter at sites where "the route
+ * guarantees this parameter" would leave a **never-taken** default arm; the loop's two arms share one
+ * line — both real paths.
  */
 export const paramOf = (
   params: Readonly<Record<string, string>>,
@@ -216,7 +217,7 @@ export const paramOf = (
 type DecodedParams =
   { readonly ok: true; readonly params: Readonly<Record<string, string>> } | { readonly ok: false };
 
-/** `%2e%2e%2f` 这类越界只能解码后再判：解码失败（坏 `%`）同样按 `invalid_request` 处理。 */
+/** Out-of-bounds like `%2e%2e%2f` can only be judged after decoding; a decode failure (bad `%`) is likewise `invalid_request`. */
 export const decodeParams = (params: Readonly<Record<string, string>>): DecodedParams => {
   const decoded: Record<string, string> = {};
   for (const [key, value] of Object.entries(params)) {
