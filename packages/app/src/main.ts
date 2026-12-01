@@ -203,12 +203,15 @@ export const isDocPermissions = (value: unknown): value is DocPermissions =>
 const isPermissionsReply = (value: unknown): value is { readonly permissions: DocPermissions } =>
   isRecord(value) && isDocPermissions(value["permissions"]);
 
-/** `GET /api/doc/<id>/info`: the sole basis for startup classification; when `permissions` is present its shape must be complete. */
+/** `GET /api/doc/<id>/info`: the sole basis for startup classification; when `permissions` is present its shape must be complete.
+ *  `frameUrl` also rejects whitespace-only strings: `srcOf` writes it verbatim into the iframe `src`, and an
+ *  empty/blank `src` resolves to the embedding reader page itself (a self-embed). */
 export const isDocInfo = (value: unknown): value is DocInfo =>
   isRecord(value) &&
   typeof value["revision"] === "string" &&
   isDocClass(value["cls"]) &&
-  (value["frameUrl"] === undefined || typeof value["frameUrl"] === "string") &&
+  (value["frameUrl"] === undefined ||
+    (typeof value["frameUrl"] === "string" && value["frameUrl"].trim() !== "")) &&
   (value["permissions"] === undefined || isDocPermissions(value["permissions"]));
 
 const isNormalizeResponse = (

@@ -193,5 +193,6 @@ describe.skipIf(skip !== undefined)("reader-frame-url", () => {
     await waitAssets("second");
     const settled = await page.wait(`window.__loads >= 2`, 20_000);
     assert(settled === true, "reload load event never arrived");
+    assertEq(await errorText(), "", "no blocked banner after the doc.changed reload");
   });
 });
