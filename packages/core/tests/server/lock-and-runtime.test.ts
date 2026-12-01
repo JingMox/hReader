@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
+import { metaLockOf } from "../../src/io/doc-meta-store";
 import { nodePatchDeps } from "../../src/io/node-fs";
 import { acquireLock } from "../../src/io/lock";
 import { resolveTarget } from "../../src/io/paths";
@@ -15,6 +16,7 @@ import type { SseEvent } from "../../src/server/contracts";
 import { createEventRing } from "../../src/server/event-ring";
 import { createHub } from "../../src/server/hub";
 import { revisionOf } from "../../src/server/revision";
+import { matchRoute } from "../../src/server/routes";
 import type { Runtime } from "../../src/server/runtime";
 import { createRuntime } from "../../src/server/runtime";
 import { nodeStyleDeps } from "../../src/style";
@@ -408,5 +410,84 @@ describe("runtime · first publish (no model in previous yet)", () => {
     // A real sha prefix ≠ noteWrite's fake "000…": proves this event came from
     // publishChanged, not a self-write echo.
     expect(payload).not.toContain('"revision":"0000000000000000"');
+  });
+});
+
+describe("runtime · doc.meta dedupe", () => {
+  it("should publish doc.meta exactly once when a store event lands inside the write window", async () => {
+    // The window: setDocMeta commits meta.json inside work(), then lock.release
+    // still has to read+unlink the lock before noteWritten folds the record into
+    // the store watcher's snapshot. A meta-file event landing inside that window
+    // diffs the committed table against a stale snapshot and announces the same
+    // doc.meta the dispatch is about to publish — the duplicate frame (G56).
+    const workspace = tmp("hr-metadup-ws-");
+    writeFileSync(join(workspace, "doc.html"), DOC, "utf8");
+    const storeDir = join(workspace, ".hreader");
+    const lockPath = metaLockOf(storeDir);
+    const { ring, hub, tap } = ringOf();
+    const mounts = mountLog(watcherLike);
+    // The gate: park the release's unlink. `isParked` resolving means work()
+    // already returned (the commit is on disk) while noteWritten has not run —
+    // the exact interleave the watcher echo needs.
+    let armed = false;
+    let held: (() => void) | undefined;
+    let parked: (() => void) | undefined;
+    const isParked = new Promise<void>((resolve) => {
+      parked = resolve;
+    });
+    const patch = {
+      ...nodePatchDeps,
+      fs: {
+        ...nodePatchDeps.fs,
+        unlink: async (path: string) => {
+          if (armed && path === lockPath) {
+            parked?.();
+            await new Promise<void>((resolve) => {
+              held = resolve;
+            });
+          }
+          await nodePatchDeps.fs.unlink(path);
+        },
+      },
+    };
+    const runtime = createRuntime(
+      { workspace, docId: "doc.html", bodyMs: 200 },
+      { patch, style: nodeStyleDeps(workspace), watch: mounts.watch },
+      hub,
+    );
+    try {
+      // The .hreader file mount attaches once the store seed settles; the emit
+      // below goes through its name filter into onMetaFile like a real fs event.
+      await mounts.whenMounted((attached) => attached.some((mount) => mount.dir === storeDir));
+      const metaMount = mounts.mounts.find((mount) => mount.dir === storeDir);
+      expect(metaMount).toBeDefined();
+      const body = JSON.stringify({ tags: ["x"] });
+      const req = requestLike({
+        on: (event: string, handler: (chunk?: Buffer) => void) => {
+          if (event === "data") handler(Buffer.from(body));
+          if (event === "end") handler();
+          return req;
+        },
+      });
+      const matched = matchRoute("POST", "/api/doc/doc.html/meta");
+      if (matched.kind !== "route") throw new Error("meta route did not match");
+      armed = true;
+      const pending = runtime.dispatch(matched.route, matched.params, req);
+      // meta.json is committed; dispatch is held inside lock.release.
+      await isParked;
+      metaMount?.emit("change", "meta.json");
+      // The store-side announce lands first — an event edge, not a sleep.
+      await tap.next((event) => event.type === "doc.meta");
+      held?.();
+      const reply = await pending;
+      expect(reply.status).toBe(200);
+      const frames = ring.since(0).events.filter((event) => event.type === "doc.meta");
+      // One logical meta change announces once: the store watcher already
+      // published this record, so dispatch's own publish must dedupe away.
+      expect(frames).toHaveLength(1);
+    } finally {
+      runtime.close();
+      hub.close();
+    }
   });
 });
