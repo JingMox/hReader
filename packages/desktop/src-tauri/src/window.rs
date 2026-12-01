@@ -2436,4 +2436,12 @@ mod tests {
         assert_eq!(state.reauth_stage, 0);
         let _ = fs::remove_dir_all(&root);
     }
+
+    /// The fullscreen menu item has two labels: "进入全屏" outside fullscreen,
+    /// "退出全屏" inside it — the mapping must read the window's real state.
+    #[test]
+    fn fullscreen_menu_label_tracks_the_window_state() {
+        assert_eq!(fullscreen_menu_label(false), "进入全屏");
+        assert_eq!(fullscreen_menu_label(true), "退出全屏");
+    }
 }
