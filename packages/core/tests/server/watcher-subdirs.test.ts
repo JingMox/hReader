@@ -253,6 +253,39 @@ describe("watcher · internals and temp names stay silent", () => {
     }, noiseSeed);
   });
 
+  it("should stay silent for case-variant internal directories (.GIT, Node_Modules)", async () => {
+    await withServer(
+      async (ctx) => {
+        const sse = openSse(ctx.port, "/api/events", { Cookie: cookieOf(ctx.token) });
+        await sse.waitFor(1);
+        writeFileSync(join(ctx.workspace, ".GIT", "objects", "obj.html"), DOC, "utf8");
+        writeFileSync(join(ctx.workspace, "Node_Modules", "pkg", "deep.html"), DOC, "utf8");
+        const marker = await actUntilLibraryFrame(sse, "marker.html", () => {
+          writeFileSync(join(ctx.workspace, "marker.html"), `${DOC}m`, "utf8");
+        });
+        expect(marker.data).toContain('"path":"marker.html"');
+        await settle(500);
+        sse.close();
+
+        const leaked = sse.frames.filter(
+          (frame) =>
+            frame.event === "library.changed" &&
+            (frame.data.includes(".GIT") || frame.data.includes("Node_Modules")),
+        );
+        expect(leaked).toEqual([]);
+      },
+      (workspace) => {
+        defaultSeed(workspace);
+        // Case variants of the internal segment names: on a case-insensitive
+        // filesystem these spell the same dirs as `.git`/`node_modules`; on a
+        // case-sensitive one they are still the same kind of noise. Either way
+        // the internal-segment rule must match lower-cased.
+        mkdirSync(join(workspace, ".GIT", "objects"), { recursive: true });
+        mkdirSync(join(workspace, "Node_Modules", "pkg"), { recursive: true });
+      },
+    );
+  });
+
   it("should not broadcast library.changed for hReader's own .hreader churn during a patch", async () => {
     await withServer(async (ctx) => {
       const sse = openSse(ctx.port, "/api/events", { Cookie: cookieOf(ctx.token) });
