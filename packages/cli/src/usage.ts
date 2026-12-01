@@ -64,7 +64,7 @@ const SYNOPSIS = [
   "hr meta <file> [--tag <t>]... [--untag <t>]... [--source-url <u> | --clear-source-url] [--json]",
   "hr search <query> [--limit <n>] [--json]",
   "hr native-host (由 Chrome/Edge 原生消息拉起，勿手跑)",
-  "hr install-browser-host [--browser chrome|edge|all] [--workspace <dir> | --remove-workspace <id>] [--uninstall] [--status] [--json]",
+  "hr install-browser-host [--browser chrome|edge|all] [--workspace <dir> | --remove-workspace <id>] [--uninstall] [--status] [--home <dir>] [--json]",
   "hr --help | hr <cmd> --help",
 ];
 
@@ -206,7 +206,7 @@ const SECTIONS: Readonly<Record<CommandName, readonly string[]>> = {
     "  --no-outline         不出大纲；与 --outline 不可同传",
     "  --timeout <sec>      渲染上限 1..600 秒（默认 60；到点先 SIGTERM，2s 后 SIGKILL）",
     "",
-    "  走本机 Chrome（HREADER_CHROME 可覆盖，缺省探测三个标准路径）；权限配置根取 HREADER_HOME（缺省 $HOME，",
+    "  走本机 Chrome（HREADER_CHROME 可覆盖，缺省探测 Chrome、Chromium 和 Edge 的标准安装路径）；权限配置根取 HREADER_HOME（缺省 $HOME，",
     "  对普通 HTML 页面生效）；`--json` 时为",
     "  { pdf, bytes, pages, outline, out }（pdf 为 base64，outline 为打印稿 heading 数）。Chrome 缺失/起不来/渲染报错/超时/空产物分别报",
     "  chrome_missing / chrome_failed / render_timeout / render_empty（均 exit 3）。",
@@ -334,10 +334,10 @@ const SECTIONS: Readonly<Record<CommandName, readonly string[]>> = {
     "  别手跑：没有 allowed_origins 里的来源 argv，它会立刻拒绝。",
   ],
   "install-browser-host": [
-    "用法：hr install-browser-host [--browser chrome|edge|all] [--uninstall] [--json]",
-    "      hr install-browser-host --workspace <dir> [--browser chrome|edge|all]",
-    "      hr install-browser-host --remove-workspace <id>",
-    "      hr install-browser-host --status [--json]",
+    "用法：hr install-browser-host [--browser chrome|edge|all] [--uninstall] [--home <dir>] [--json]",
+    "      hr install-browser-host --workspace <dir> [--browser chrome|edge|all] [--home <dir>]",
+    "      hr install-browser-host --remove-workspace <id> [--home <dir>]",
+    "      hr install-browser-host --status [--home <dir>] [--json]",
     "",
     "  --browser <b>        装哪家的 manifest：chrome | edge | all（默认 all）",
     "  --workspace <dir>    把一个工作区登记进 ~/.hreader/browser-host.json（幂等更新；",
