@@ -197,7 +197,7 @@ catch (e) { parent.postMessage('cookie-threw', '*'); }
     home.cleanup();
   });
 
-  test("(a) scripts off + annotate: only the annotator runs, exactly once", async () => {
+  test("should run only the annotator exactly once when scripts are off and annotate is on (a)", async () => {
     const before = ext.hits.length;
     const helloBefore = await hellos();
     await mountFrame(await annotate("hostile.html"));
@@ -220,7 +220,7 @@ catch (e) { parent.postMessage('cookie-threw', '*'); }
     assertEq(attr, "allow-scripts", "frame sandbox attr");
   });
 
-  test("(b) dangling markup + meta-CSP + <base> cannot reach the annotator", async () => {
+  test("should keep dangling markup, meta-CSP and <base> from reaching the annotator (b)", async () => {
     const before = ext.hits.length;
     const helloBefore = await hellos();
     await mountFrame(await annotate("dangling.html"));
@@ -232,7 +232,7 @@ catch (e) { parent.postMessage('cookie-threw', '*'); }
     assertEq(ext.hits.length - before, 0, "dangling attrs/meta-CSP/base let a request escape");
   });
 
-  test("(c) forged, reused and cross-document tokens all serve the plain doc", async () => {
+  test("should serve the plain doc for forged, reused and cross-document tokens (c)", async () => {
     // Forged: right shape, wrong value — the response carries no nonce, and
     // the frame never sees a hello.
     const minted = await annotate("plain.html");
@@ -275,7 +275,7 @@ catch (e) { parent.postMessage('cookie-threw', '*'); }
     assert((await againRes.text()).includes("nonce="), "fresh annotate load lost its injection");
   });
 
-  test("(d) two annotate loads carry different nonces", async () => {
+  test("should carry different nonces on two annotate loads (d)", async () => {
     const nonces: string[] = [];
     for (let i = 0; i < 2; i += 1) {
       const res = await fetch(
@@ -289,7 +289,7 @@ catch (e) { parent.postMessage('cookie-threw', '*'); }
     assert(nonces[0] !== nonces[1], "annotate nonces repeat across loads");
   });
 
-  test("(e) sandbox keeps the opaque origin: storage and cookies stay shut", async () => {
+  test("should keep the sandbox's opaque origin with storage and cookies shut (e)", async () => {
     await grant("live.html", { scripts: true });
     const helloBefore = await hellos();
     const ranBefore = await markerCount("page-ran");
@@ -317,7 +317,7 @@ catch (e) { parent.postMessage('cookie-threw', '*'); }
     );
   });
 
-  test("(f) network off + annotate: the outside listener sees zero hits", async () => {
+  test("should let the outside listener see zero hits when network is off and annotate is on (f)", async () => {
     const before = ext.hits.length;
     const helloBefore = await hellos();
     await mountFrame(await annotate("hostile.html"));
@@ -326,7 +326,7 @@ catch (e) { parent.postMessage('cookie-threw', '*'); }
     assertEq(ext.hits.length - before, 0, "network-off annotate frame reached the outside");
   });
 
-  test("(g) scripts on + annotate: page script and annotator both run; CSP is byte-identical", async () => {
+  test("should run both the page script and the annotator with a byte-identical CSP when scripts and annotate are on (g)", async () => {
     // The annotate-load CSP must equal the normal scripts-on CSP byte for byte;
     // the scripts grant is per-doc and lives inside this test, never on order.
     await grant("live.html", { scripts: true });

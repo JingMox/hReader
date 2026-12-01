@@ -60,7 +60,7 @@ const seedAnnotation = (dir: string, file: string): Promise<unknown> =>
   );
 
 describe("search resilience", () => {
-  it("an unreadable directory is one diagnostic, and the rest of the walk proceeds", async () => {
+  it("should report one diagnostic for an unreadable directory and proceed with the rest of the walk", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("a", "摩托 手册"));
       await mkdir(join(dir, "locked"));
@@ -78,7 +78,7 @@ describe("search resilience", () => {
     });
   });
 
-  it("an unstatable entry is one diagnostic and stays out of the index", async () => {
+  it("should report one diagnostic for an unstatable entry and keep it out of the index", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("a", "摩托 手册"));
       await writeTextAt(join(dir, "ghost.html"), DOC("g", "摩托"));
@@ -95,7 +95,7 @@ describe("search resilience", () => {
     });
   });
 
-  it("an unreadable index file rebuilds with a diagnostic, not a crash", async () => {
+  it("should rebuild with a diagnostic, not crash, when the index file is unreadable", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("a", "摩托 手册"));
       const deps = failingDeps(
@@ -111,7 +111,7 @@ describe("search resilience", () => {
     });
   });
 
-  it("a non-object index file rebuilds the same way", async () => {
+  it("should rebuild a non-object index file the same way", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("a", "摩托 手册"));
       await mkdir(join(dir, ".hreader", "index"), { recursive: true });
@@ -123,7 +123,7 @@ describe("search resilience", () => {
     });
   });
 
-  it("a malformed MiniSearch payload rebuilds the same way", async () => {
+  it("should rebuild a malformed MiniSearch payload the same way", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("a", "摩托 手册"));
       await mkdir(join(dir, ".hreader", "index"), { recursive: true });
@@ -138,7 +138,7 @@ describe("search resilience", () => {
     });
   });
 
-  it("malformed per-doc records are skipped instead of crashing the load", async () => {
+  it("should skip malformed per-doc records instead of crashing the load", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("a", "摩托 手册"));
       const mini = new MiniSearch<{ id: string }>({ fields: ["title"] });
@@ -169,7 +169,7 @@ describe("search resilience", () => {
     });
   });
 
-  it("an unreadable doc reports a diagnostic — fs code, or 'internal' for a bare error", async () => {
+  it("should report a diagnostic for an unreadable doc — fs code, or 'internal' for a bare error", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("a", "摩托 手册"));
       await writeTextAt(join(dir, "sick.html"), DOC("sick", "别的"));
@@ -189,7 +189,7 @@ describe("search resilience", () => {
     });
   });
 
-  it("a doc that fails between stat and read keeps its previous index entry", async () => {
+  it("should keep the previous index entry for a doc that fails between stat and read", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("a", "摩托 手册"));
       await find(dir, "摩托");
@@ -210,7 +210,7 @@ describe("search resilience", () => {
     });
   });
 
-  it("an mtime-only touch re-reads the bytes but keeps the index entry", async () => {
+  it("should re-read the bytes but keep the index entry on an mtime-only touch", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("a", "摩托 手册"));
       await find(dir, "摩托");
@@ -222,7 +222,7 @@ describe("search resilience", () => {
     });
   });
 
-  it("a doc that is not valid UTF-8 reports its code and skips the entry", async () => {
+  it("should report the code and skip the entry for a doc that is not valid UTF-8", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("a", "摩托 手册"));
       await writeFile(join(dir, "bad.html"), Buffer.from([0xff, 0xfe, 0x41, 0x42]));
@@ -233,7 +233,7 @@ describe("search resilience", () => {
     });
   });
 
-  it("a doc that turns invalid after indexing keeps its previous entry + diagnostic", async () => {
+  it("should keep the previous entry plus a diagnostic for a doc that turns invalid after indexing", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("a", "摩托 手册"));
       await find(dir, "摩托");
@@ -245,7 +245,7 @@ describe("search resilience", () => {
     });
   });
 
-  it("non-HTML files are never indexed", async () => {
+  it("should never index non-HTML files", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("a", "摩托 手册"));
       await writeTextAt(join(dir, "notes.txt"), "摩托");
@@ -254,7 +254,7 @@ describe("search resilience", () => {
     });
   });
 
-  it("a sidecar read failure keeps the doc and reports the annotation diagnostic", async () => {
+  it("should keep the doc and report the annotation diagnostic on a sidecar read failure", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("a", "摩托 手册"));
       await seedAnnotation(dir, "a.html");
@@ -271,7 +271,7 @@ describe("search resilience", () => {
     });
   });
 
-  it("a corrupt sidecar file flows into diagnostics while the doc still indexes", async () => {
+  it("should flow a corrupt sidecar file into diagnostics while the doc still indexes", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("a", "摩托 手册"));
       await seedAnnotation(dir, "a.html");
@@ -288,7 +288,7 @@ describe("search resilience", () => {
     });
   });
 
-  it("an unwritable index directory still answers from the fresh in-memory index", async () => {
+  it("should still answer from the fresh in-memory index when the index directory is unwritable", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("a", "摩托 手册"));
       // `.hreader/index` is a regular file: mkdir and the atomic write both fail.
@@ -300,7 +300,7 @@ describe("search resilience", () => {
     });
   });
 
-  it("folds diagnostics past the cap into one trailing summary line", async () => {
+  it("should fold diagnostics past the cap into one trailing summary line", async () => {
     await withWorkspace(async (dir) => {
       for (let i = 0; i < 105; i += 1) {
         await writeTextAt(join(dir, `f${String(i)}.html`), DOC(String(i), "别的"));
@@ -318,7 +318,7 @@ describe("search resilience", () => {
     });
   });
 
-  it("walks into ordinary subdirectories", async () => {
+  it("should walk into ordinary subdirectories", async () => {
     await withWorkspace(async (dir) => {
       await mkdir(join(dir, "sub"));
       await writeTextAt(join(dir, "sub", "inner.html"), DOC("i", "摩托 手册"));
@@ -327,7 +327,7 @@ describe("search resilience", () => {
     });
   });
 
-  it("a hit whose snippet source cannot be read degrades to an empty snippet + diagnostic", async () => {
+  it("should degrade to an empty snippet plus a diagnostic when a hit's snippet source cannot be read", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "e.html"), DOC("e", "独特词甲 正文"));
       await find(dir, "独特词甲");
@@ -347,7 +347,7 @@ describe("search resilience", () => {
     });
   });
 
-  it("elides nothing when a workspace root is the filesystem root", () => {
+  it("should elide nothing when a workspace root is the filesystem root", () => {
     const bucket = newSearchBucket("/", "/");
     pushSearchDiagnostic(bucket, "文档 a.html：ENOENT");
     expect(bucket.diagnostics).toEqual(["文档 a.html：ENOENT"]);
@@ -356,14 +356,14 @@ describe("search resilience", () => {
     expect(bucket.diagnostics[1]).toBe("见 /a//b/");
   });
 
-  it("elides the longer root first when lexical and real roots nest", () => {
+  it("should elide the longer root first when lexical and real roots nest", () => {
     // "/aa" would strip "/aa/bb" down to "bb/…" if it ran first; longest-first keeps "f.html".
     const bucket = newSearchBucket("/aa", "/aa/bb");
     pushSearchDiagnostic(bucket, "读取 /aa/bb/f.html 失败");
     expect(bucket.diagnostics).toEqual(["读取 f.html 失败"]);
   });
 
-  it("reports an empty-string error code as internal", async () => {
+  it("should report an empty-string error code as internal", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("a", "摩托 手册"));
       await writeTextAt(join(dir, "b.html"), DOC("b", "别的"));
@@ -380,7 +380,7 @@ describe("search resilience", () => {
     });
   });
 
-  it("heals the index file after every corrupt variant — even with an empty library", async () => {
+  it("should heal the index file after every corrupt variant — even with an empty library", async () => {
     await withWorkspace(async (dir) => {
       await mkdir(join(dir, ".hreader", "index"), { recursive: true });
       const indexPath = join(dir, INDEX);
@@ -406,7 +406,7 @@ describe("search resilience", () => {
     });
   });
 
-  it("a docs record that is not an object rebuilds instead of iterating it", async () => {
+  it("should rebuild instead of iterating a docs record that is not an object", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("a", "摩托 手册"));
       const mini = new MiniSearch<{ id: string }>({ fields: ["title"] });
@@ -424,7 +424,7 @@ describe("search resilience", () => {
     });
   });
 
-  it("a same-mtime size change still re-indexes the doc", async () => {
+  it("should still re-index the doc on a same-mtime size change", async () => {
     await withWorkspace(async (dir) => {
       const file = join(dir, "a.html");
       await writeTextAt(file, DOC("a", "旧词 手册"));
@@ -438,7 +438,7 @@ describe("search resilience", () => {
     });
   });
 
-  it("a same-content touch persists the new mtime into the stored record", async () => {
+  it("should persist the new mtime into the stored record on a same-content touch", async () => {
     await withWorkspace(async (dir) => {
       const file = join(dir, "a.html");
       await writeTextAt(file, DOC("a", "摩托 手册"));
@@ -454,7 +454,7 @@ describe("search resilience", () => {
     });
   });
 
-  it("a same-content touch does not re-list the doc's annotations", async () => {
+  it("should not re-list the doc's annotations on a same-content touch", async () => {
     await withWorkspace(async (dir) => {
       const file = join(dir, "a.html");
       await writeTextAt(file, DOC("a", "摩托 手册"));
@@ -477,7 +477,7 @@ describe("search resilience", () => {
     });
   });
 
-  it("a workspace that does not exist fails instead of answering", async () => {
+  it("should fail instead of answering when the workspace does not exist", async () => {
     await expect(find(join("/nonexistent", "hr-search-nope"), "摩托")).rejects.toMatchObject({
       code: "not_a_file",
     });
@@ -486,7 +486,7 @@ describe("search resilience", () => {
 });
 
 describe("search hits from a crafted index", () => {
-  it("stored-field gaps fall back to empty strings on the wire", async () => {
+  it("should fall back to empty strings on the wire for stored-field gaps", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "real.html"), DOC("r", "摩托 手册"));
       // An index shaped like ours, with entries the writer never produces: a path-less doc,
@@ -535,7 +535,7 @@ describe("search hits from a crafted index", () => {
     });
   });
 
-  it("a headings-only match snippets from the headings field", async () => {
+  it("should snippet a headings-only match from the headings field", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(
         join(dir, "a.html"),
@@ -548,7 +548,7 @@ describe("search hits from a crafted index", () => {
     });
   });
 
-  it("drops mistyped stored fields instead of echoing them onto the wire", async () => {
+  it("should drop mistyped stored fields instead of echoing them onto the wire", async () => {
     await withWorkspace(async (dir) => {
       const mini = new MiniSearch<Record<string, unknown>>({
         fields: ["title", "headings", "body", "annotation"],

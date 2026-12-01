@@ -102,7 +102,7 @@ const sidecarSeed = (workspace: string): void => {
 };
 
 describe("store events · meta.json writes from outside the server", () => {
-  it("delivers exactly one doc.meta frame for an out-of-process meta write", async () => {
+  it("should deliver exactly one doc.meta frame for an out-of-process meta write", async () => {
     await withServer(async (ctx) => {
       const sse = openSse(ctx.port, "/api/events", { Cookie: cookieOf(ctx.token) });
       await sse.waitFor(1);
@@ -121,7 +121,7 @@ describe("store events · meta.json writes from outside the server", () => {
     });
   });
 
-  it("delivers no frame for an out-of-process write that changes nothing", async () => {
+  it("should deliver no frame for an out-of-process write that changes nothing", async () => {
     await withServer(async (ctx) => {
       const sse = openSse(ctx.port, "/api/events", { Cookie: cookieOf(ctx.token) });
       await sse.waitFor(1);
@@ -140,7 +140,7 @@ describe("store events · meta.json writes from outside the server", () => {
     });
   });
 
-  it("delivers exactly one doc.meta for an HTTP write even after the watcher sees the file", async () => {
+  it("should deliver exactly one doc.meta for an HTTP write even after the watcher sees the file", async () => {
     await withServer(async (ctx) => {
       const sse = openSse(ctx.port, "/api/events", { Cookie: cookieOf(ctx.token) });
       await sse.waitFor(1);
@@ -164,7 +164,7 @@ describe("store events · meta.json writes from outside the server", () => {
     });
   });
 
-  it("delivers exactly three doc.meta frames for one rewrite that changes three docs", async () => {
+  it("should deliver exactly three doc.meta frames for one rewrite that changes three docs", async () => {
     const seed = (workspace: string): void => {
       defaultSeed(workspace);
       mkdirSync(join(workspace, ".hreader"), { recursive: true });
@@ -224,7 +224,7 @@ describe("store events · hostile meta tables", () => {
     );
   };
 
-  it("delivers no frames for corrupt or over-cap tables, then diffs against the last good snapshot", async () => {
+  it("should deliver no frames for corrupt or over-cap tables, then diff against the last good snapshot", async () => {
     await withServer(async (ctx) => {
       const sse = openSse(ctx.port, "/api/events", { Cookie: cookieOf(ctx.token) });
       await sse.waitFor(1);
@@ -264,7 +264,7 @@ describe("store events · hostile meta tables", () => {
     }, hostileSeed);
   });
 
-  it("delivers no frames and no crash when meta.json is a symlink escaping the workspace", async () => {
+  it("should deliver no frames and not crash when meta.json is a symlink escaping the workspace", async () => {
     const outside = realpathSync(mkdtempSync(join(tmpdir(), "hr-meta-outside-")));
     try {
       writeFileSync(join(outside, "meta.json"), tableOf({ "doc.html": ["evil"] }), "utf8");
@@ -323,7 +323,7 @@ describe("store events · hostile meta tables", () => {
 });
 
 describe("store events · sidecar annotation files", () => {
-  it("delivers exactly one doc.annotations frame for an out-of-process sidecar write", async () => {
+  it("should deliver exactly one doc.annotations frame for an out-of-process sidecar write", async () => {
     await withServer(async (ctx) => {
       const sse = openSse(ctx.port, "/api/events", { Cookie: cookieOf(ctx.token) });
       await sse.waitFor(1);
@@ -348,7 +348,7 @@ describe("store events · sidecar annotation files", () => {
     }, sidecarSeed);
   });
 
-  it("delivers exactly one doc.annotations for an HTTP write even after the watcher sees the file", async () => {
+  it("should deliver exactly one doc.annotations for an HTTP write even after the watcher sees the file", async () => {
     await withServer(async (ctx) => {
       const sse = openSse(ctx.port, "/api/events", { Cookie: cookieOf(ctx.token) });
       await sse.waitFor(1);
@@ -381,7 +381,7 @@ describe("store events · sidecar annotation files", () => {
 });
 
 describe("store events · other .hreader paths stay silent", () => {
-  it("delivers no events for writes under history, locks, thumbs or index", async () => {
+  it("should deliver no events for writes under history, locks, thumbs or index", async () => {
     await withServer(async (ctx) => {
       const sse = openSse(ctx.port, "/api/events", { Cookie: cookieOf(ctx.token) });
       await sse.waitFor(1);

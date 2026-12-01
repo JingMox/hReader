@@ -1,6 +1,7 @@
 // Repo-wide static checks (type-aware rules + module boundaries); formatting belongs to Prettier.
 import js from "@eslint/js";
 import eslintComments from "@eslint-community/eslint-plugin-eslint-comments";
+import vitestPlugin from "@vitest/eslint-plugin";
 import importPlugin from "eslint-plugin-import";
 import globals from "globals";
 import tseslint from "typescript-eslint";
@@ -286,6 +287,27 @@ export default tseslint.config(
                 "cross-package imports must go through the public entry of @hreader/<name>; deep imports are forbidden.",
             },
           ],
+        },
+      ],
+    },
+  },
+  {
+    // Test-title convention (CONTRIBUTING): `it`/`test` titles read
+    // `should <behavior> [when <condition>]`; `describe` titles stay free-form.
+    // The file list mirrors what the vitest configs include: package test dirs,
+    // the repo-level tests/ suites (leak-guard, adversarial, integration, chrome,
+    // perf), plus `*.spec.ts` (leak-guard's temp-sweep fixtures).
+    files: ["packages/*/tests/**/*.test.ts", "tests/**/*.test.ts", "**/*.spec.ts"],
+    plugins: { vitest: vitestPlugin },
+    rules: {
+      "vitest/valid-title": [
+        "error",
+        {
+          mustMatch: { it: "^should ", test: "^should " },
+          // `it(label, …)` over a table of `should …` strings cannot be verified
+          // statically (desktop/tests/bridge-token.test.ts), so identifier titles
+          // stay legal; every other non-string title still errors.
+          allowArguments: true,
         },
       ],
     },

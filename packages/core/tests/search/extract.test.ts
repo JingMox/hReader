@@ -6,14 +6,14 @@ import { describe, expect, it } from "vitest";
 import { extractDocFields } from "../../src/search/extract";
 
 describe("extractDocFields", () => {
-  it("prefers <title> over <h1>", () => {
+  it("should prefer <title> over <h1>", () => {
     const fields = extractDocFields(
       `<!doctype html><html><head><title>标题文档</title></head><body><h1>页内标题</h1></body></html>`,
     );
     expect(fields.title).toBe("标题文档");
   });
 
-  it("falls back to the first non-empty <h1>", () => {
+  it("should fall back to the first non-empty <h1>", () => {
     const fields = extractDocFields(
       `<!doctype html><html><body><h1>   </h1><h1>回退标题</h1><h1>第二个</h1></body></html>`,
     );
@@ -21,13 +21,13 @@ describe("extractDocFields", () => {
     expect(fields.headings).toBe("回退标题 第二个");
   });
 
-  it("indexes an empty title when neither exists", () => {
+  it("should index an empty title when neither exists", () => {
     const fields = extractDocFields(`<!doctype html><html><body><p>只有正文</p></body></html>`);
     expect(fields.title).toBe("");
     expect(fields.headings).toBe("");
   });
 
-  it("yields an empty body for a body-less document", () => {
+  it("should yield an empty body for a body-less document", () => {
     expect(extractDocFields("").body).toBe("");
   });
 });

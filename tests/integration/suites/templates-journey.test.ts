@@ -49,7 +49,7 @@ const withMcp = async (run: (home: TestHome, mcp: McpClient) => Promise<void>): 
   });
 
 describe("templates journey", () => {
-  test("hr template list shows the six builtins, show gives one manifest + guide", async () =>
+  test("should show the six builtins on hr template list and give one manifest + guide on show", async () =>
     withSandbox(async (home) => {
       const list = dataOf(
         await hr(["template", "list", "--workspace", home.ws, "--json"], {
@@ -76,7 +76,7 @@ describe("templates journey", () => {
       assert(String(show["guide"]).length > 0, "guide text missing");
     }));
 
-  test("hr template save → list → new round-trip through the real CLI", async () =>
+  test("should round-trip hr template save → list → new through the real CLI", async () =>
     withSandbox(async (home) => {
       const saved = dataOf(
         await hr(
@@ -127,7 +127,7 @@ describe("templates journey", () => {
       assertEq(errorOf(again, "hr template save again").code, "file_exists", "re-save code");
     }));
 
-  test("hr new --template is the same intent as hr template new", async () =>
+  test("should treat hr new --template as the same intent as hr template new", async () =>
     withSandbox(async (home) => {
       const alias = await hr(
         ["new", "alias.html", "--template", "note", "--title", "T", "--workspace", home.ws],
@@ -143,7 +143,7 @@ describe("templates journey", () => {
       assert(!existsSync(docPath(home.ws, "c.html")), "conflict created a file anyway");
     }));
 
-  test("MCP list → get → create_from → save → list shows the new template", async () =>
+  test("should show the new template through MCP list → get → create_from → save → list", async () =>
     withMcp(async (home, mcp) => {
       const list = toolJson(await mcp.call("hr_list_templates", {}), "hr_list_templates");
       const templates = list["templates"];
@@ -183,7 +183,7 @@ describe("templates journey", () => {
       assertIncludes(html, 'src="mcp-reuse_files/chart.png"', "MCP reuse asset ref");
     }));
 
-  test("cross-surface: a CLI-saved template is usable by MCP and back", async () =>
+  test("should keep a CLI-saved template usable by MCP and back (cross-surface)", async () =>
     withMcp(async (home, mcp) => {
       const cliSaved = dataOf(
         await hr(

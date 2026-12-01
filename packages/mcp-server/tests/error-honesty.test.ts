@@ -122,7 +122,7 @@ const runCase = async (row: Case): Promise<{ code: string; text: string }> => {
 
 describe("error-code honesty · one code, one cause per failure class", () => {
   it.each(CASES)(
-    "$name → honest code, not internal",
+    "should answer an honest code, not internal · $name",
     async (row) => {
       await writeFile(join(workspace, "doc.html"), ANNOTATED_DOC, "utf8");
       const { code, text } = await runCase(row);

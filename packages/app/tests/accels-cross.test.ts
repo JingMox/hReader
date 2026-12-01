@@ -89,7 +89,7 @@ describe("accels.json × keys.ts · cross-assertions", () => {
   });
 
   it.each(ACCELS.map((accel) => [accel.alias, accel] as const))(
-    "%s must carry a modifier keys.ts's modified() recognizes",
+    "should have %s carry a modifier keys.ts's modified() recognizes",
     (_alias, accel) => {
       // Only Shift left (or nothing at all) → `modified()` does not short-circuit → same domain as in-app reserved keys.
       expect(
@@ -100,14 +100,14 @@ describe("accels.json × keys.ts · cross-assertions", () => {
   );
 
   it.each(ACCELS.map((accel) => [accel.alias, accel] as const))(
-    "%s must be short-circuited by modified() (no intent in-app)",
+    "should have %s short-circuited by modified() (no intent in-app)",
     (_alias, accel) => {
       expect(intentOf(eventOf(accel), stateOf({ activeId: "hr-b" }))).toBeUndefined();
     },
   );
 
   it.each(ACCELS.map((accel) => [accel.alias, accel] as const))(
-    "%s must not occupy Escape (shortcut.rs's ReservedKey)",
+    "should keep %s from occupying Escape (shortcut.rs's ReservedKey)",
     (_alias, accel) => {
       expect(accel.code.toLowerCase()).not.toBe(ESCAPE_CODE);
     },

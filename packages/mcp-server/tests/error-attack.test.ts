@@ -80,7 +80,7 @@ const PARITIES: readonly Parity[] = [
 
 describe("error attribution · same code through both exits", () => {
   it.each(PARITIES)(
-    "$name → the resource exit's data.code matches the tool exit's",
+    "should match the resource exit's data.code to the tool exit's · $name",
     async (row) => {
       await writeFile(join(workspace, "doc.html"), ANNOTATED_DOC, "utf8");
       const session = await sessionOf();

@@ -51,7 +51,7 @@ describe("doc-meta", () => {
     home.cleanup();
   });
 
-  test("hr meta writes tags + sourceUrl read back by HTTP and MCP", async () => {
+  test("should write tags and sourceUrl with hr meta that HTTP and MCP read back", async () => {
     const written = await hr(
       [
         "meta",
@@ -85,7 +85,7 @@ describe("doc-meta", () => {
     assertEq(reply["sourceUrl"], "https://example.com/manual", "mcp sourceUrl");
   });
 
-  test("POST /api/doc/<docId>/meta merges and broadcasts doc.meta once", async () => {
+  test("should merge and broadcast doc.meta once on POST /api/doc/<docId>/meta", async () => {
     const posted = await api.postJson(`${docApi(DOC)}/meta`, {
       addTags: ["摘录"],
       removeTags: ["保养"],
@@ -104,7 +104,7 @@ describe("doc-meta", () => {
     assertEq(tagsOf(dataOf(read, "hr meta read")).join(","), "园艺,摘录", "cli re-read tags");
   });
 
-  test("hr_set_meta records agent provenance on first write and preserves it", async () => {
+  test("should record agent provenance on the first hr_set_meta write and preserve it", async () => {
     // Provenance is a first-write fact: DOC already carries `user` from the CLI, so MCP
     // first-writes a fresh doc to prove `agent` lands — then user stays put on DOC.
     const FRESH = "meta-mcp-doc.html";
@@ -134,7 +134,7 @@ describe("doc-meta", () => {
     assertEq(kept["createdBy"], "user", "first-write provenance preserved");
   });
 
-  test("a tag written through any surface is searchable through all of them", async () => {
+  test("should make a tag written through any surface searchable through all of them", async () => {
     // The CLI write lands in the index's tag field — HTTP/CLI/MCP search all find it.
     const tagged = await hr(
       ["meta", DOC, "--workspace", home.ws, "--tag", "罕见检索词", "--json"],

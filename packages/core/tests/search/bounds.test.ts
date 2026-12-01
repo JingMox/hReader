@@ -14,7 +14,7 @@ const DOC = (title: string, body: string): string =>
   `<!doctype html><html><head><title>${title}</title></head><body><p>${body}</p></body></html>`;
 
 describe("search bounds", () => {
-  it(`caps the library at ${String(SEARCH_LIMITS.docs)} docs with truncated + a diagnostic`, async () => {
+  it(`should cap the library at ${String(SEARCH_LIMITS.docs)} docs with truncated + a diagnostic`, async () => {
     await withWorkspace(async (dir) => {
       // Chunked fan-out: one await per batch keeps the loop serial enough for the fs but
       // never builds a 5000-deep pending-write storm.
@@ -42,7 +42,7 @@ describe("search bounds", () => {
     });
   }, 60_000);
 
-  it("caps a 1 MB body at the 200 KB contract", async () => {
+  it("should cap a 1 MB body at the 200 KB contract", async () => {
     await withWorkspace(async (dir) => {
       const early = "葡萄栽培要点 ";
       const filler = "水分".repeat(BODY_TEXT_CAP);
@@ -56,7 +56,7 @@ describe("search bounds", () => {
     });
   });
 
-  it("accepts a 200-code-point query and refuses 201", async () => {
+  it("should accept a 200-code-point query and refuse 201", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("a", "填充"));
       const at = "检索".repeat(100);
@@ -74,7 +74,7 @@ describe("search bounds", () => {
     });
   });
 
-  it("refuses an empty query", async () => {
+  it("should refuse an empty query", async () => {
     await withWorkspace(async (dir) => {
       expect(
         await codeOfAsync(() => searchLibrary({ workspace: dir, query: "" }, nodePatchDeps)),
@@ -82,7 +82,7 @@ describe("search bounds", () => {
     });
   });
 
-  it("refuses limit values outside 1..100 or non-integers", async () => {
+  it("should refuse limit values outside 1..100 or non-integers", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("a", "葡萄"));
       for (const limit of [0, 101, -3, Number.NaN, 1.5]) {

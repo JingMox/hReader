@@ -14,7 +14,7 @@ const DOC = (title: string, body: string): string =>
   `<!doctype html><html><head><title>${title}</title></head><body><p>${body}</p></body></html>`;
 
 describe("search index concurrency", () => {
-  it("two racing processes both answer and the index survives", async () => {
+  it("should let two racing processes both answer and keep the index intact", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("a", "苹果 种植 手册"));
       await writeTextAt(join(dir, "b.html"), DOC("b", "钢铁 冶炼 原理"));

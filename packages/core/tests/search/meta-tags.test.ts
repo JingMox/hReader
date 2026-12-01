@@ -56,7 +56,7 @@ const metaBlindDeps: PatchDeps = {
 };
 
 describe("search · doc tags", () => {
-  it("finds a doc by one of its tags and echoes the stored list", async () => {
+  it("should find a doc by one of its tags and echo the stored list", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("a", "苹果 种植"));
       await tag(dir, "a.html", ["读书笔记", "植物"]);
@@ -73,7 +73,7 @@ describe("search · doc tags", () => {
     });
   });
 
-  it("ranks a tag hit above a body-only match — boost 2 over 1", async () => {
+  it("should rank a tag hit above a body-only match — boost 2 over 1", async () => {
     await withWorkspace(async (dir) => {
       // The rare term sits in b's body but only in a's tags; boost decides the order.
       await writeTextAt(join(dir, "a.html"), DOC("a", "苹果 种植"));
@@ -88,7 +88,7 @@ describe("search · doc tags", () => {
     });
   });
 
-  it("answers [] tags on a hit whose doc has no metadata", async () => {
+  it("should answer [] tags on a hit whose doc has no metadata", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("a", "苹果 种植"));
       const result = await find(dir, "苹果");
@@ -98,7 +98,7 @@ describe("search · doc tags", () => {
 });
 
 describe("search · meta freshness", () => {
-  it("a tag edit re-indexes only that doc — the sibling is never re-read", async () => {
+  it("should re-index only the edited doc on a tag edit — the sibling is never re-read", async () => {
     await withWorkspace(async (dir) => {
       const workspaceReal = await nodePatchDeps.fs.realpath(dir);
       await writeTextAt(join(dir, "a.html"), DOC("a", "苹果 种植"));
@@ -118,7 +118,7 @@ describe("search · meta freshness", () => {
     });
   });
 
-  it("a removed tag stops matching on the next search without a doc rewrite", async () => {
+  it("should stop matching a removed tag on the next search without a doc rewrite", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("a", "苹果 种植"));
       await tag(dir, "a.html", ["园艺", "果树"]);
@@ -131,7 +131,7 @@ describe("search · meta freshness", () => {
     });
   });
 
-  it("persists the meta fingerprint so an unchanged tag set writes nothing", async () => {
+  it("should persist the meta fingerprint so an unchanged tag set writes nothing", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("a", "苹果 种植"));
       await tag(dir, "a.html", ["园艺"]);
@@ -146,7 +146,7 @@ describe("search · meta freshness", () => {
     });
   });
 
-  it("a corrupt meta table reports its diagnostic while docs still answer", async () => {
+  it("should report the diagnostic for a corrupt meta table while docs still answer", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("a", "苹果 种植"));
       await mkdir(join(dir, ".hreader"), { recursive: true });
@@ -159,7 +159,7 @@ describe("search · meta freshness", () => {
     });
   });
 
-  it("a crafted tags-field hit without a stored tags string snippets as empty", async () => {
+  it("should snippet a crafted tags-field hit without a stored tags string as empty", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "real.html"), DOC("r", "苹果 种植"));
       // `tags` indexed but never stored → the snippet source falls back to "".
@@ -182,7 +182,7 @@ describe("search · meta freshness", () => {
     });
   });
 
-  it("a failed meta-table read keeps the old fingerprint so the next query retries", async () => {
+  it("should keep the old fingerprint on a failed meta-table read so the next query retries", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("a", "苹果 种植"));
       await find(dir, "苹果");
@@ -194,7 +194,7 @@ describe("search · meta freshness", () => {
     });
   });
 
-  it("keeps indexed tags when the doc re-indexes inside a meta-table outage", async () => {
+  it("should keep indexed tags when the doc re-indexes inside a meta-table outage", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("a", "苹果 种植"));
       await tag(dir, "a.html", ["园艺"]);
@@ -223,7 +223,7 @@ describe("search · meta freshness", () => {
     });
   });
 
-  it("indexes the rewritten tags when the table changed during the outage", async () => {
+  it("should index the rewritten tags when the table changed during the outage", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("a", "苹果 种植"));
       await tag(dir, "a.html", ["园艺"]);
@@ -244,7 +244,7 @@ describe("search · meta freshness", () => {
     });
   });
 
-  it("indexes a doc first seen during a meta-table outage once the table reads", async () => {
+  it("should index a doc first seen during a meta-table outage once the table reads", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("a", "苹果 种植"));
       await tag(dir, "a.html", ["园艺"]);
@@ -260,7 +260,7 @@ describe("search · meta freshness", () => {
     });
   });
 
-  it("indexes tags on docs named __proto__.html, constructor.html and prototype.html", async () => {
+  it("should index tags on docs named __proto__.html, constructor.html and prototype.html", async () => {
     await withWorkspace(async (dir) => {
       const files = ["__proto__.html", "constructor.html", "prototype.html"];
       for (const [index, file] of files.entries()) {
@@ -276,7 +276,7 @@ describe("search · meta freshness", () => {
     });
   });
 
-  it("keeps every doc's tags searchable after a doc named constructor carries meta", async () => {
+  it("should keep every doc's tags searchable after a doc named constructor carries meta", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("a", "苹果 种植"));
       await writeTextAt(join(dir, "constructor"), "x");
@@ -300,7 +300,7 @@ describe("search · meta freshness", () => {
     });
   });
 
-  it("a v3 index rebuilds once into v4 and then stays quiet", async () => {
+  it("should rebuild a v3 index once into v4 and then stay quiet", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("a", "苹果 种植"));
       await tag(dir, "a.html", ["园艺"]);

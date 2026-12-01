@@ -57,7 +57,7 @@ describe("library-search", () => {
     home.cleanup();
   });
 
-  test("GET /api/search returns doc and annotation hits", async () => {
+  test("should return doc and annotation hits on GET /api/search", async () => {
     const doc = await api.getJson(`/api/search?q=${encodeURIComponent("摩托车")}`);
     assertEq(resultsOf(doc).length, 1, "doc hit count");
     assertEq(resultsOf(doc)[0]?.["path"], DOC, "doc hit path");
@@ -71,7 +71,7 @@ describe("library-search", () => {
     assert(!JSON.stringify(note).includes(home.ws), "absolute path leaked");
   });
 
-  test("hr search --json returns the same hits", async () => {
+  test("should return the same hits on hr search --json", async () => {
     const result = await hr(["search", "摩托车", "--workspace", home.ws, "--json"], {
       cwd: home.ws,
     });
@@ -86,7 +86,7 @@ describe("library-search", () => {
     assertEq(kindsOf(dataOf(note, "hr search note")).includes("annotation"), true, "cli note hit");
   });
 
-  test("hr_search over stdio returns the same hits", async () => {
+  test("should return the same hits on hr_search over stdio", async () => {
     const reply = toolJson(await mcp.call("hr_search", { query: "摩托车" }), "hr_search doc");
     assertEq(resultsOf(reply).length, 1, "mcp doc hit count");
     assertEq(resultsOf(reply)[0]?.["path"], DOC, "mcp doc hit path");
@@ -95,7 +95,7 @@ describe("library-search", () => {
     assertEq(kindsOf(note).includes("annotation"), true, "mcp note hit");
   });
 
-  test("a doc edit shows up on the next query without a restart", async () => {
+  test("should show a doc edit on the next query without a restart", async () => {
     await writeFile(docPath(home.ws, OTHER), BODY_B.replace("结余", "结余 定期检修"), "utf8");
     const result = await hr(["search", "定期检修", "--workspace", home.ws, "--json"], {
       cwd: home.ws,

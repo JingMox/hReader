@@ -42,14 +42,14 @@ describe.skipIf(skip !== undefined)("version-journey", () => {
     home.cleanup();
   });
 
-  test("status bar shows the package.json version", async () => {
+  test("should show the package.json version in the status bar", async () => {
     const shown = await page.wait(
       `(() => { const el = document.querySelector('#hr-version'); return el && el.textContent !== '' ? el.textContent : false; })()`,
     );
     assertEq(shown, `v${version}`, "#hr-version text");
   });
 
-  test("reader loads with no console errors or failed requests", async () => {
+  test("should load the reader with no console errors or failed requests", async () => {
     // A broken module emit (a stray node: import, a missing chunk) shows up here even
     // when the page still renders — this is the browser-side mirror of the dist audit.
     const ready = await page.wait(`document.querySelector('#hr-doc') !== null`);

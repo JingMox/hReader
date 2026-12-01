@@ -65,7 +65,7 @@ describe("store change events", () => {
     home.cleanup();
   });
 
-  test("hr meta in another process delivers exactly one doc.meta frame", async () => {
+  test("should deliver exactly one doc.meta frame for hr meta in another process", async () => {
     const written = await meta(home.ws, DOC, "外写一");
     assertEq(written.code, 0, "hr meta exit code");
     await nextFor(sse, "doc.meta", DOC);
@@ -75,7 +75,7 @@ describe("store change events", () => {
     await expectNoMore(sse, "doc.meta");
   });
 
-  test("hr meta that changes nothing delivers no frame", async () => {
+  test("should deliver no frame for hr meta that changes nothing", async () => {
     const again = await meta(home.ws, DOC, "外写一");
     assertEq(again.code, 0, "hr meta no-op exit code");
     assertEq(dataOf(again, "no-op meta write")["changed"], false, "no-op changed flag");
@@ -84,7 +84,7 @@ describe("store change events", () => {
     await expectNoMore(sse, "doc.meta");
   });
 
-  test("an HTTP POST meta write delivers exactly one doc.meta even after the watcher sees the file", async () => {
+  test("should deliver exactly one doc.meta for an HTTP POST meta write even after the watcher sees the file", async () => {
     const posted = await api.postJson(`${docApi(DOC)}/meta`, { addTags: ["http写"] });
     assertEq(posted["changed"], true, "http meta changed flag");
     await nextFor(sse, "doc.meta", DOC);
@@ -94,7 +94,7 @@ describe("store change events", () => {
     await expectNoMore(sse, "doc.meta");
   });
 
-  test("one meta.json rewrite changing three docs delivers exactly three frames", async () => {
+  test("should deliver exactly three frames for one meta.json rewrite changing three docs", async () => {
     const metaFile = join(home.ws, ".hreader", "meta.json");
     const { readFile } = await import("node:fs/promises");
     const table = JSON.parse(await readFile(metaFile, "utf8")) as {
@@ -123,7 +123,7 @@ describe("store change events", () => {
     await expectNoMore(sse, "doc.meta");
   });
 
-  test("hr_resolve_annotation over MCP delivers exactly one doc.annotations frame", async () => {
+  test("should deliver exactly one doc.annotations frame for hr_resolve_annotation over MCP", async () => {
     const added = await api.postJson(`${docApi(DOC)}/sidecar`, {
       anchor: { exact: "second", prefix: "", suffix: "", start: 15 },
       selector: "body > div > p:nth-of-type(2)",

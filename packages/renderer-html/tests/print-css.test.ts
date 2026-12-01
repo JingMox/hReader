@@ -59,11 +59,14 @@ const declarationsOf = (selector: string): string => {
 };
 
 describe("publication-grade rules", () => {
-  it.each(RULE_CASES.map((item) => [item.name, item] as const))("%s", (_name, item) => {
-    expect(flat).toContain(item.selector);
-    const body = declarationsOf(item.selector);
-    expect(item.body.filter((declaration) => !body.includes(declaration))).toEqual([]);
-  });
+  it.each(RULE_CASES.map((item) => [item.name, item] as const))(
+    "should declare %s",
+    (_name, item) => {
+      expect(flat).toContain(item.selector);
+      const body = declarationsOf(item.selector);
+      expect(item.body.filter((declaration) => !body.includes(declaration))).toEqual([]);
+    },
+  );
 
   it("should keep heading font sizes strictly decreasing (h1 > h2 > h3 > h4)", () => {
     const sizeOf = (selector: string): number =>

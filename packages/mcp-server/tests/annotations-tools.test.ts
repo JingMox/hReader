@@ -399,32 +399,41 @@ describe("path errors · frozen verdicts and wording", () => {
     },
   ] as const;
 
-  it.each(cases)("hr_resolve_annotation · $name", async ({ filePath, resolveText }) => {
-    await seedEscape();
-    const result = await resolveOf({ filePath, annotationId: "ann-01" });
+  it.each(cases)(
+    "should answer path_outside_workspace on hr_resolve_annotation · $name",
+    async ({ filePath, resolveText }) => {
+      await seedEscape();
+      const result = await resolveOf({ filePath, annotationId: "ann-01" });
 
-    expect(isErrorResultOf(result)).toBe(true);
-    expect(codeOf(result)).toBe("path_outside_workspace");
-    expect(textOf(result)).toBe(`[path_outside_workspace] ${resolveText()}`);
-  });
+      expect(isErrorResultOf(result)).toBe(true);
+      expect(codeOf(result)).toBe("path_outside_workspace");
+      expect(textOf(result)).toBe(`[path_outside_workspace] ${resolveText()}`);
+    },
+  );
 
-  it.each(cases)("hr_outline · $name", async ({ filePath, readText }) => {
-    await seedEscape();
-    const result = await outlineOf(filePath);
+  it.each(cases)(
+    "should answer path_outside_workspace on hr_outline · $name",
+    async ({ filePath, readText }) => {
+      await seedEscape();
+      const result = await outlineOf(filePath);
 
-    expect(isErrorResultOf(result)).toBe(true);
-    expect(codeOf(result)).toBe("path_outside_workspace");
-    expect(textOf(result)).toBe(`[path_outside_workspace] ${readText}`);
-  });
+      expect(isErrorResultOf(result)).toBe(true);
+      expect(codeOf(result)).toBe("path_outside_workspace");
+      expect(textOf(result)).toBe(`[path_outside_workspace] ${readText}`);
+    },
+  );
 
-  it.each(cases)("hr_list_annotations · $name", async ({ filePath, readText }) => {
-    await seedEscape();
-    const result = await listOf({ filePath });
+  it.each(cases)(
+    "should answer path_outside_workspace on hr_list_annotations · $name",
+    async ({ filePath, readText }) => {
+      await seedEscape();
+      const result = await listOf({ filePath });
 
-    expect(isErrorResultOf(result)).toBe(true);
-    expect(codeOf(result)).toBe("path_outside_workspace");
-    expect(textOf(result)).toBe(`[path_outside_workspace] ${readText}`);
-  });
+      expect(isErrorResultOf(result)).toBe(true);
+      expect(codeOf(result)).toBe("path_outside_workspace");
+      expect(textOf(result)).toBe(`[path_outside_workspace] ${readText}`);
+    },
+  );
 });
 
 // `.hreader/**` docs are hreader's own store files — no sidecar can exist for them, so

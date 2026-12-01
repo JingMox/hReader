@@ -85,7 +85,7 @@ const written = (extra: Partial<Pick<Written, "meta" | "sidecarRevision">>): Wri
 });
 
 describe("createStoreWatch · meta table reconcile", () => {
-  it("publishes doc.meta once for each changed, appeared or disappeared docId", async () => {
+  it("should publish doc.meta once for each changed, appeared or disappeared docId", async () => {
     const { fs, ring, stores } = setup({
       [META_PATH]: tableOf({ "a.html": ["t1"], "b.html": ["t2"] }),
     });
@@ -95,7 +95,7 @@ describe("createStoreWatch · meta table reconcile", () => {
     expect(docIds(ring, "doc.meta")).toEqual(["a.html", "c.html", "b.html"]);
   });
 
-  it("seeds nothing when the table is unreadable or corrupt at mount time", async () => {
+  it("should seed nothing when the table is unreadable or corrupt at mount time", async () => {
     const { fs, ring, stores } = setup({ "/outside/meta.json": tableOf({ "a.html": ["t1"] }) });
     // Symlinked at seed: readContained refuses before any read → snapshot stays empty.
     fs.state.links.set(META_PATH, "/outside/meta.json");
@@ -110,7 +110,7 @@ describe("createStoreWatch · meta table reconcile", () => {
     expect(docIds(ring, "doc.meta")).toEqual(["a.html"]);
   });
 
-  it("stays silent when a rewrite lands the same fingerprints", async () => {
+  it("should stay silent when a rewrite lands the same fingerprints", async () => {
     const { fs, ring, stores } = setup({ [META_PATH]: tableOf({ "a.html": ["t1"] }) });
     await stores.seed();
     fs.state.files.set(META_PATH, encodeUtf8(tableOf({ "a.html": ["t1"] })));
@@ -118,7 +118,7 @@ describe("createStoreWatch · meta table reconcile", () => {
     expect(ring.since(0).events).toEqual([]);
   });
 
-  it("keeps the last good snapshot when the table turns corrupt", async () => {
+  it("should keep the last good snapshot when the table turns corrupt", async () => {
     const { fs, ring, stores } = setup({ [META_PATH]: tableOf({ "a.html": ["t1"] }) });
     await stores.seed();
     fs.state.files.set(META_PATH, encodeUtf8("{broken"));
@@ -129,7 +129,7 @@ describe("createStoreWatch · meta table reconcile", () => {
     expect(docIds(ring, "doc.meta")).toEqual(["m.html"]);
   });
 
-  it("treats an over-cap table like a corrupt one", async () => {
+  it("should treat an over-cap table like a corrupt one", async () => {
     const { fs, ring, stores } = setup({ [META_PATH]: tableOf({ "a.html": ["t1"] }) });
     await stores.seed();
     fs.state.files.set(
@@ -142,7 +142,7 @@ describe("createStoreWatch · meta table reconcile", () => {
     expect(docIds(ring, "doc.meta")).toEqual(["a.html"]);
   });
 
-  it("never reads through a symlinked meta.json", async () => {
+  it("should never read through a symlinked meta.json", async () => {
     const { fs, ring, stores } = setup({
       [META_PATH]: tableOf({ "a.html": ["t1"] }),
       "/outside/meta.json": tableOf({ "a.html": ["evil"] }),
@@ -156,7 +156,7 @@ describe("createStoreWatch · meta table reconcile", () => {
     expect(fs.state.log.some((entry) => entry.startsWith("readFile:"))).toBe(false);
   });
 
-  it("ignores a table resolving outside the workspace through a linked .hreader dir", async () => {
+  it("should ignore a table resolving outside the workspace through a linked .hreader dir", async () => {
     const { fs, ring, stores } = setup({
       [META_PATH]: tableOf({ "a.html": ["t1"] }),
       "/outside/meta.json": tableOf({ "a.html": ["evil"] }),
@@ -167,7 +167,7 @@ describe("createStoreWatch · meta table reconcile", () => {
     expect(ring.since(0).events).toEqual([]);
   });
 
-  it("keeps the snapshot when the table cannot be stat'd, resolved or read", async () => {
+  it("should keep the snapshot when the table cannot be stat'd, resolved or read", async () => {
     const { fs, ring, stores } = setup({ [META_PATH]: tableOf({ "a.html": ["t1"] }) });
     await stores.seed();
     fs.fail("lstat", systemError("EIO"), (path) => path === META_PATH);
@@ -183,7 +183,7 @@ describe("createStoreWatch · meta table reconcile", () => {
     expect(docIds(ring, "doc.meta")).toEqual(["b.html"]);
   });
 
-  it("publishes every known docId as disappeared when the table file is removed", async () => {
+  it("should publish every known docId as disappeared when the table file is removed", async () => {
     const { fs, ring, stores } = setup({
       [META_PATH]: tableOf({ "a.html": ["t1"], "b.html": ["t2"] }),
     });
@@ -193,7 +193,7 @@ describe("createStoreWatch · meta table reconcile", () => {
     expect(docIds(ring, "doc.meta")).toEqual(["a.html", "b.html"]);
   });
 
-  it("diffs prototype-named and exotic docIds as plain data", async () => {
+  it("should diff prototype-named and exotic docIds as plain data", async () => {
     const { fs, ring, stores } = setup({ [META_PATH]: tableOf({}) });
     await stores.seed();
     fs.state.files.set(
@@ -216,7 +216,7 @@ describe("createStoreWatch · meta table reconcile", () => {
     ]);
   });
 
-  it("suppresses the HTTP write's own echo through noteWritten", async () => {
+  it("should suppress the HTTP write's own echo through noteWritten", async () => {
     const { fs, ring, stores } = setup({ [META_PATH]: tableOf({}) });
     await stores.seed();
     stores.noteWritten(written({ meta: { tags: ["http"] } satisfies DocMetaRecord }));
@@ -228,7 +228,7 @@ describe("createStoreWatch · meta table reconcile", () => {
     expect(docIds(ring, "doc.meta")).toEqual(["doc.html"]);
   });
 
-  it("keeps records noted before the seeding read landed", async () => {
+  it("should keep records noted before the seeding read landed", async () => {
     const { fs, ring, stores } = setup({ [META_PATH]: tableOf({ "doc.html": ["old"] }) });
     stores.noteWritten(written({ meta: { tags: ["new"] } satisfies DocMetaRecord }));
     await stores.seed();
@@ -244,13 +244,13 @@ describe("createStoreWatch · sidecar reconcile", () => {
     [sidecarPathOf(rel)]: sidecarTextOf(rel, note),
   });
 
-  it("publishes doc.annotations carrying the docId declared inside the file", async () => {
+  it("should publish doc.annotations carrying the docId declared inside the file", async () => {
     const { ring, stores } = setup(seed("doc.html"));
     await stores.onSidecarFile(sidecarPathOf("doc.html"));
     expect(docIds(ring, "doc.annotations")).toEqual(["doc.html"]);
   });
 
-  it("stays silent on identical bytes and publishes on changed bytes", async () => {
+  it("should stay silent on identical bytes and publish on changed bytes", async () => {
     const { fs, ring, stores } = setup(seed("doc.html", "one"));
     const path = sidecarPathOf("doc.html");
     await stores.onSidecarFile(path);
@@ -260,7 +260,7 @@ describe("createStoreWatch · sidecar reconcile", () => {
     expect(docIds(ring, "doc.annotations")).toEqual(["doc.html", "doc.html"]);
   });
 
-  it("publishes a learned docId when its file disappears", async () => {
+  it("should publish a learned docId when its file disappears", async () => {
     const { fs, ring, stores } = setup(seed("doc.html"));
     const path = sidecarPathOf("doc.html");
     await stores.onSidecarFile(path);
@@ -269,13 +269,13 @@ describe("createStoreWatch · sidecar reconcile", () => {
     expect(docIds(ring, "doc.annotations")).toEqual(["doc.html", "doc.html"]);
   });
 
-  it("stays silent when a never-seen file disappears", async () => {
+  it("should stay silent when a never-seen file disappears", async () => {
     const { ring, stores } = setup({});
     await stores.onSidecarFile(sidecarPathOf("doc.html"));
     expect(ring.since(0).events).toEqual([]);
   });
 
-  it("keeps the learned docId when the content stops declaring one", async () => {
+  it("should keep the learned docId when the content stops declaring one", async () => {
     const { fs, ring, stores } = setup(seed("doc.html"));
     const path = sidecarPathOf("doc.html");
     await stores.onSidecarFile(path);
@@ -284,7 +284,7 @@ describe("createStoreWatch · sidecar reconcile", () => {
     expect(docIds(ring, "doc.annotations")).toEqual(["doc.html", "doc.html"]);
   });
 
-  it("stays silent for unparseable content the store has never seen", async () => {
+  it("should stay silent for unparseable content the store has never seen", async () => {
     const { fs, ring, stores } = setup({});
     const path = sidecarPathOf("doc.html");
     fs.state.files.set(path, encodeUtf8("{broken"));
@@ -292,7 +292,7 @@ describe("createStoreWatch · sidecar reconcile", () => {
     expect(ring.since(0).events).toEqual([]);
   });
 
-  it("publishes nothing for a file whose declared path does not hash to its name", async () => {
+  it("should publish nothing for a file whose declared path does not hash to its name", async () => {
     // The filename is the docId binding: <sha1 of the relative path>.json. A file
     // named for a.html that declares path:"b.html" belongs to another document —
     // parseSidecarFile reads the same mismatch as corruption.
@@ -307,14 +307,14 @@ describe("createStoreWatch · sidecar reconcile", () => {
     expect(docIds(ring, "doc.annotations")).toEqual(["a.html"]);
   });
 
-  it("seeds sidecar fingerprints: a no-op rewrite of a pre-existing file stays silent", async () => {
+  it("should seed sidecar fingerprints: a no-op rewrite of a pre-existing file stays silent", async () => {
     const { ring, stores } = setup(seed("doc.html"));
     await stores.seed();
     await stores.onSidecarFile(sidecarPathOf("doc.html"));
     expect(ring.since(0).events).toEqual([]);
   });
 
-  it("seeds sidecar fingerprints: deleting a seeded file publishes its learned docId", async () => {
+  it("should seed sidecar fingerprints: deleting a seeded file publishes its learned docId", async () => {
     const { fs, ring, stores } = setup(seed("doc.html"));
     await stores.seed();
     fs.state.files.delete(sidecarPathOf("doc.html"));
@@ -322,7 +322,7 @@ describe("createStoreWatch · sidecar reconcile", () => {
     expect(docIds(ring, "doc.annotations")).toEqual(["doc.html"]);
   });
 
-  it("skips hostile and unusable entries when seeding the annotations dir", async () => {
+  it("should skip hostile and unusable entries when seeding the annotations dir", async () => {
     const good = sidecarPathOf("good.html");
     const { fs, ring, stores } = setup({
       [good]: sidecarTextOf("good.html", "n"),
@@ -353,7 +353,7 @@ describe("createStoreWatch · sidecar reconcile", () => {
     expect(docIds(ring, "doc.annotations")).toEqual(["good.html"]);
   });
 
-  it("keeps noteWritten-folded sidecar entries across the seed scan", async () => {
+  it("should keep noteWritten-folded sidecar entries across the seed scan", async () => {
     const path = sidecarPathOf("doc.html");
     const { ring, stores } = setup({ [path]: sidecarTextOf("doc.html", "one") });
     const bytes = encodeUtf8(sidecarTextOf("doc.html", "two"));
@@ -365,7 +365,7 @@ describe("createStoreWatch · sidecar reconcile", () => {
     expect(docIds(ring, "doc.annotations")).toEqual(["doc.html"]);
   });
 
-  it("stays silent when the file declares no usable path field", async () => {
+  it("should stay silent when the file declares no usable path field", async () => {
     const { fs, ring, stores } = setup({});
     const path = sidecarPathOf("doc.html");
     for (const text of ["{}", `{"path":42}`, `{"path":{"a":1}}`, "[]", "42"]) {
@@ -375,7 +375,7 @@ describe("createStoreWatch · sidecar reconcile", () => {
     expect(ring.since(0).events).toEqual([]);
   });
 
-  it("treats undecodable bytes like unparseable content: silent, unless a docId was learned", async () => {
+  it("should treat undecodable bytes like unparseable content: silent, unless a docId was learned", async () => {
     const { fs, ring, stores } = setup({});
     const path = sidecarPathOf("doc.html");
     fs.state.files.set(path, new Uint8Array([0xff, 0xfe, 0xfd]));
@@ -389,7 +389,7 @@ describe("createStoreWatch · sidecar reconcile", () => {
     expect(docIds(ring, "doc.annotations")).toEqual(["doc.html", "doc.html"]);
   });
 
-  it("ignores files that are not a sha1-named json directly under annotations/", async () => {
+  it("should ignore files that are not a sha1-named json directly under annotations/", async () => {
     const { fs, ring, stores } = setup({});
     for (const path of [
       join(ANN_DIR, "x.json"),
@@ -403,7 +403,7 @@ describe("createStoreWatch · sidecar reconcile", () => {
     expect(ring.since(0).events).toEqual([]);
   });
 
-  it("never reads through a symlinked sidecar file", async () => {
+  it("should never read through a symlinked sidecar file", async () => {
     const { fs, ring, stores } = setup({ "/outside/x.json": sidecarTextOf("doc.html", "n") });
     fs.state.links.set(sidecarPathOf("doc.html"), "/outside/x.json");
     await stores.onSidecarFile(sidecarPathOf("doc.html"));
@@ -411,7 +411,7 @@ describe("createStoreWatch · sidecar reconcile", () => {
     expect(fs.state.log.some((entry) => entry.startsWith("readFile:"))).toBe(false);
   });
 
-  it("ignores a sidecar resolving outside the workspace through a linked annotations dir", async () => {
+  it("should ignore a sidecar resolving outside the workspace through a linked annotations dir", async () => {
     const { fs, ring, stores } = setup({ "/outside/x.json": sidecarTextOf("doc.html", "n") });
     fs.state.links.set(ANN_DIR, "/outside");
     fs.state.files.set("/outside/x.json", encodeUtf8(sidecarTextOf("doc.html", "n")));
@@ -419,7 +419,7 @@ describe("createStoreWatch · sidecar reconcile", () => {
     expect(ring.since(0).events).toEqual([]);
   });
 
-  it("stays silent on stat and read failures and on non-file entries", async () => {
+  it("should stay silent on stat and read failures and on non-file entries", async () => {
     const { fs, ring, stores } = setup(seed("doc.html"));
     const path = sidecarPathOf("doc.html");
     fs.fail("lstat", systemError("EIO"), (entry) => entry === path);
@@ -434,7 +434,7 @@ describe("createStoreWatch · sidecar reconcile", () => {
     expect(ring.since(0).events).toEqual([]);
   });
 
-  it("suppresses the HTTP write's own echo through noteWritten", async () => {
+  it("should suppress the HTTP write's own echo through noteWritten", async () => {
     const { fs, ring, stores } = setup({});
     const path = sidecarPathOf("doc.html");
     const bytes = encodeUtf8(sidecarTextOf("doc.html", "via-http"));
@@ -511,7 +511,7 @@ describe("createStoreWatch · reconcile vs noteWritten interleave", () => {
     };
   };
 
-  it("discards a meta reconcile that raced noteWritten and re-reads once", async () => {
+  it("should discard a meta reconcile that raced noteWritten and re-read once", async () => {
     const fs = fakeFs({ [META_PATH]: tableOf({ "doc.html": ["old"] }) });
     const { port, parked, arm, open } = parkedReadOf(fs, META_PATH);
     const { ring, stores } = rigWith(port);
@@ -531,7 +531,7 @@ describe("createStoreWatch · reconcile vs noteWritten interleave", () => {
     expect(ring.since(0).events).toEqual([]);
   });
 
-  it("discards a sidecar reconcile that raced noteWritten and re-reads once", async () => {
+  it("should discard a sidecar reconcile that raced noteWritten and re-read once", async () => {
     const path = sidecarPathOf("doc.html");
     const fs = fakeFs({ [path]: sidecarTextOf("doc.html", "one") });
     const { port, parked, arm, open } = parkedReadOf(fs, path);
@@ -612,7 +612,7 @@ describe("createStoreWatch · reconcile vs noteWritten interleave", () => {
     };
   };
 
-  it("gives up after two raced rounds and defers the diff to the next event", async () => {
+  it("should give up after two raced rounds and defer the diff to the next event", async () => {
     const fs = fakeFs({ [META_PATH]: tableOf({ "doc.html": ["v0"] }) });
     const gate = gateCallsOf(fs, "readFile", META_PATH);
     const { ring, stores } = rigWith(gate.port);
@@ -640,7 +640,7 @@ describe("createStoreWatch · reconcile vs noteWritten interleave", () => {
     expect(docIds(ring, "doc.meta")).toEqual(["doc.html"]);
   });
 
-  it("retries a missing-file verdict once when the generation moved", async () => {
+  it("should retry a missing-file verdict once when the generation moved", async () => {
     const path = sidecarPathOf("doc.html");
     const fs = fakeFs({ [path]: sidecarTextOf("doc.html", "one") });
     const gate = gateCallsOf(fs, "lstat", path);
@@ -662,7 +662,7 @@ describe("createStoreWatch · reconcile vs noteWritten interleave", () => {
     expect(docIds(ring, "doc.annotations")).toEqual(["doc.html"]);
   });
 
-  it("ignores a noteWritten that carries neither fold", async () => {
+  it("should ignore a noteWritten that carries neither fold", async () => {
     const path = sidecarPathOf("doc.html");
     const fs = fakeFs({});
     const gate = gateCallsOf(fs, "readFile", path);

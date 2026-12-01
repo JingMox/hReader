@@ -142,7 +142,7 @@ const clearOf = async (row: Row, path: string): Promise<void> => {
 
 describe("path-boundary matrix · one table for reads and writes", () => {
   it.each(ROWS)(
-    "$name: read tool and write tool give the same verdict",
+    "should give the same verdict on the read tool and the write tool · $name",
     async (row) => {
       await writeFile(join(outside, "secret.html"), ANNOTATED_DOC, "utf8");
       await mkdir(join(workspace, "..foo"), { recursive: true });

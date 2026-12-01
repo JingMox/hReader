@@ -16,7 +16,7 @@ const find = (dir: string, query: string) =>
   searchLibrary({ workspace: dir, query }, nodePatchDeps);
 
 describe("search security", () => {
-  it("never indexes a symlinked document pointing outside the workspace", async () => {
+  it("should never index a symlinked document pointing outside the workspace", async () => {
     await withWorkspace(async (dir) => {
       await withWorkspace(async (outside) => {
         await writeTextAt(join(outside, "secret.html"), DOC("外", "保险柜密码"));
@@ -30,7 +30,7 @@ describe("search security", () => {
     });
   });
 
-  it("never indexes a symlinked directory pointing outside the workspace", async () => {
+  it("should never index a symlinked directory pointing outside the workspace", async () => {
     await withWorkspace(async (dir) => {
       await withWorkspace(async (outside) => {
         await writeTextAt(join(outside, "secret.html"), DOC("外", "保险柜密码"));
@@ -41,7 +41,7 @@ describe("search security", () => {
     });
   });
 
-  it("never indexes `.hreader/**` — the index itself is inert to the walk", async () => {
+  it("should never index `.hreader/**` — the index itself is inert to the walk", async () => {
     await withWorkspace(async (dir) => {
       await mkdirAt(join(dir, ".hreader"));
       await writeTextAt(join(dir, ".hreader", "hidden.html"), DOC("藏", "保险柜密码"));
@@ -52,7 +52,7 @@ describe("search security", () => {
     });
   });
 
-  it("no absolute host path appears in any output, diagnostics included", async () => {
+  it("should never let an absolute host path appear in any output, diagnostics included", async () => {
     await withWorkspace(async (dir) => {
       const workspaceReal = await nodePatchDeps.fs.realpath(dir);
       await writeTextAt(join(dir, "a.html"), DOC("a", "葡萄"));
@@ -69,7 +69,7 @@ describe("search security", () => {
     });
   });
 
-  it("pathological queries stay bounded in CPU", async () => {
+  it("should keep pathological queries bounded in CPU", async () => {
     await withWorkspace(async (dir) => {
       await writeTextAt(join(dir, "a.html"), DOC("a", "a".repeat(10_000)));
       const nasty = [
