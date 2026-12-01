@@ -475,6 +475,7 @@ const runInstallBrowserHost = (
     addWorkspace:
       intent.addWorkspace === undefined ? undefined : realpathThroughAncestors(intent.addWorkspace),
     removeWorkspace: intent.removeWorkspace,
+    statusWorkspace: intent.workspace,
     home: intent.home === undefined ? io.home : homeRealpathOf(intent.home),
     platform: io.platform,
     execPath: io.execPath,

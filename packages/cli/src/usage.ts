@@ -351,7 +351,8 @@ const SECTIONS: Readonly<Record<CommandName, readonly string[]>> = {
     "  写宿主 manifest app.hreader.capture（allowed_origins 固定为内置扩展 ID）、",
     "  一个带绝对路径的启动脚本（hr-native-host.sh / .cmd），Windows 另写 HKCU 注册表默认值。",
     "  JSON 时为 { manifest, launchers, registry, workspaces }；--status 时为",
-    "  { browsers, workspaces, defaultWorkspaceId, registry }（不含任何本机路径）。",
+    "  { browsers, workspaces, defaultWorkspaceId, registry, workspaceRegistered }",
+    "  （workspaceRegistered 表示当前目录本身是否已登记；不含任何本机路径）。",
   ],
 };
 

@@ -8,7 +8,7 @@ import { join } from "node:path";
 
 import { HrError, type FileSystem } from "@hreader/core";
 
-import { hostConfigPathOf, loadHostConfig } from "./config";
+import { hostConfigPathOf, loadHostConfig, type HostWorkspace } from "./config";
 import { EXTENSION_ORIGIN } from "./extension-id";
 
 const HOST_NAME = "app.hreader.capture";
@@ -228,7 +228,7 @@ export interface BrowserHostStatus {
   /** absent (`missing`) vs present-but-unreadable-by-the-loader (`invalid`). */
   readonly registry: "ok" | "missing" | "invalid";
   /** Whether `input.workspace`'s real path is a registry entry — computed here because host paths never leave the report. */
-  readonly workspaceRegistered?: boolean;
+  readonly workspaceRegistered: boolean;
 }
 
 /**
@@ -304,29 +304,64 @@ const launcherOkOf = async (
   return true;
 };
 
+/**
+ * Is `workspace` (the caller's cwd) one of the registered roots? The config
+ * stores each root's realpath at add time, so compare realpath to realpath —
+ * a different folder that merely shares the basename stays unregistered. A
+ * workspace that cannot be resolved answers `false`: status never throws.
+ */
+const workspaceRegisteredOf = async (
+  workspaces: readonly HostWorkspace[],
+  workspace: string | undefined,
+  fsApi: FileSystem,
+): Promise<boolean> => {
+  if (workspace === undefined) return false;
+  let real: string;
+  try {
+    real = await fsApi.realpath(workspace);
+  } catch {
+    return false;
+  }
+  return workspaces.some((entry) => entry.path === real);
+};
+
 const registryStatusOf = async (
   home: string,
   platform: string,
   fsApi: FileSystem,
-): Promise<Pick<BrowserHostStatus, "workspaces" | "defaultWorkspaceId" | "registry">> => {
+  workspace: string | undefined,
+): Promise<
+  Pick<BrowserHostStatus, "workspaces" | "defaultWorkspaceId" | "registry" | "workspaceRegistered">
+> => {
   try {
     await fsApi.lstat(hostConfigPathOf(home));
   } catch {
-    return { registry: "missing", workspaces: [], defaultWorkspaceId: null };
+    return {
+      registry: "missing",
+      workspaces: [],
+      defaultWorkspaceId: null,
+      workspaceRegistered: false,
+    };
   }
   try {
     const config = await loadHostConfig(home, fsApi, { platform });
     return {
       registry: "ok",
-      workspaces: config.workspaces.map((workspace) => ({
-        id: workspace.id,
-        label: workspace.label,
+      workspaces: config.workspaces.map((entry) => ({
+        id: entry.id,
+        label: entry.label,
       })),
       defaultWorkspaceId: config.defaultWorkspaceId ?? null,
+      workspaceRegistered: await workspaceRegisteredOf(config.workspaces, workspace, fsApi),
     };
   } catch {
     // Present but unreadable to the loader (corrupt, symlinked, dangerous keys, wrong owner/mode): "invalid".
-    return { registry: "invalid", workspaces: [], defaultWorkspaceId: null };
+    return {
+      registry: "invalid",
+      workspaces: [],
+      defaultWorkspaceId: null,
+      workspaceRegistered: false,
+    };
   }
 };
 
@@ -354,7 +389,7 @@ export const browserHostStatus = async (
   const [chrome, edge, registry] = await Promise.all([
     statusOf("chrome"),
     statusOf("edge"),
-    registryStatusOf(input.home, input.platform, deps.fs),
+    registryStatusOf(input.home, input.platform, deps.fs, input.workspace),
   ]);
   return { browsers: { chrome, edge }, ...registry };
 };

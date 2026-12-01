@@ -94,7 +94,7 @@ const humanReport = (report: InstallReport): string => {
 const dataStatus = (status: BrowserHostStatus): string =>
   `{"browsers":{"chrome":{"installed":${String(status.browsers.chrome.installed)},"launcherOk":${String(status.browsers.chrome.launcherOk)}},"edge":{"installed":${String(status.browsers.edge.installed)},"launcherOk":${String(status.browsers.edge.launcherOk)}}},` +
   `"workspaces":${JSON.stringify(status.workspaces)},"defaultWorkspaceId":${JSON.stringify(status.defaultWorkspaceId)},` +
-  `"registry":${JSON.stringify(status.registry)}}`;
+  `"registry":${JSON.stringify(status.registry)},"workspaceRegistered":${String(status.workspaceRegistered)}}`;
 
 const browserStateText = (entry: BrowserStatus): string =>
   entry.installed ? (entry.launcherOk ? "已安装" : "需要修复") : "未安装";
@@ -125,7 +125,7 @@ export const installBrowserHostCommand = async (
   const installDeps = input.installDeps ?? nodeInstallDeps();
   if (input.status) {
     const status = await browserHostStatus(
-      { home: input.home, platform: input.platform },
+      { home: input.home, platform: input.platform, workspace: input.statusWorkspace },
       { fs: installDeps.fs, regQuery: installDeps.regQuery },
     );
     return input.json ? jsonOk(dataStatus(status)) : humanStatus(status);
