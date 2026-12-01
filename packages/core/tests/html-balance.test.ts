@@ -6,7 +6,7 @@ import { codesOf, messagesOf } from "./html-support";
 
 const codesFor = (html: string): readonly string[] => codesOf(parseHtml(html));
 
-describe("balance · 未闭合", () => {
+describe("balance · unclosed", () => {
   it("should report elements left open at EOF in document order", () => {
     const parsed = parseHtml("<div><span>x");
 
@@ -31,7 +31,7 @@ describe("balance · 未闭合", () => {
   });
 });
 
-describe("balance · 错嵌套", () => {
+describe("balance · misnesting", () => {
   it("should report each element force-closed by an outer end tag", () => {
     const parsed = parseHtml("<div><span><b></div>");
 
@@ -60,11 +60,12 @@ describe("balance · 错嵌套", () => {
   });
 });
 
-// closeTag 只对 FORMATTING_TAGS（adoption-agency 那一组）
-// 报 misnested，非格式化元素被外层结束标签收尾时静默。这正是测试的意图：合法隐式闭合
-// （<ul><li>…</ul>、<table><tr><td>…</table>）不再当噪音，而真交叉嵌套（<div><span><b></div>）
-// 仍要报。这 5 条曾经全部红过（当时用 it.fails 钉住 bug），如今应绿：已翻成 it。
-describe("balance · 合法隐式闭合不再报噪音", () => {
+// closeTag only reports misnested for FORMATTING_TAGS (the adoption-agency group); non-formatting
+// elements closed by an outer end tag stay silent. That is exactly the intent of this test:
+// legal implied closes (<ul><li>…</ul>, <table><tr><td>…</table>) no longer count as noise, while
+// real cross-nesting (<div><span><b></div>) must still be reported. These 5 cases were once all
+// red (pinned as bugs with it.fails back then); they should be green now: rewritten as it.
+describe("balance · legal implied closes no longer report noise", () => {
   it("should stay quiet for <ul><li>a</ul>", () => {
     expect(codesFor("<ul><li>a</ul>")).toEqual([]);
   });
@@ -86,7 +87,7 @@ describe("balance · 合法隐式闭合不再报噪音", () => {
   });
 });
 
-describe("balance · 原文剥离（raw text / 注释 / bang）", () => {
+describe("balance · raw-text stripping (raw text / comments / bang)", () => {
   it("should not see markup inside script without attributes", () => {
     expect(codesFor('<script>var a = "</div>";</script>')).toEqual([]);
   });
@@ -117,7 +118,7 @@ describe("balance · 原文剥离（raw text / 注释 / bang）", () => {
   });
 });
 
-describe("balance · 与 parse5 的判据分工", () => {
+describe("balance · division of criteria with parse5", () => {
   it("should stay quiet on a well-formed real document", () => {
     const html = [
       "<!DOCTYPE html>",
@@ -134,13 +135,13 @@ const BODY = (inner: string): string =>
   `<!DOCTYPE html><html><head></head><body>${inner}</body></html>`;
 const messagesFor = (html: string): readonly string[] => messagesOf(parseHtml(html));
 
-describe("balance · 单元格三兄弟的合法父链必须静默", () => {
+describe("balance · the three cell siblings' legal parent chains must stay silent", () => {
   it("should stay quiet for table>tbody>tr>td", () => {
     expect(codesFor("<table><tbody><tr><td>x</table>")).toEqual([]);
   });
 
   it("should stay quiet for table>tr>td with the implied tbody", () => {
-    // 源码层 `<table><tr>` 合法，合成 tbody 是解析器的事——这里若报错，等于把规范行为判成缺陷。
+    // Source-level `<table><tr>` is legal; synthesizing tbody is the parser's business — an error here would judge spec behavior as a defect.
     expect(codesFor("<table><tr><td>x</table>")).toEqual([]);
   });
 
@@ -161,7 +162,7 @@ describe("balance · 单元格三兄弟的合法父链必须静默", () => {
   });
 });
 
-describe("balance · 非法父链必须报 error 且点名父元素", () => {
+describe("balance · illegal parent chains must report error and name the parent", () => {
   it("should report table>td and name the real parent", () => {
     const parsed = parseHtml("<table><td>x</table>");
 
@@ -185,28 +186,28 @@ describe("balance · 非法父链必须报 error 且点名父元素", () => {
   });
 
   it("should report a tr parented by a div and list all legal parents", () => {
-    // 同一强制收尾里 td 的父是 tr（合法）→ 只报 tr 一条；`expected` 是全表枚举，顺序即声明顺序。
+    // In the same forced close, td's parent is tr (legal) → only the tr report appears; `expected` enumerates the full table in declaration order.
     expect(messagesFor("<div><tr><td>x</div>")).toEqual([
       "<tr> 的父元素是 <div>，应为 <table>/<tbody>/<thead>/<tfoot>；被 </div> 强行闭合",
     ]);
   });
 });
 
-describe("balance · 父链合法但整体仍是错嵌套", () => {
+describe("balance · legal parent chain but still misnested overall", () => {
   it("should blame only the formatting element when the cells are legal", () => {
     const parsed = parseHtml("<table><tr><td><div><b>x</table>");
 
-    // td/tr 父链合法 → 不该被点名；<b> 被 </table> 收尾 → 恰一条。
+    // The td/tr parent chain is legal → they must not be named; <b> closed by </table> → exactly one report.
     expect(codesOf(parsed)).toEqual(["misnested_tag"]);
     expect(messagesOf(parsed)).toEqual(["<b> 被 </table> 强行闭合，属于错嵌套"]);
   });
 });
 
-describe("noscript · 实体只转义一次", () => {
+describe("noscript · entities escaped exactly once", () => {
   it("should round trip noscript text byte for byte", () => {
     const source = BODY("<noscript>a &amp; b</noscript>");
 
-    // 旧实现（noscript 在 RAW_TEXT_TAGS 且 parse5 默认 scripting:true）会产出 `a &amp;amp; b`。
+    // The old implementation (noscript in RAW_TEXT_TAGS and parse5 defaulting scripting:true) produced `a &amp;amp; b`.
     expect(serializeHtml(parseHtml(source))).toBe(source);
   });
 

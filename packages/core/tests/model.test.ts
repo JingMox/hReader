@@ -23,8 +23,9 @@ vi.mock("../src/html/stack", async (importOriginal) => {
   };
 });
 
-// 模型契约：文本归属只认节点树（词边界含 <br>，与 CSS display 无关）、
-// 空白只压 ASCII；深度与 1MB 性能有硬上限。
+// Model contract: text ownership only follows the node tree (word boundaries include <br> and
+// ignore CSS display); whitespace folding is ASCII-only; depth and 1MB performance have hard
+// limits.
 
 const derive = (html: string): DocumentModel =>
   toDocumentModel(injectNodeIds(parseHtml(html)).parsed);
@@ -53,7 +54,7 @@ const paragraph = (index: number): string =>
   `第 ${String(index)} 段：` +
   "读写分离、主从复制与脑裂取舍的工程判断，必须在具体延迟预算与一致性语义下讨论。".repeat(4);
 
-/** 与 `html-perf.test.ts` 同一构造：真实长文本，1MB 时约 3000 个 section。 */
+/** Same construction as `html-perf.test.ts`: real long text, ~3000 sections at 1MB. */
 const buildDocument = (sections: number): string => {
   const parts: string[] = ["<!DOCTYPE html><html><head><title>bench</title></head><body><article>"];
   for (let index = 0; index < sections; index += 1) {
@@ -65,7 +66,7 @@ const buildDocument = (sections: number): string => {
   return parts.join("");
 };
 
-/** 节点密集的 1MB：只用来抓"爆表级"回归，200ms 门禁不适用于它。 */
+/** A node-dense 1MB: only catches "off-the-charts" regressions; the 200ms gate does not apply to it. */
 const wide = (paragraphs: number): string =>
   `<article>${Array.from({ length: paragraphs }, (_, index) => `<p>第 ${String(index)} 段</p>`).join("\n")}</article>`;
 
@@ -76,7 +77,7 @@ const visitsFor = (html: string): number => {
   return probe.visits - before;
 };
 
-describe("toDocumentModel · 文本归属", () => {
+describe("toDocumentModel · text ownership", () => {
   it("should split text at block boundaries and keep inline runs merged", () => {
     expect(shapeOf(derive("<article><p>a<span>b</span></p><p>c</p></article>"))).toEqual([
       "p:ab",
@@ -96,7 +97,7 @@ describe("toDocumentModel · 文本归属", () => {
   });
 });
 
-describe("toDocumentModel · 文本归属 · 续", () => {
+describe("toDocumentModel · text ownership · continued", () => {
   it("should decide by the tag list, not by any display notion (bare div is transparent)", () => {
     const model = derive("<article><div>a<div>b</div></div><section>c</section></article>");
 
@@ -123,7 +124,7 @@ describe("toDocumentModel · 文本归属 · 续", () => {
   });
 });
 
-describe("toDocumentModel · 空白归一", () => {
+describe("toDocumentModel · whitespace folding", () => {
   it("should collapse newlines, tabs and runs of spaces into one space", () => {
     expect(shapeOf(derive("<article><p>a\n\tb   c</p></article>"))).toEqual(["p:a b c"]);
   });
@@ -162,7 +163,7 @@ describe("toDocumentModel · 空白归一", () => {
   });
 });
 
-describe("toDocumentModel · 深度与性能", () => {
+describe("toDocumentModel · depth and performance", () => {
   it("should survive 4000 block levels without a stack overflow (freeze path included)", () => {
     const html = `<article>${"<section>".repeat(4000)}x${"</section>".repeat(4000)}</article>`;
     const model = derive(html);
@@ -193,7 +194,7 @@ describe("toDocumentModel · 深度与性能", () => {
   });
 });
 
-describe("toDocumentModel · 深度与性能 · 续", () => {
+describe("toDocumentModel · depth and performance · continued", () => {
   it("should keep traversal work close to linear in the number of blocks", () => {
     const small = visitsFor(wide(10_000));
     const large = visitsFor(wide(20_000));

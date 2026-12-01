@@ -1,9 +1,11 @@
 import { ESLint } from "eslint";
 import { describe, expect, it } from "vitest";
 
-// 门禁有效性测试：在内存中对虚拟内容+真实 config 跑 lintText，断言违规一定被拦下且 ruleId 精确。
-// filePath 必须是属于某个 tsconfig 工程的真实文件（projectService 拒绝浮空路径），
-// 这里复用本文件自身：内容仍然只来自内存，磁盘上的本文件保持 lint 干净。
+// Gate effectiveness tests: run lintText over in-memory virtual content + the real config, and
+// assert violations are definitely caught with the exact ruleId.
+// filePath must be a real file belonging to some tsconfig project (projectService refuses
+// free-floating paths); here we reuse this file itself: the content still only comes from memory
+// and this file on disk stays lint-clean.
 const REPO_ROOT = decodeURIComponent(new URL("../../../", import.meta.url).pathname);
 const PROBE_FILE = `${REPO_ROOT}packages/core/tests/gates.test.ts`;
 // An app/src path: file scope decides which file-scoped rules (app's Node-globals ban)
@@ -18,33 +20,33 @@ interface Probe {
 
 const PROBES: readonly Probe[] = [
   {
-    name: "any 注释",
+    name: "any comment",
     ruleId: "@typescript-eslint/no-explicit-any",
     source:
       "export function bad(value: unknown): number {\n  const loose: any = value;\n  return loose;\n}",
   },
   {
-    name: "对象字面量断言",
+    name: "object literal assertion",
     ruleId: "@typescript-eslint/consistent-type-assertions",
     source: "export const casted = { a: 1 } as { a: number; b: number };\nconsole.log(casted);",
   },
   {
-    name: "ts-ignore 注释",
+    name: "ts-ignore comment",
     ruleId: "@typescript-eslint/ban-ts-comment",
     source: `// @ts-ignore\nexport const implicit: number = "not a number";`,
   },
   {
-    name: "无说明的 eslint-disable",
+    name: "eslint-disable without description",
     ruleId: "@eslint-community/eslint-comments/require-description",
     source: `// eslint-disable-next-line no-console\nexport const suppressed = 1;`,
   },
   {
-    name: "深层导入",
+    name: "deep import",
     ruleId: "no-restricted-imports",
     source: 'import { HrError } from "@hreader/core/src/index";\nexport const probe = HrError;',
   },
   {
-    name: "默认导出",
+    name: "default export",
     ruleId: "import/no-default-export",
     source: "export default 1;",
   },
@@ -63,8 +65,9 @@ describe("lint gate effectiveness", () => {
   }, 120_000);
 
   it("should not treat a deep-import rejection as covering the package-root boundary", async () => {
-    // 盲区取证：@hreader/core → 其他 @hreader/* 包的根导入不受 ESLint 限制，
-    // 包边界由 dependency-cruiser 的 core-is-a-foundation 规则守。
+    // Blind-spot forensics: root imports from @hreader/core into other @hreader/* packages are
+    // not restricted by ESLint; the package boundary is guarded by dependency-cruiser's
+    // core-is-a-foundation rule.
     const ruleIds = await ruleIdsFor('import "@hreader/renderer-html";');
     expect(ruleIds).not.toContain("no-restricted-imports");
   }, 120_000);

@@ -47,7 +47,7 @@ const visitsFor = (html: string): number => {
   return probe.visits - before;
 };
 
-describe("性能 · 1MB 文档", () => {
+describe("perf · 1MB document", () => {
   it(
     "should scale traversal work sub-quadratically when the document grows 4x",
     () => {
@@ -66,7 +66,7 @@ describe("性能 · 1MB 文档", () => {
   );
 });
 
-describe("性能 · 10k 深嵌套", () => {
+describe("perf · 10k deep nesting", () => {
   it(
     "should inject and serialize a 10k-deep tree without RangeError",
     () => {
@@ -76,7 +76,7 @@ describe("性能 · 10k 深嵌套", () => {
       const injected = injectNodeIds(parseHtml(html));
       const printed = serializeHtml(injected.parsed);
 
-      // 最外层 article 自身也是注入目标，所以是 depth 条（article + 9999 层 section）。
+      // The outermost article itself is also an injection target, so the count is depth (article + 9999 levels of section).
       expect(injected.injected).toHaveLength(depth);
       expect(printed.length).toBeGreaterThan(html.length);
     },

@@ -4,12 +4,17 @@ import * as coreEntry from "../../core/src/index";
 import { HrError } from "../../core/src/index";
 import type { ReadNodeResult } from "../../core/src/index";
 
-// `@hreader/core` 的公开面由契约定义；这里钉住当时追加的 3 个 HTML 函数。
-// 断言策略（为什么这不是放水）：
-//   1. 规格成员逐条点名 —— 少一个就红，报错直接指到缺的名字；
-//   2. 额外键只允许"规格表里没有"的，且报错信息是"多出了谁" —— 内部符号漏出仍然红。
-// 旧的 `toEqual(["HrError"])` 是快照式断言：它每张卡都会因合法扩面变红，而红的原因和
-// "实现漏了一个函数"长得一模一样。双表把两种失败区分开，判据仍来自规格（REQUIRED 列表）。
+// The public surface of `@hreader/core` is defined by contract; this pins the 3 HTML functions
+// that were appended at the time.
+// Assertion strategy (why this is not a free pass):
+//   1. Every spec member is named one by one — one missing goes red, and the error points
+//      straight at the missing name;
+//   2. Extra keys may only be ones the spec table does not have, and the error message is "who is
+//      extra" — an internal symbol leaking out still goes red.
+// The old `toEqual(["HrError"])` was a snapshot-style assertion: it went red on every card for
+// legitimate surface growth, and that red looked exactly like "the implementation missed a
+// function". The two-table approach separates the two failures; the criterion still comes from
+// the spec (the REQUIRED list).
 
 describe("package public surfaces", () => {
   it("should expose the eight runtime exports the spec declares", () => {
@@ -175,9 +180,9 @@ const PUBLIC = [
   "writeSidecarFile",
 ];
 
-describe("core entry · 精确集", () => {
+describe("core entry · exact set", () => {
   it(`should not leak internal symbols onto the public surface (${String(PUBLIC.length)}-item exact set)`, () => {
-    // 精确集而不是"至少含有"：多一个内部符号也红，报错直接点名多出来的那个。
+    // An exact set, not "at least contains": one extra internal symbol also goes red, and the error names the extra one.
 
     expect(Object.keys(coreEntry).sort()).toEqual(PUBLIC);
     for (const internal of ["resolveStyle", "readThemeCss", "THEME_ANCHOR_ID", "messageOf"]) {

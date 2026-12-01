@@ -1,10 +1,11 @@
-// 这层管：`importForeign` 的对抗面——剥离计数的精确口径、标题去重、产物不再有执行面。
+// This layer owns `importForeign`'s adversarial surface — the exact counting convention for
+// stripping, title dedup, and a product with no executable surface left.
 
 import { describe, expect, it } from "vitest";
 
 import { classifyDocument, importForeign, parseHtml } from "../src/index";
 
-describe("importForeign · 剥离计数精确口径", () => {
+describe("importForeign · exact counting convention for stripping", () => {
   it("should count each dropped element once at its outermost node and each stripped attribute once", () => {
     const result = importForeign(
       `<!doctype html><html><head><title>t</title><script>a</script><style>b</style></head>` +
@@ -16,10 +17,12 @@ describe("importForeign · 剥离计数精确口径", () => {
         `</main></body></html>`,
     );
 
-    // 元素整删（最外层计一次）：
-    // - head 一项（装了 script/style → meaningful head，整体算"主干之外"，子树不再逐项计）
-    // - main 内 script×1、button×1、form×1（button 的 onclick 与 form 的 input/select 随整删不计）
-    // p 上剥 3 个属性：onclick / style / data-hr-id
+    // Element-level removal (the outermost counts once):
+    // - head is one item (it holds script/style → meaningful head, counts wholly as "outside the
+    //   trunk", its subtree is not itemized again)
+    // - inside main: script×1, button×1, form×1 (button's onclick and form's input/select ride the
+    //   whole-removal and are not counted)
+    // 3 attributes stripped on p: onclick / style / data-hr-id
     expect(result.report.strippedAttributes).toBe(3);
     expect(result.report.removedElements).toBe(4);
     const discarded = Object.fromEntries(
@@ -37,13 +40,13 @@ describe("importForeign · 剥离计数精确口径", () => {
       `<body><main><form action="javascript:x"><button onclick="y"><input></button></form></main></body>`,
     );
 
-    // form 整删一次；button/input 与全部属性都不再出现——删除不递归计数。
+    // form is removed once as a whole; button/input and all attributes never appear — removal does not count recursively.
     expect(result.report.removedElements).toBe(1);
     expect(result.report.strippedAttributes).toBe(0);
   });
 });
 
-describe("importForeign · 标题去重", () => {
+describe("importForeign · title dedup", () => {
   it("should not render the same text twice when <title> and the first <h1> agree", () => {
     const result = importForeign(
       `<html><head><title>文章标题</title></head><body><main><h1>文章标题</h1><p>正文</p></main></body></html>`,
@@ -51,7 +54,7 @@ describe("importForeign · 标题去重", () => {
 
     expect(result.report.title).toBe("文章标题");
     expect(result.report.titleSource).toBe("title");
-    // 同一串文字既当文档 h1 又当第一节 h2 是纯重复——h1 应被标题吃掉，不管它有没有供出标题。
+    // The same text serving as both the document h1 and the first section's h2 is pure duplication — the h1 should be consumed by the title, whether or not it supplied the title.
     expect(result.html.match(/<h[12][ >]/gu)?.length).toBe(1);
     expect(result.html).not.toContain(">文章标题</h2>");
   });
@@ -67,7 +70,7 @@ describe("importForeign · 标题去重", () => {
   });
 });
 
-describe("importForeign · 产物无执行面", () => {
+describe("importForeign · no executable surface in the product", () => {
   it("should leave no script-capable markup in the product for a hostile body", () => {
     const hostile =
       `<body><main>` +
@@ -95,9 +98,10 @@ describe("importForeign · 产物无执行面", () => {
   });
 });
 
-describe("importForeign · 丢弃原因文案按类归档", () => {
-  // 报文进 report.discarded，是用户读得到的对外行为：每一类原因各喂一个元素，
-  // 文案（reason）与归类（includes 数组成员）都得活着。
+describe("importForeign · discard-reason wording grouped by kind", () => {
+  // The report goes into report.discarded — user-visible external behavior: feed one element per
+  // reason kind, and both the wording (reason) and the grouping (membership via includes) must
+  // stay alive.
   const cases: readonly { readonly probe: string; readonly reason: string }[] = [
     { probe: "<script>go()</script>", reason: "可执行脚本" },
     { probe: '<svg><animate attributeName="x"/></svg>', reason: "SMIL 动画" },
@@ -149,7 +153,7 @@ describe("importForeign · 丢弃原因文案按类归档", () => {
   });
 });
 
-describe("importForeign · 主干选择", () => {
+describe("importForeign · trunk selection", () => {
   it("should pick <main> as the trunk when present", () => {
     const result = importForeign("<body><main><p>正文</p></main><nav>菜单</nav></body>");
 
@@ -181,13 +185,13 @@ describe("importForeign · 主干选择", () => {
       "</body>";
     const result = importForeign(doc);
 
-    // nav 文本量更大但不参选——否则主干会被框架吃掉。
+    // nav has more text but is not a candidate — otherwise the page frame would eat the trunk.
     expect(result.report.trunk).toBe("largest");
     expect(result.report.trunkTag).toBe("section");
   });
 });
 
-describe("importForeign · 图片与 srcset 口径", () => {
+describe("importForeign · image and srcset conventions", () => {
   it("should drop an <img> with no src as a broken image", () => {
     const result = importForeign("<body><main><p>x</p><img alt='y'></main></body>");
 

@@ -1,11 +1,12 @@
-// 这层管：组件规约表与 `COMPONENT_WHITELIST` 的一一对应（加了取值却忘了写规约，就在这里变红）。
+// This layer owns the one-to-one correspondence between the component rules table and
+// `COMPONENT_WHITELIST` (add a value but forget its rule, and this turns red).
 
 import { describe, expect, it } from "vitest";
 
 import { COMPONENT_WHITELIST } from "../../src/html/constants";
 import { COMPONENT_RULES, componentRuleOf } from "../../src/layout/components";
 
-describe("组件规约表", () => {
+describe("component rules table", () => {
   it("should cover exactly the whitelisted component names", () => {
     expect(COMPONENT_RULES.map((rule) => rule.name).sort()).toEqual(
       [...COMPONENT_WHITELIST].sort(),

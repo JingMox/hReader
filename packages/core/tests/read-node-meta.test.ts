@@ -1,5 +1,6 @@
-// 这层管：`hr-meta` 顶层字段表——用正典样本 `tests/fixtures/hr-meta-canonical.json` 锁住“真实文档零无效诊断”；
-// 不测批注状态过滤与排序（见 read-node.test.ts）。
+// This layer owns the `hr-meta` top-level field table — the canonical sample
+// `tests/fixtures/hr-meta-canonical.json` locks "zero invalid diagnostics on a real document";
+// annotation status filtering and ordering are not tested here (see read-node.test.ts).
 
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -9,8 +10,9 @@ import { describe, expect, it } from "vitest";
 import { parseHtml, readNode } from "../src/index";
 
 /**
- * 正典 `hr-meta` 载荷：`version` / `style` / `annotations` 三字段齐全。
- * 教训：禁止简化成 `{"annotations":[]}`——那会把“每份真实文档多 2 条 warning”锁成正确行为。
+ * The canonical `hr-meta` payload: all three fields `version` / `style` / `annotations` present.
+ * Lesson: do not simplify to `{"annotations":[]}` — that would lock "2 extra warnings on every
+ * real document" in as correct behavior.
  */
 const CANONICAL_META = readFileSync(
   fileURLToPath(new URL("fixtures/hr-meta-canonical.json", import.meta.url)),

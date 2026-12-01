@@ -28,7 +28,7 @@ const ids = (result: ReadNodeResult): readonly string[] =>
   result.annotations.map((annotation) => annotation.id);
 
 describe("input validation · parsed argument", () => {
-  /** 类型层面不允许传非 ParsedHtml，所以用具名函数 + Reflect.apply 绕过转换（仓库禁 `as`）。 */
+  /** The type level forbids a non-ParsedHtml arg, so a named function + Reflect.apply is used to bypass the conversion (the repo bans `as`). */
   const codeFor = (value: unknown): string => {
     try {
       Reflect.apply(readNode, undefined, [value, "p"]);
@@ -68,7 +68,7 @@ describe("meta · field guard before projection", () => {
       "article",
     );
 
-    // 顺序：外壳剔除（stage 1）在前，meta 字段检查（stage 2）在后，不做全局排序。
+    // Order: shell stripping (stage 1) first, meta field checks (stage 2) after — no global sorting.
     expect(result.diagnostics.map((diagnostic) => diagnostic.code)).toEqual([
       "stripped_shell",
       "invalid_meta",
@@ -135,8 +135,9 @@ describe("annotations · projection of hr-meta", () => {
 describe("diagnostics · the parser subset inside the target subtree", () => {
   const html = `<article data-hr-id="post"><section data-hr-id="s1"><div data-hr-component="bad">a</div></section><section data-hr-id="s2"><p>b</p></section></article>`;
 
-  // path 口径统一（同标签序号、不带前导 `>`），`withinSubtree` 才解得开前缀比较：
-  // 这条曾是钉住该 bug 的 it.fails，修好后就转正。
+  // A unified path convention (same-tag indices, no leading `>`) is what lets `withinSubtree` do
+  // the prefix comparison: this case was the `it.fails` that pinned that bug, promoted once it
+  // was fixed.
   it("should include a parse diagnostic that lands inside the target", () => {
     const result = read(html, "#s1");
 
@@ -193,7 +194,7 @@ describe("element edge cases", () => {
 
 describe("internal walker edge cases", () => {
   it("should report node_not_found when the root itself cannot have children", () => {
-    // 公开入口的 root 永远是 document，这个分支只有白盒直调才能覆盖（resolve.ts:62 的 `: []`）。
+    // The public entry's root is always a document; this branch is only coverable by direct white-box calls (resolve.ts:62's `: []`).
     expect(() =>
       resolveSelector({ kind: "text", value: "x" }, { kind: "tag", tag: "p" }, "p"),
     ).toThrow(HrError);

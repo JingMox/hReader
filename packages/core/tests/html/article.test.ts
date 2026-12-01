@@ -1,6 +1,8 @@
-// 这层管：`hasArticle` 这个"这是不是一篇文档"的最小判据——它只看标签，不看 id、不看结构。
+// This layer owns `hasArticle`, the minimal criterion for "is this a document" — it only looks
+// at the tag, not at ids, not at structure.
 //
-// 两种"不是文档"要走两个码：缺 id 一条命令能修（`hr normalize`），缺 `<article>` 修不了。
+// The two kinds of "not a document" map to two codes: a missing id can be fixed by one command
+// (`hr normalize`), a missing `<article>` cannot.
 
 import { describe, expect, it } from "vitest";
 
@@ -9,10 +11,10 @@ import { parseHtml } from "../../src/html/parse";
 
 const articleOf = (html: string): boolean => hasArticle(parseHtml(html));
 
-describe("hasArticle · 只看标签", () => {
+describe("hasArticle · tag only", () => {
   it("should find <article> even when it carries no id at all", () => {
     expect(articleOf("<article><p>x</p></article>")).toBe(true);
-    // id 不影响"这是不是文档"：带不带 `data-hr-id` 都是 true。
+    // id does not affect "is this a document": with or without `data-hr-id` it is true.
     expect(articleOf('<article data-hr-id="hr-a"><p>x</p></article>')).toBe(true);
   });
 

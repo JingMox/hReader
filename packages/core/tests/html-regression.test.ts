@@ -25,7 +25,8 @@ vi.mock("../src/html/stack", async (importOriginal) => {
   };
 });
 
-// 这层管：html 解析/注入修复项的回归闸——每块对应一处修过的缺陷，且都是"修前必红"的形状。
+// This layer owns the regression gate for the html parse/inject fixes — each block corresponds
+// to a defect that was fixed, and each is shaped "must be red before the fix".
 
 const BODY = (inner: string): string =>
   `<!DOCTYPE html><html><head></head><body>${inner}</body></html>`;
@@ -56,9 +57,9 @@ const ASTRAL_SAMPLES: readonly string[] = [
   "😓",
 ];
 
-describe("hash · 代理对不再共享同一段哈希", () => {
+describe("hash · surrogate pairs no longer share the same hash", () => {
   it("should give distinct hex8 for two astral chars sharing a surrogate", () => {
-    // 旧实现按 UTF-16 单元逐位混入时高位代理相同、低位差异被后续乘法吞掉 → 两者同值。
+    // The old implementation mixed in UTF-16 units one by one: the high surrogates matched and the low-unit difference got swallowed by later multiplications → same value.
     expect(stableHex8("😀")).not.toBe(stableHex8("😁"));
   });
 
@@ -90,7 +91,7 @@ const injectVisits = (html: string): number => {
 // contention cannot flake it the way the old timing ratio did. The wall-clock
 // version of this case and the absolute `deep < 200ms` budget live in
 // tests/perf/html.perf.test.ts.
-describe("inject · 深嵌套耗时近似线性", () => {
+describe("inject · deep nesting time is roughly linear", () => {
   it("should grow traversal work linearly (not quadratically) with nesting depth", () => {
     const shallow = injectVisits(nestedDocument(1000));
     const deep = injectVisits(nestedDocument(4000));
@@ -118,18 +119,18 @@ describe("inject · 深嵌套耗时近似线性", () => {
   });
 });
 
-describe("serialize · raw text 清单与浏览器一致", () => {
+describe("serialize · raw text list matching the browser", () => {
   const RAW_SAMPLE = "<b>&amp;</b>";
 
   it.each([...RAW_TEXT_TAGS])("should keep %s content unescaped on a round trip", (tag) => {
     const source = BODY(`<${tag}>${RAW_SAMPLE}</${tag}>`);
 
-    // 少一个 tag 在清单里 → 它会被当普通元素转义成 &lt;b&gt;，字符串立刻不等。
+    // One tag missing from the list → it gets escaped like an ordinary element into &lt;b&gt; and the strings immediately differ.
     expect(roundPrint(source)).toBe(source);
   });
 
   it("should still escape RCDATA contents exactly once", () => {
-    // RCDATA 里 `</b>` 是字面文本而不是标签，所以解析后内容为 <b>&</b>，序列化只转义一次。
+    // Inside RCDATA `</b>` is literal text, not a tag, so after parsing the content is <b>&</b> and serialization escapes it exactly once.
     expect(roundPrint(BODY("<textarea><b>&amp;</b></textarea>"))).toBe(
       BODY("<textarea>&lt;b&gt;&amp;&lt;/b&gt;</textarea>"),
     );
@@ -141,9 +142,9 @@ describe("serialize · raw text 清单与浏览器一致", () => {
   });
 });
 
-describe("meta · 只认 script#hr-meta", () => {
+describe("meta · only script#hr-meta counts", () => {
   it("should not treat a div#hr-meta as the metadata script", () => {
-    // 旧实现按"任意元素带 id=hr-meta"收，div 里放非 JSON 正文会误报 script_in_meta。
+    // The old implementation accepted "any element with id=hr-meta"; a div holding non-JSON text wrongly reported script_in_meta.
     expect(codesFor(BODY('<div id="hr-meta">not json</div>'))).toEqual([]);
   });
 
@@ -152,7 +153,7 @@ describe("meta · 只认 script#hr-meta", () => {
   });
 });
 
-describe("diagnostic · severity 与标签命名", () => {
+describe("diagnostic · severity and tag naming", () => {
   it("should actually emit the error tier for misnesting", () => {
     const parsed = parseHtml("<div><span><b></div>");
 
@@ -170,7 +171,7 @@ describe("diagnostic · severity 与标签命名", () => {
   });
 
   it("should name the unmatched end tag, not its start tag", () => {
-    // 旧实现把 message 里的标签名取成栈顶（开始标签），错标签诊断于是报了别的名字。
+    // The old implementation took the tag name in the message from the top of the stack (the start tag), so the mismatched-tag diagnostic named the wrong tag.
     expect(messagesOf(parseHtml("<div>x</span></div>"))).toEqual([
       "<span> 的结束标签没有对应的开始标签",
     ]);
@@ -184,15 +185,17 @@ describe("diagnostic · severity 与标签命名", () => {
   });
 });
 
-describe("balance · 修噪声没有把真问题一起修掉", () => {
+describe("balance · fixing noise did not fix real problems away", () => {
   it("should still report cross-nested formatting elements", () => {
     expect(codesFor("<div><b><i></div>")).toEqual(["misnested_tag", "misnested_tag"]);
   });
 
   it("should document the remaining heuristic limit on <p><b>a</p>", () => {
-    // 已知边界（不是回归、不判 P0）：token 级栈看不到 adoption agency 的"重建格式化元素"，
-    // 因此 <p><b>a</p> 里 b 其实由 EOF 收尾，这里仍按"被 </p> 强行闭合"报。
-    // 若将来改成树级比对，本断言会红并提示改写——这正是它的用途。
+    // Known boundary (not a regression, not a P0): the token-level stack cannot see the adoption
+    // agency's "reconstructed formatting elements", so in <p><b>a</p> the b is actually closed by
+    // EOF, yet it is still reported as "force-closed by </p>".
+    // If this is ever changed to tree-level comparison, this assertion goes red and asks to be
+    // rewritten — which is exactly its purpose.
     expect(codesFor("<p><b>a</p>")).toEqual(["misnested_tag"]);
   });
 });

@@ -11,7 +11,7 @@ const roundPrint = (html: string): string => serializeHtml(parseHtml(html));
 
 const fromRoot = (root: HtmlNode): ParsedHtml => ({ root, diagnostics: [] });
 
-describe("serializeHtml · 转义与 raw text", () => {
+describe("serializeHtml · escaping and raw text", () => {
   it("should escape & < > in text but leave quotes alone", () => {
     expect(roundPrint(FULL("<p>a &amp; b &lt; c &gt; \"d\" 'e'</p>"))).toBe(
       FULL("<p>a &amp; b &lt; c &gt; \"d\" 'e'</p>"),
@@ -38,7 +38,7 @@ describe("serializeHtml · 转义与 raw text", () => {
   });
 });
 
-describe("serializeHtml · 手搓树的 raw text 继承", () => {
+describe("serializeHtml · raw-text inheritance in hand-built trees", () => {
   it("should inherit raw-text mode into nested elements built by hand", () => {
     const tree = fromRoot({
       kind: "element",
@@ -58,7 +58,7 @@ describe("serializeHtml · 手搓树的 raw text 继承", () => {
   });
 });
 
-describe("serializeHtml · 标签形状", () => {
+describe("serializeHtml · tag shape", () => {
   it("should not emit closing tags or self-closing slashes for void elements", () => {
     expect(roundPrint(FULL('<p>a<br>b<img src="x"></p>'))).toBe(FULL('<p>a<br>b<img src="x"></p>'));
     expect(roundPrint(FULL("<div>a<hr></div>"))).toBe(FULL("<div>a<hr></div>"));
@@ -112,7 +112,7 @@ describe("serializeHtml · doctype", () => {
   });
 });
 
-describe("serializeHtml · 全节点种类覆盖", () => {
+describe("serializeHtml · all node kinds covered", () => {
   it("should serialize a hand-built document containing every node kind", () => {
     const tree = fromRoot({
       kind: "document",

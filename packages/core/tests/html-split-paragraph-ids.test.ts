@@ -1,10 +1,14 @@
-// `<p>甲<table>…</table>乙</p>` 拆成两段时，**"原来那个元素"是首段**——
-// 首段留原 `data-hr-id`，后续段不带 id、由注入阶段分配。这层管 `parseHtml` 的产树结果；
-// 落盘之后"删首段只删首段"还在 `packages/cli/tests/implicit-end-tags.test.ts` 里钉一遍。
+// When a `<p>` wrapping text + `<table>` + more text splits into two pieces, **"the original
+// element" is the first piece** — the first piece keeps the original `data-hr-id`, later pieces
+// carry no id and get one from the injection phase. This layer owns `parseHtml`'s tree output;
+// after landing on disk, "deleting the first piece deletes only the first piece" is pinned once
+// more in `packages/cli/tests/implicit-end-tags.test.ts`.
 //
-// 为什么要单独钉 `data-hr-id` 的归属：注入阶段会把重复 id 改名，所以"照抄原 id"在**最终字节**上
-// 可能看不出差别（第二个分段照样拿到一个合法新 id）——只有直接看解析产树才能证明第二个分段
-// 本来**不带** id（`implicit-close.ts` 的 `withoutHrId`）。否则这段判据会被注入的去重逻辑吞掉。
+// Why pin `data-hr-id` ownership separately: the injection phase renames duplicate ids, so
+// "copied the original id" may be invisible on the **final bytes** (the second piece still gets a
+// legal new id) — only looking directly at the parsed tree proves the second piece had **no** id
+// to begin with (`implicit-close.ts`'s `withoutHrId`). Otherwise this criterion would be
+// swallowed by injection's dedup logic.
 
 import { describe, expect, it } from "vitest";
 
@@ -16,7 +20,7 @@ import { attributeValue, childrenOf, requireElement } from "./html-support";
 const HR_ID = "data-hr-id";
 const HR_ID_SHAPE = /^hr-[0-9a-f]{8}$/u;
 
-/** quirks 文档（**没有** doctype）：`<p>` 里的 `<table>` 只有我们自己的 `implicitClose` 会挪出去。 */
+/** A quirks document (**no** doctype): only our own `implicitClose` moves a `<table>` out of a `<p>`. */
 const QUIRKS_DOC = [
   "<html><head><title>t</title></head><body>",
   '<article data-hr-id="hr-a"><p data-hr-id="hr-p1">甲',
@@ -25,7 +29,7 @@ const QUIRKS_DOC = [
   "</body></html>",
 ].join("");
 
-/** 同上，但表格隔着一层 `<span>`：parse5 在 quirks 下也不会关 `p`，得靠 `hasBlockInside` 往里看。 */
+/** Same as above, but the table sits behind a layer of `<span>`: parse5 does not close `p` under quirks either, so `hasBlockInside` has to look inside. */
 const QUIRKS_NESTED_DOC = [
   "<html><head><title>t</title></head><body>",
   '<article data-hr-id="hr-a"><p data-hr-id="hr-p1">甲<span data-hr-id="hr-s">',
@@ -55,11 +59,11 @@ const twoPiecesOf = (parsed: ParsedHtml): readonly [HtmlElementNode, HtmlElement
   return [first, second];
 };
 
-describe("parseHtml · 分裂出来的段落 id 归属", () => {
+describe("parseHtml · id ownership of the split pieces", () => {
   it("should keep the original id on the first piece and leave the later piece id-less", () => {
     const parsed = parseHtml(QUIRKS_DOC);
 
-    // 表格是两段 `<p>` 之间的**兄弟**，不在任何 `<p>` 里。
+    // The table is a **sibling** between the two `<p>` pieces, inside neither `<p>`.
     expect(articleChildrenOf(parsed).map((node) => node.kind === "element" && node.tag)).toEqual([
       "p",
       "table",
@@ -67,9 +71,9 @@ describe("parseHtml · 分裂出来的段落 id 归属", () => {
     ]);
     const [first, second] = twoPiecesOf(parsed);
 
-    // 首段 = 原来那个元素：id 原样留在它身上。
+    // First piece = the original element: the id stays on it unchanged.
     expect(idOf(first)).toBe("hr-p1");
-    // 后续段在源码里没有自己的标签，也就没有"自己"的 id：注入阶段才算得出来。
+    // The later piece has no tag of its own in the source, hence no id "of its own": only the injection phase can compute one.
     expect(idOf(second)).toBeUndefined();
   });
 
@@ -81,7 +85,7 @@ describe("parseHtml · 分裂出来的段落 id 归属", () => {
     const secondId = idOf(second);
     expect(secondId).toMatch(HR_ID_SHAPE);
     expect(secondId).not.toBe("hr-p1");
-    // 注入清单里出现的就是这一段的新 id（不是重命名，是全新分配）。
+    // What shows up in the injected list is this piece's new id (not a rename — a fresh allocation).
     expect(injected.injected).toContain(secondId);
   });
 
@@ -95,22 +99,24 @@ describe("parseHtml · 分裂出来的段落 id 归属", () => {
   });
 });
 
-describe("parseHtml · 分裂出来的段落区间与嵌套块", () => {
+describe("parseHtml · split-piece spans and the nested block", () => {
   it("should give each piece its own source range when locations are on", () => {
     const parsed = parseHtml(QUIRKS_DOC, { locations: true });
     const [first, second] = twoPiecesOf(parsed);
 
-    // 首段止于表格开始处（`start` 是它自己那段内容的起点，`<p …>` 开始标签归它）；第二段只有“乙”，
-    // 不把挪出去的表格包进去——两段的区间不重叠，各自删得掉。
+    // The first piece ends where the table begins (`start` is the beginning of its own content,
+    // the `<p …>` start tag belongs to it); the second piece only holds the text after the table
+    // and does not wrap the table that moved out — the two spans do not overlap, so each can be
+    // deleted separately.
     expect(first.span?.end).toBe(QUIRKS_DOC.indexOf("<table"));
     expect(second.span?.start).toBe(QUIRKS_DOC.indexOf("乙"));
-    // 第二段的 `end` 取到 `<p>` 的结束处（`</p>` 跟着它），至少非空且不回头盖住首段。
+    // The second piece's `end` reaches the close of `<p>` (`</p>` travels with it): non-empty at least, and it must not reach back over the first piece.
     expect(Number(second.span?.end)).toBeGreaterThan(QUIRKS_DOC.indexOf("乙"));
     expect(Number(first.span?.start)).toBeLessThan(QUIRKS_DOC.indexOf("<table"));
     expect(Number(first.span?.end)).toBeLessThanOrEqual(Number(second.span?.start));
   });
   it("should hoist a block that sits inside inline markup, not only a direct child", () => {
-    // 文件头那条规则的另一半：`<p>a<span><table>` 里块隔着一层行内元素，parse5 同样不关 `p`。
+    // The other half of the rule from the file header: in `<p>a<span><table>` the block sits behind a layer of inline markup, and parse5 does not close `p` either.
     const parsed = parseHtml(QUIRKS_NESTED_DOC);
 
     expect(articleChildrenOf(parsed).map((node) => node.kind === "element" && node.tag)).toEqual([
@@ -118,7 +124,7 @@ describe("parseHtml · 分裂出来的段落区间与嵌套块", () => {
       "span",
       "p",
     ]);
-    // 被挪出去的是整个 `<span>`（表格还在它里面），两段 `<p>` 各留一句。
+    // What moves out is the whole `<span>` (the table still inside it); each of the two `<p>` pieces keeps one sentence.
     const [, span] = articleChildrenOf(parsed);
     const insideSpan = span?.kind === "element" ? span.children : [];
     expect(insideSpan.map((node) => node.kind === "element" && node.tag)).toEqual(["table"]);
@@ -126,16 +132,17 @@ describe("parseHtml · 分裂出来的段落区间与嵌套块", () => {
   });
 });
 
-describe("closeImplicitParagraphs · 根不是 document（公开类型契约）", () => {
+describe("closeImplicitParagraphs · root is not a document (public type contract)", () => {
   it("should hand back a non-document root untouched instead of rebuilding it", () => {
-    // `ParsedHtml.root` 的类型是 `HtmlNode`（`html/constants.ts:265`），不是 Document：调用方
-    // 拿子树当根是类型允许的。这时不能偷偷包一层 document、也不能重建（子树里的 `<p>` 会被拆开）。
+    // `ParsedHtml.root` is typed `HtmlNode` (`html/constants.ts:265`), not Document: the type
+    // allows a caller to hand in a subtree as root. It must not be wrapped in a document silently
+    // nor rebuilt (the `<p>` inside the subtree would be split apart).
     const article = requireElement(bodyOf(parseHtml(QUIRKS_DOC)), "article");
     const parsed: ParsedHtml = { root: article, diagnostics: [] };
 
     const closed = closeImplicitParagraphs(parsed);
 
-    // 原样返回：同一个 `ParsedHtml`、同一棵子树（重建会换成新节点并包一层 document）。
+    // Returned as-is: the same `ParsedHtml`, the same subtree (a rebuild would swap in new nodes and wrap a document around them).
     expect(closed).toBe(parsed);
     expect(closed.root).toBe(article);
     expect(closed.root.kind).toBe("element");

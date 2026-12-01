@@ -3,8 +3,10 @@ import { describe, expect, it } from "vitest";
 import { injectNodeIds, parseHtml } from "../src/index";
 import type { HtmlNode } from "../src/html/constants";
 
-// `<article>` 自身也是注入目标（模型根 ID 不得为空）。这里单独钉住它的边界：
-// 只注入最外层、已有合法 ID 原样保留、非法 ID 重注入、嵌套 article 不重复处理、可重复。
+// `<article>` itself is also an injection target (the model root ID must not be empty). This file
+// pins its boundaries separately:
+// only the outermost is injected, an existing legal ID is kept verbatim, an illegal ID is
+// re-injected, nested articles are not processed twice, repeatable.
 
 const HR_ID = "data-hr-id";
 
@@ -39,7 +41,7 @@ const hrIdOf = (html: string, tag: string): readonly string[] =>
 
 const IDs = /^hr-[0-9a-f]{8}$/u;
 
-describe("injectNodeIds · article 自身", () => {
+describe("injectNodeIds · article itself", () => {
   it("should inject exactly one id on a document with a single article", () => {
     const injected = injectNodeIds(parseHtml("<article><p>a</p></article>"));
 
@@ -78,7 +80,7 @@ describe("injectNodeIds · article 自身", () => {
   });
 });
 
-describe("injectNodeIds · article 自身 · 续", () => {
+describe("injectNodeIds · article itself · continued", () => {
   it("should be deterministic for the same input", () => {
     const html = "<article><h2>t</h2><p>a</p></article>";
 

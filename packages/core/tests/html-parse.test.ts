@@ -33,7 +33,7 @@ const NON_STRING_INPUTS: readonly unknown[] = [
   Symbol("x"),
 ];
 
-describe("parseHtml · 边界输入", () => {
+describe("parseHtml · boundary inputs", () => {
   it("should return an empty document for the empty string", () => {
     const parsed = parseHtml("");
 
@@ -63,7 +63,7 @@ describe("parseHtml · 边界输入", () => {
   });
 });
 
-describe("parseHtml · 结构", () => {
+describe("parseHtml · structure", () => {
   it("should place doctype first and comment/text inside the html skeleton", () => {
     const parsed = parseHtml("<!DOCTYPE html><body><!--c-->hi");
 
@@ -104,7 +104,7 @@ describe("parseHtml · 结构", () => {
   });
 });
 
-describe("parseHtml · 标签与子树", () => {
+describe("parseHtml · tags and subtrees", () => {
   it("should lowercase tag and attribute names while preserving attribute order", () => {
     const element = requireElement(parseHtml('<DIV B="2" a="1" C>x</DIV>').root, "div");
 
@@ -135,7 +135,7 @@ describe("parseHtml · 标签与子树", () => {
   });
 });
 
-describe("parseHtml · 模板与空元素", () => {
+describe("parseHtml · template and void elements", () => {
   it("should keep template content instead of dropping the subtree", () => {
     const template = requireElement(parseHtml("<template><p>t</p></template>").root, "template");
 
@@ -151,7 +151,7 @@ describe("parseHtml · 模板与空元素", () => {
   });
 });
 
-describe("parseHtml · 组件白名单", () => {
+describe("parseHtml · component whitelist", () => {
   it("should accept every one of the seven whitelisted component values", () => {
     for (const component of COMPONENTS) {
       const parsed = parseHtml(`<div data-hr-component="${component}">x</div>`);
@@ -176,7 +176,7 @@ describe("parseHtml · 组件白名单", () => {
   });
 });
 
-describe("parseHtml · 诊断形状", () => {
+describe("parseHtml · diagnostic shape", () => {
   it("should attach no path to tokenizer-level diagnostics (EOF inside a tag)", () => {
     const parsed = parseHtml("<div class='a'");
 
@@ -188,7 +188,7 @@ describe("parseHtml · 诊断形状", () => {
   });
 
   it("should drop parse5 error codes that have no diagnostic mapping", () => {
-    // missing-doctype 是唯一一个 parse5 会上报但本层故意不映射的错误码。
+    // missing-doctype is the only error code parse5 reports that this layer deliberately does not map.
     expect(codesOf(parseHtml("<p>x</p>"))).toEqual([]);
   });
 
@@ -199,7 +199,7 @@ describe("parseHtml · 诊断形状", () => {
 
 const isDocumentRoot = (parsed: ParsedHtml): boolean => parsed.root.kind === "document";
 
-describe("parseHtml · 深文档", () => {
+describe("parseHtml · deep document", () => {
   it("should parse 10k-deep nesting without a RangeError", () => {
     const depth = 10_000;
     const html = `${"<section>".repeat(depth)}x${"</section>".repeat(depth)}`;

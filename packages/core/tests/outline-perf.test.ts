@@ -1,4 +1,4 @@
-// 这层管：`hr_outline` 的规模（10k 节点、1MB 文档）与确定性。
+// This layer owns `hr_outline`'s scale (10k nodes, 1MB document) and determinism.
 // The absolute "1MB ≤150ms" budget and the wall-clock growth ratio live in
 // tests/perf/outline.perf.test.ts — a timing bound false-reds under v8
 // coverage instrumentation; only the deterministic node-visit bound stays here.
@@ -56,7 +56,7 @@ const visitsFor = (html: string): number => {
   return probe.visits - before;
 };
 
-describe("hr_outline · 规模与确定性", () => {
+describe("hr_outline · scale and determinism", () => {
   it("should be byte-identical across two calls (deterministic JSON)", () => {
     const html = documentOf(80);
     const first = JSON.stringify(outlineOf(html));
@@ -66,8 +66,9 @@ describe("hr_outline · 规模与确定性", () => {
     expect(second.length).toBeGreaterThan(100);
   });
 
-  // 10k 节点必然超 8192B 预算，所以 `nodes` 会被截断到 ~92 个 —— 断言“不崩 + 恰好一条 truncation 诊断”，
-  // 而不是“全部保留”（后者与体积上限自相矛盾）。
+  // 10k nodes necessarily exceed the 8192B budget, so `nodes` gets truncated to ~92 — assert
+  // "does not crash + exactly one truncation diagnostic", not "all retained" (the latter
+  // contradicts the size cap).
   it("should truncate 10k flat headings to the byte budget with exactly one diagnostic", () => {
     const outline = outlineOf(flatHeadingsOf(10_000));
 

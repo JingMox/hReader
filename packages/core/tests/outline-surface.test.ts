@@ -1,9 +1,13 @@
-// 这层管：outline 的公开面边界 —— 该有的在、不该溜出来的没有。
-// 为什么"包含 + 禁止项"不是放水：
-//   1. 必需项逐条点名（少一个即红，报错直指缺的名字）；
-//   2. 禁止项是一张**闭名清单**（`FORBIDDEN`），覆盖了新增的每一个内部符号与常量，
-//      再加一条前缀闸（`budget`/`derive`/`OUTLINE_`/`annotations`/`word`）兜住改名后的变体；
-//   3. 门面文件自身用 `Object.keys` 全等断言，多导出任何一个内部函数都会红。
+// This layer owns outline's public surface boundary — what should be there is, and what should
+// not leak out is not.
+// Why "inclusion + forbidden items" is not lax:
+//   1. Required items are named one by one (missing one goes red, the error pointing straight at
+//      the missing name);
+//   2. Forbidden items form a **closed name list** (`FORBIDDEN`) covering every newly added
+//      internal symbol and constant, plus a prefix gate
+//      (`budget`/`derive`/`OUTLINE_`/`annotations`/`word`) catching renamed variants;
+//   3. The facade file itself is asserted by `Object.keys` equality — exporting one extra
+//      internal function goes red.
 
 import { describe, expect, it } from "vitest";
 
@@ -11,7 +15,7 @@ import * as coreEntry from "../../core/src/index";
 import * as metaEntry from "../../core/src/meta/index";
 import * as opsEntry from "../../core/src/ops/index";
 
-/** 本功能之前必须已经在的核心公开面（见 `entry-points.test.ts` 的 REQUIRED 表）。 */
+/** The core public surface that must already exist before this feature (see `entry-points.test.ts`'s REQUIRED table). */
 const PRIOR_RUNTIME_EXPORTS = [
   "HrError",
   "buildOutline",
@@ -23,7 +27,7 @@ const PRIOR_RUNTIME_EXPORTS = [
   "validateDocument",
 ] as const;
 
-/** 新引入的内部符号：任何一个出现在公开面都算"漏出"。 */
+/** Newly introduced internal symbols: any one appearing on the public surface counts as "leaked". */
 const FORBIDDEN_LEAKS: readonly string[] = [
   "BLOCKED_CONTENT_TAGS",
   "DEFAULT_MAX_BYTES",
@@ -60,7 +64,7 @@ const FORBIDDEN_LEAKS: readonly string[] = [
   "wordCountOf",
 ];
 
-/** 改名/拆分后的变体：前缀闸，避免"改成 `budget` 就逃掉闭名清单"。 */
+/** Variants after renaming/splitting: a prefix gate, so "renamed to `budget`" cannot escape the closed name list. */
 const FORBIDDEN_PREFIXES: readonly string[] = [
   "OUTLINE_",
   "annotations",
@@ -69,7 +73,7 @@ const FORBIDDEN_PREFIXES: readonly string[] = [
   "word",
 ];
 
-/** `allowed` 是"该门面自己规格里就该有"的几个名字（否则闭名清单会把合法导出误判为漏出）。 */
+/** `allowed` holds the few names the facade's own spec should have (otherwise the closed name list would misjudge legal exports as leaks). */
 const leaked = (
   surface: Readonly<Record<string, unknown>>,
   allowed: readonly string[] = [],
@@ -83,7 +87,7 @@ const leaked = (
 
 describe("core public surface · outline boundary", () => {
   it("should keep every prior runtime export and add buildOutline", () => {
-    // readNode 由 `PRIOR_RUNTIME_EXPORTS` 覆盖（同一张表覆盖到最新一版公开面）。
+    // readNode is covered by `PRIOR_RUNTIME_EXPORTS` (the same table covers the latest version of the public surface).
     for (const name of PRIOR_RUNTIME_EXPORTS) {
       expect(Object.keys(coreEntry), `missing ${name}`).toContain(name);
     }
@@ -97,8 +101,9 @@ describe("core public surface · outline boundary", () => {
 
 describe("ops facade", () => {
   it("should expose exactly the patch/outline/block-address surface at runtime", () => {
-    // `locateTarget` 是 `read`/`patch` 共用的 `<nodeId|selector>` 解析器，
-    // 必须与它们同住一层，否则 `patch` 会自己再写一份重试链；`patchTargetIdOf` 是给 patch 的“取一个 id”收口。
+    // `locateTarget` is the `<nodeId|selector>` resolver shared by `read`/`patch`, and must live
+    // on the same layer as them — otherwise `patch` would write its own retry chain;
+    // `patchTargetIdOf` is patch's "fetch exactly one id" entry.
     // `applyBlockPatch`/`listBlocks`/`resolveAddress`/`patchBlock` are the block-address
     // four-pack (`css:<path>@<fingerprint>`) — the same read/write entry layer, for documents without data-hr-id.
     // `readBlock`/`outlineBlocksOf` plus the `ADDRESS_LIMIT`/`BLOCKS_OUTLINE_LIMIT` caps are the

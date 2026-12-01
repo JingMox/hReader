@@ -1,6 +1,7 @@
 // This layer: wording guard — user-visible copy sources must never reintroduce the retired
-// "外来" framing for plain HTML pages. String literals are collected through the TypeScript
-// compiler AST (not a regex over source text), so comments and identifiers cannot regress it.
+// "foreign/imported" framing for plain HTML pages. String literals are collected through the
+// TypeScript compiler AST (not a regex over source text), so comments and identifiers cannot
+// regress it.
 
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";

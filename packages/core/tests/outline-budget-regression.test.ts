@@ -1,16 +1,23 @@
-// 这层管：2000 节大纲的预算回归——必须"装得下、报得清"。
-// 这条用例是最重要的守门员：诊断聚合/限流/截断报告只要退化，它就会红。
+// This layer owns the budget regression of a 2000-section outline — it must "fit and report
+// clearly".
+// This case is the most important gatekeeper: it goes red the moment diagnostic
+// aggregation/throttling/truncation reporting degrades.
 //
-// 为什么是这个形状：
-//   * `outline_node_without_id` 的报文**不含 id**，所以 2000 条同码诊断会折叠成 2 条
-//     （`<section>` / `<h3>` 各一条），报文里带"同报文 2000 条"的真实计数；
-//   * `annotation_target_missing` 的报文**含 targetId**，2000 条互不相同 → 只能按 `code` 限流：
-//     保留 3 条，剩余 1997 条进"另有 N 条诊断省略"；
-//   * 两条路径一起把"折叠"与"限流"都压到真实规模上，实现若把 `count` 写死或拿扫描上限充数必红。
-// 注：任务单写的是 `invalid_hr_id`，但 `buildOutline` 不跑 `validateDocument`（那是 model 层的门面），
-// outline 侧对应的码是 `outline_node_without_id`；这里用它钉住同一件事，并额外用批注码钉住限流。
-// 合法 id 是 `^[A-Za-z][A-Za-z0-9_-]{0,63}$`，所以这里的反例必须是**首位非字母**，
-// 不能用 `sec_0`（它在旧模式下反例、在新模式下合法，会让这条回归悄悄变成空转）。
+// Why this shape:
+//   * `outline_node_without_id`'s message **contains no id**, so 2000 same-code diagnostics fold
+//     into 2 (one each for `<section>` / `<h3>`), the message carrying the real count of "same
+//     message 2000 times";
+//   * `annotation_target_missing`'s message **contains a targetId**, so 2000 are all distinct →
+//     only throttling by `code` applies: keep 3, the remaining 1997 go into "another N
+//     diagnostics omitted";
+//   * the two paths together push both "folding" and "throttling" onto real scale; an
+//     implementation that hardcodes `count` or substitutes the scan limit goes red.
+// Note: the task sheet said `invalid_hr_id`, but `buildOutline` does not run `validateDocument`
+// (that is the model layer's facade); the outline-side counterpart is `outline_node_without_id`.
+// It pins the same thing here, and the annotation code additionally pins the throttling.
+// A legal id is `^[A-Za-z][A-Za-z0-9_-]{0,63}$`, so the counter-example here must be **non-letter
+// first char** — `sec_0` does not work (it was a counter-example under the old grammar but is
+// legal under the new one, which would silently turn this regression into a no-op).
 
 import { describe, expect, it } from "vitest";
 
@@ -48,7 +55,7 @@ const buildHuge = (): Outline =>
 const codesOf = (outline: Outline): readonly string[] =>
   outline.diagnostics.map((diagnostic) => diagnostic.code);
 
-describe("hr_outline · 2000 节预算回归", () => {
+describe("hr_outline · 2000-section budget regression", () => {
   const outline = buildHuge();
 
   it("should keep the whole outline under the 8KB budget", () => {

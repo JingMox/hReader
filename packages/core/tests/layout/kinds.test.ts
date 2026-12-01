@@ -1,4 +1,5 @@
-// 这层管：五种文档形态的起稿骨架——每一份都必须是合法文档、带齐 id、过得了排版检查。
+// This layer owns the starting skeletons of the five document kinds — each must be a valid
+// document, carry every id, and pass the layout check.
 
 import { describe, expect, it } from "vitest";
 
@@ -32,14 +33,14 @@ describe.each(DOC_KINDS)("newDocumentHtml · %s", (kind) => {
   });
 });
 
-describe("newDocumentHtml · 版心", () => {
+describe("newDocumentHtml · centered column", () => {
   it("should centre reading kinds in .hr-layout and let slides fill the viewport", () => {
     expect(newDocumentHtml({ kind: "report", title: "t" })).toContain('<main class="hr-layout">');
     expect(newDocumentHtml({ kind: "slides", title: "t" })).not.toContain("hr-layout");
   });
 });
 
-describe("newDocumentHtml · 标题转义", () => {
+describe("newDocumentHtml · title escaping", () => {
   it("should escape markup characters in the title", () => {
     const html = newDocumentHtml({ kind: "note", title: "a<b>&c" });
 
@@ -48,7 +49,7 @@ describe("newDocumentHtml · 标题转义", () => {
   });
 });
 
-describe("文档形态词表", () => {
+describe("document kind vocabulary", () => {
   it("should default to note", () => {
     expect(DEFAULT_DOC_KIND).toBe("note");
   });

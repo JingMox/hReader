@@ -1,6 +1,8 @@
-// 这层管：HTML 命名空间 `template` 与 foreign content（svg/math）里同名元素的区分——
-// parse5 只给 HTML `template` 挂 `content`，按 nodeName 判定会在 svg/math 里读 undefined.childNodes 裸崩。
-// 回归面：不崩、子树不丢、真模板语义不变、locations 开/关同表现。
+// This layer owns: telling the HTML-namespace `template` apart from same-named elements in
+// foreign content (svg/math) — parse5 only gives HTML `template` a `content`; judging by nodeName
+// would read undefined.childNodes and crash bare inside svg/math.
+// Regression surface: no crash, no lost subtree, real template semantics unchanged, same behavior
+// with locations on or off.
 
 import { describe, expect, it } from "vitest";
 
@@ -31,14 +33,18 @@ const textOf = (node: HtmlNode): string => {
 
 const DOC = (body: string): string => `<html><head></head><body>${body}</body></html>`;
 
-describe("foreign content 里的 <template> 不得按 HTML template 解引用", () => {
+describe("a <template> in foreign content must not be dereferenced as an HTML template", () => {
   it.each([
-    ["带闭合", "<svg><template>x</template></svg>", "x"],
-    ["未闭合", "<svg><template>", ""],
-    ["大写标签", "<svg><TEMPLATE>y</TEMPLATE></svg>", "y"],
-    ["math 命名空间", "<math><template>z</template></math>", "z"],
-    ["子元素", '<svg><template class="k"><text>t</text></template></svg>', "t"],
-    ["foreignObject 内嵌", "<svg><foreignObject><template>w</template></foreignObject></svg>", "w"],
+    ["closed", "<svg><template>x</template></svg>", "x"],
+    ["unclosed", "<svg><template>", ""],
+    ["uppercase tag", "<svg><TEMPLATE>y</TEMPLATE></svg>", "y"],
+    ["math namespace", "<math><template>z</template></math>", "z"],
+    ["child element", '<svg><template class="k"><text>t</text></template></svg>', "t"],
+    [
+      "nested in foreignObject",
+      "<svg><foreignObject><template>w</template></foreignObject></svg>",
+      "w",
+    ],
   ])("should parse %s without throwing and keep the subtree", (_label, body, expectedText) => {
     for (const locations of LOCATIONS) {
       const tree = rootOf(DOC(body), locations);
@@ -47,8 +53,9 @@ describe("foreign content 里的 <template> 不得按 HTML template 解引用", 
       expect(templates).toHaveLength(1);
       expect(textOf(tree)).toBe(expectedText);
       expect(templates[0]?.children).toHaveLength(expectedText.length === 0 ? 0 : 1);
-      // 子树没有被当成 HTML template 的 `content` 吞进不可见区域：序列化后仍在原处。
-      // 未闭合 / 大写标签的原文本来就会被解析器补齐与折名，这里断"子树在规范化输出里完整"。
+      // The subtree was not swallowed into the invisible area as an HTML template `content`:
+      // after serialization it is still in place. The parser completes unclosed / uppercase-tag
+      // input anyway; here we assert "the subtree is intact in the normalized output".
       const normalized = DOC(body)
         .replace("<TEMPLATE>", "<template>")
         .replace("</TEMPLATE>", "</template>");
@@ -59,7 +66,7 @@ describe("foreign content 里的 <template> 不得按 HTML template 解引用", 
   });
 });
 
-describe("foreign content 的子树保真（不崩 ≠ 没丢内容）", () => {
+describe("foreign content subtree fidelity (no crash ≠ no lost content)", () => {
   it("should keep <circle> inside an svg <template> over two round trips", () => {
     const html = DOC('<svg><template><circle cx="1"></circle></template></svg>');
     for (const locations of LOCATIONS) {
@@ -81,12 +88,13 @@ describe("foreign content 的子树保真（不崩 ≠ 没丢内容）", () => {
 
     expect(circle).toHaveLength(1);
     expect(circle[0]?.attrs).toEqual([["cx", "1"]]);
-    // 序列化器统一双引号 + 展开自闭合（不改树）；把这一点钉住，避免把"规范化"误判成"丢内容"。
+    // The serializer normalizes to double quotes and expands self-closing tags (without changing
+    // the tree); pin this so "normalization" is not misjudged as "lost content".
     expect(serializeHtml(parseHtml(source))).toBe(normalized);
   });
 });
 
-describe("foreign content 的 span 与往返", () => {
+describe("span and round-trip of foreign content", () => {
   it("should give a foreign <template> a real source span in locations mode", () => {
     const tree = parseHtml("<svg><template>x</template></svg>", { locations: true }).root;
     const template = byTag(tree, "template")[0];
@@ -96,7 +104,7 @@ describe("foreign content 的 span 与往返", () => {
   });
 });
 
-describe("parseFragment（applyPatch 入口）不再裸崩", () => {
+describe("parseFragment (the applyPatch entry) no longer crashes bare", () => {
   it("should survive parseFragment instead of crashing with a TypeError", () => {
     for (const html of [
       "<svg><template>x</template></svg>",
@@ -110,8 +118,10 @@ describe("parseFragment（applyPatch 入口）不再裸崩", () => {
   });
 
   it("should parse the unclosed variant instead of crashing with a TypeError", () => {
-    // 片段校验已改成"先解析后校验"：单根片段由 HTML5 容错解析补齐，未闭合不再算非法。
-    // 这条用例原本担心的"裸崩"仍要守住：无论如何只能给出树或 HrError，不能是 TypeError。
+    // Fragment validation has changed to "parse first, validate after": a single-root fragment is
+    // completed by the HTML5 error-tolerant parser, so unclosed no longer counts as invalid.
+    // This case still guards the "bare crash" it originally worried about: whatever happens, it
+    // must yield a tree or an HrError, never a TypeError.
     let node: unknown;
     try {
       node = parseFragment("<svg><template>");
@@ -124,7 +134,7 @@ describe("parseFragment（applyPatch 入口）不再裸崩", () => {
   });
 });
 
-describe("真模板（HTML 命名空间）语义不受修复影响", () => {
+describe("real template (HTML namespace) semantics unaffected by the fix", () => {
   it("should keep <template> children inline, in <head>, without a <content> wrapper", () => {
     for (const locations of LOCATIONS) {
       const tree = rootOf(

@@ -6,7 +6,7 @@ import { codesOf, messagesOf, requireElement } from "./html-support";
 const META = (payload: string): string =>
   `<article><p>x</p></article><script id="hr-meta" type="application/json">${payload}</script>`;
 
-describe('parseHtml · <script id="hr-meta"> 校验', () => {
+describe('parseHtml · <script id="hr-meta"> validation', () => {
   it("should accept a well-formed JSON metadata block", () => {
     const parsed = parseHtml(
       META('{"version":"1.0","annotations":[{"id":"ann-01","targetId":"hr-1"}]}'),
@@ -37,7 +37,7 @@ describe('parseHtml · <script id="hr-meta"> 校验', () => {
   });
 });
 
-describe("parseHtml · meta 块的边界文本", () => {
+describe("parseHtml · boundary text of the meta block", () => {
   it("should not report an empty metadata block", () => {
     expect(codesOf(parseHtml(META("")))).toEqual([]);
   });

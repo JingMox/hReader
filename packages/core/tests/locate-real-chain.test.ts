@@ -1,12 +1,15 @@
-// 这层管：`locateTarget` / `patchTargetIdOf` 的**真链路**（parseSelector → resolveSelector → 双跳交叉校验）。
-// 与 `locate-target.test.ts` 分工：那份把两个底层件都 mock 成"只会抛"，专钉白盒走不到的**防御臂**；
-// 本文件**不 mock 任何东西**，钉的是用户真正会走到的每一条成功与拒绝路径。
+// This layer owns the **real chain** of `locateTarget` / `patchTargetIdOf` (parseSelector →
+// resolveSelector → cross-checking the two hops).
+// Division of labour with `locate-target.test.ts`: that file mocks both underlying pieces into
+// "only throws" and pins the **defensive arms** a white-box path cannot reach; this file **mocks
+// nothing** and pins every success and refusal path a user really walks.
 //
-// 为什么必须单独有真链路：CLI 的 e2e 走 `spawn` 子进程，子进程里 `@hreader/core` 解析到 dist，
-// 本仓的 src 覆盖率账面上就永远是 0——命中路径"跑过但不算数"。这里在**进程内**直调，跑的就是 src。
+// Why a real chain is needed at all: the CLI e2e goes through a `spawn`ed child process where
+// `@hreader/core` resolves to dist, so this repo's src coverage would read 0 forever — a hit path
+// "ran but does not count". Here we call directly **in-process**, so what runs is src.
 //
-// 断言钉用户可见物：返回的 `selector`/`nodeId`/`matches`/`addressable`/`candidates`，以及拒绝时
-// 抛出的 `code`/`message`/`data`（这些会经 reportFailure 直出给用户）。
+// Assertions pin user-visible things: the returned `selector`/`nodeId`/`matches`/`addressable`/
+// `candidates`, and on refusal the thrown `code`/`message`/`data` (these reach the user via reportFailure).
 
 import { describe, expect, it } from "vitest";
 
@@ -25,7 +28,7 @@ const docWith = (body: string): ReturnType<typeof parseHtml> =>
     ].join(""),
   );
 
-/** 一份普通文档：`<h2>` 有 id、`<p>` 有 id、`<em>` 没有 id（不可寻址）。 */
+/** An ordinary document: `<h2>` has an id, `<p>` has an id, `<em>` has no id (not addressable). */
 const PLAIN = docWith(
   ['<h2 data-hr-id="hr-h2">标题</h2>', '<p data-hr-id="hr-x">正文</p>', "<em>强调</em>"].join(""),
 );
@@ -36,7 +39,7 @@ const liOf = (count: number): string =>
     (_unused, index) => `<li data-hr-id="hr-l${String(index + 1)}">第 ${String(index + 1)} 项</li>`,
   ).join("")}</ul>`;
 
-/** `h2` 既能当标签、又能当某个**不是** `<h2>` 的元素的 id：双解释语料。 */
+/** `h2` works both as a tag and as the id of an element that is **not** an `<h2>`: dual-interpretation material. */
 const DUAL = docWith('<h2 data-hr-id="hr-h2">标题</h2><div data-hr-id="h2">div 也叫 h2</div>');
 
 const errorOf = (run: () => unknown): HrError => {
@@ -54,7 +57,7 @@ const dataOf = (error: HrError): HrErrorData => {
   return error.data;
 };
 
-describe("locateTarget · 选择器命中（真文法 + 真解析）", () => {
+describe("locateTarget · selector hits (real grammar + real parsing)", () => {
   it("should return the hit element's own id and match count for a tag selector", () => {
     const located = locateTarget(PLAIN, "h2");
 
@@ -66,7 +69,7 @@ describe("locateTarget · 选择器命中（真文法 + 真解析）", () => {
   });
 
   it("should report a hit element without data-hr-id as matched but not addressable", () => {
-    // `<em>` 没有 id：命中是真的，可寻址是假的——`read` 能读，`patch` 不能改（node_not_found 臂）。
+    // `<em>` has no id: the hit is real, addressability is false — `read` can read it, `patch` cannot (the node_not_found arm).
     const located = locateTarget(PLAIN, "em");
 
     expect(located.selector).toBe("em");
@@ -77,9 +80,9 @@ describe("locateTarget · 选择器命中（真文法 + 真解析）", () => {
   });
 });
 
-describe("locateTarget · 裸 id 靠 id 跳回退（文法那一跳对它就是错的）", () => {
+describe("locateTarget · bare id falls back to the id hop (the grammar hop is wrong for it)", () => {
   it("should locate a bare id through the [data-hr-id=…] hop and report that hop's selector", () => {
-    // `hr-x` 在 parseSelector 里是文法错（标签名不许带 `-`）：这条能成立，全靠回退链无条件跑完。
+    // `hr-x` is a grammar error in parseSelector (tag names may not contain `-`): this case works only because the fallback chain runs unconditionally.
     const located = locateTarget(PLAIN, "hr-x");
 
     expect(located.selector).toBe('[data-hr-id="hr-x"]');
@@ -89,7 +92,7 @@ describe("locateTarget · 裸 id 靠 id 跳回退（文法那一跳对它就是�
   });
 });
 
-describe("locateTarget · 选择器命中多个可寻址元素", () => {
+describe("locateTarget · a selector hitting several addressable elements", () => {
   it("should count every match while capping candidates at CANDIDATE_LIMIT", () => {
     const located = locateTarget(docWith(liOf(7)), "li");
 
@@ -100,14 +103,14 @@ describe("locateTarget · 选择器命中多个可寻址元素", () => {
   });
 });
 
-describe("locateTarget · 两种解释都成立时拒绝且不选", () => {
+describe("locateTarget · refusal without picking when both readings hold", () => {
   it("should refuse a literal that is both a tag and another element's id", () => {
     const error = errorOf(() => locateTarget(DUAL, "h2"));
     const data = dataOf(error);
 
     expect(error.code).toBe("invalid_selector");
     expect(data.reason).toBe("ambiguous");
-    // 双解释时 `count` 是可选项数（id 一个 + 选择器一个），`matches` 才是选择器跳中的元素数。
+    // With dual readings `count` is the number of options (one id + one selector), while `matches` is the number of elements the selector hop hit.
     expect(data.count).toBe(2);
     expect(data.matches).toBe(1);
     expect(data.candidates).toEqual(["hr-h2", "h2"]);
@@ -115,7 +118,7 @@ describe("locateTarget · 两种解释都成立时拒绝且不选", () => {
   });
 
   it("should not treat the element's own id as a second interpretation", () => {
-    // `<h2 data-hr-id="h2">`：两跳指向同一个节点，`collides` 必须为假，否则每个自指 id 都成了歧义。
+    // `<h2 data-hr-id="h2">`: both hops point at the same node, so `collides` must be false — otherwise every self-referential id would be an ambiguity.
     const located = locateTarget(docWith('<h2 data-hr-id="h2">标题</h2>'), "h2");
 
     expect(located.nodeId).toBe("h2");
@@ -123,7 +126,7 @@ describe("locateTarget · 两种解释都成立时拒绝且不选", () => {
   });
 
   it("should resolve an explicit [data-hr-id=…] selector without a collision", () => {
-    // 显式属性选择器：第二跳的串本身不是合法 id，`collides` 为假，直接返回选择器那一跳。
+    // An explicit attribute selector: the string for the second hop is not a legal id itself, `collides` is false, and the selector hop is returned directly.
     const located = locateTarget(DUAL, '[data-hr-id="h2"]');
 
     expect(located.nodeId).toBe("h2");
@@ -131,7 +134,7 @@ describe("locateTarget · 两种解释都成立时拒绝且不选", () => {
   });
 });
 
-describe("locateTarget · 两跳都失败时的码由目标形态定", () => {
+describe("locateTarget · the code when both hops fail is decided by the target shape", () => {
   it("should report a syntax error as invalid_selector with reason syntax", () => {
     const error = errorOf(() => locateTarget(PLAIN, "p["));
 
@@ -155,7 +158,7 @@ describe("locateTarget · 两跳都失败时的码由目标形态定", () => {
   });
 });
 
-describe("patchTargetIdOf · patch 只接受一个 id", () => {
+describe("patchTargetIdOf · patch accepts exactly one id", () => {
   it("should return the single hit's id", () => {
     expect(patchTargetIdOf(PLAIN, "h2")).toBe("hr-h2");
   });
@@ -168,7 +171,7 @@ describe("patchTargetIdOf · patch 只接受一个 id", () => {
   });
 
   it("should leave the ellipsis out when every candidate is already listed", () => {
-    // 只有“被上限截掉一部分”时才补“…等 N 个”；两个候选全列出来时说“等 2 个”就是自相矛盾。
+    // "…and N more" is only appended when the cap cut off part of the list; saying "and 2 more" while both candidates are fully listed would be self-contradictory.
     const error = errorOf(() => patchTargetIdOf(docWith(liOf(2)), "li"));
     const data = dataOf(error);
 

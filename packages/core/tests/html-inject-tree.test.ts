@@ -20,7 +20,7 @@ const idOf = (injected: InjectedNodeIds, tag: string): string | undefined => {
   return element === undefined ? undefined : attributeValue(element, HR_ID);
 };
 
-describe("injectNodeIds · 种子采样契约", () => {
+describe("injectNodeIds · seed sampling contract", () => {
   const idFor = (html: string): string | undefined => idOf(inject(html), "p");
 
   it("should normalise whitespace before hashing", () => {
@@ -47,7 +47,7 @@ describe("injectNodeIds · 种子采样契约", () => {
   });
 });
 
-describe("injectNodeIds · 纯函数性与手搓树", () => {
+describe("injectNodeIds · purity and hand-built trees", () => {
   it("should not mutate the input tree and should return a new one", () => {
     const parsed = parseHtml("<article><p>a</p></article>");
     const before = JSON.stringify(parsed);
@@ -58,7 +58,7 @@ describe("injectNodeIds · 纯函数性与手搓树", () => {
   });
 });
 
-describe("injectNodeIds · 手搓树", () => {
+describe("injectNodeIds · hand-built trees", () => {
   it("should walk hand-built document children of every kind", () => {
     const root: ParsedHtml["root"] = {
       kind: "document",
@@ -77,7 +77,7 @@ describe("injectNodeIds · 手搓树", () => {
 
     const injected = injectNodeIds({ root, diagnostics: [] });
 
-    // article 自身 + 其中的 p；文本/注释/doctype 不是注入目标。
+    // The article itself plus the p inside it; text/comment/doctype are not injection targets.
     expect(injected.injected).toHaveLength(2);
     expect(childrenOf(injected.parsed.root).map((node) => node.kind)).toEqual([
       "doctype",
@@ -95,9 +95,9 @@ describe("injectNodeIds · 手搓树", () => {
   });
 });
 
-describe("injectNodeIds · 权重规则", () => {
+describe("injectNodeIds · weight rules", () => {
   it("should ignore text, comments and semantic attribute noise", () => {
-    // 规则只看 tag + id + class + 元素自身的 data-*；aria-*/dir/title/id 与文本不产生权重。
+    // The rule only looks at tag + id + class + the element's own data-*; aria-*/dir/title/id and text produce no weight.
     const stripped = inject(
       '<article class="note"><h1>a</h1><h2>b</h2><p>x<strong>1</strong><strong>2</strong></p><img><li>i</li><li>j</li></article>',
     );
@@ -110,7 +110,7 @@ describe("injectNodeIds · 权重规则", () => {
         return value === undefined ? [] : [value];
       });
 
-    // 只看 article 子树：文档骨架 html/head/body 是 parse5 补的，不是本用例的被测对象。
+    // Only look at the article subtree: the html/head/body document skeleton is filled in by parse5 and is not the subject of this case.
     const articleOf = (seeded: InjectedNodeIds): ParsedHtml["root"] =>
       requireElement(seeded.parsed.root, "article");
 

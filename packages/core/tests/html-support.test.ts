@@ -1,4 +1,4 @@
-// 测试工具自检：工具本身出错会让所有依赖它的用例一起失真。
+// Self-check of the test utilities: a broken helper would distort every case that depends on it.
 
 import { describe, expect, it } from "vitest";
 
@@ -14,7 +14,7 @@ import {
   catchThrown,
 } from "./html-support";
 
-describe("测试工具自检", () => {
+describe("test utility self-check", () => {
   it("should find nested elements and report a miss as undefined", () => {
     const tree = parseHtml("<article><section><p>x</p></section></article>").root;
 
@@ -38,7 +38,7 @@ describe("测试工具自检", () => {
   });
 });
 
-describe("测试工具自检 · 异常与遍历", () => {
+describe("test utility self-check · exceptions and traversal", () => {
   it("should return the thrown value, or undefined when nothing throws", () => {
     const error = new Error("boom");
 

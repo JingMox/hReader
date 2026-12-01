@@ -4,13 +4,14 @@ import { HrError, injectNodeIds, parseHtml, toDocumentModel } from "../src/index
 import type { DocumentModel } from "../src/index";
 import { catchThrown } from "./html-support";
 
-// 模型是 ParsedHtml 的只读投影。本文件只打"派生出来的形状"：
-// 文本归属、空白归一、块/内联边界、<br> 词边界、折叠、抛错条件。冻结与校验各自成文件。
+// The model is a read-only projection of ParsedHtml. This file only hits "the derived shape":
+// text ownership, whitespace folding, block/inline boundaries, <br> word boundaries, collapsing,
+// throw conditions. Freezing and validation live in their own files.
 
 const modelOf = (html: string): DocumentModel =>
   toDocumentModel(injectNodeIds(parseHtml(html)).parsed);
 
-/** 未注入的输入（块级元素没有 data-hr-id）用来验证"无 ID 块级元素折叠进父 text"。 */
+/** An un-injected input (block elements have no data-hr-id) verifies "a block element without an ID folds into the parent text". */
 const rawModelOf = (html: string): DocumentModel => toDocumentModel(parseHtml(html));
 
 const child = (node: DocumentModel, index: number): DocumentModel => {
@@ -23,7 +24,7 @@ const child = (node: DocumentModel, index: number): DocumentModel => {
 
 const childrenOf = (node: DocumentModel): readonly DocumentModel[] => [...node.children];
 
-describe("toDocumentModel · 文本归属", () => {
+describe("toDocumentModel · text ownership", () => {
   it("should keep each paragraph's own text when inline elements sit inside", () => {
     const root = modelOf("<article><p>a<span>b</span></p><p>c</p></article>");
 
@@ -49,7 +50,7 @@ describe("toDocumentModel · 文本归属", () => {
   });
 });
 
-describe("toDocumentModel · 文本归属 · 续", () => {
+describe("toDocumentModel · text ownership · continued", () => {
   it("should not derive blocks from inline styling", () => {
     const p = child(modelOf('<article><p>a<span style="display:block">b</span>c</p></article>'), 0);
 
@@ -93,7 +94,7 @@ describe("toDocumentModel · 文本归属 · 续", () => {
   });
 });
 
-describe("toDocumentModel · 空白归一", () => {
+describe("toDocumentModel · whitespace folding", () => {
   it("should collapse newlines, tabs and runs of spaces", () => {
     expect(child(modelOf("<article><p>a\n\t   b</p></article>"), 0).text).toBe("a b");
   });
@@ -118,11 +119,11 @@ describe("toDocumentModel · 空白归一", () => {
   });
 });
 
-describe("toDocumentModel · 解码与属性", () => {
+describe("toDocumentModel · decoding and attributes", () => {
   it("should keep decoded characters and no markup residue", () => {
     const text = child(modelOf("<article><p>&amp;&lt;&gt;&quot;</p></article>"), 0).text;
 
-    // 解码后的 `<`/`&` 是正文，残留的"标记"指的是 `&amp;`/`&lt;` 这类实体原文。
+    // The decoded `<`/`&` are body text; the "markup" left behind refers to entity sources like `&amp;`/`&lt;`.
     expect(text).toBe('&<>"');
     expect(text.includes("&amp;")).toBe(false);
     expect(text.includes("&lt;")).toBe(false);
@@ -133,7 +134,7 @@ describe("toDocumentModel · 解码与属性", () => {
       '<article><div data-hr-component="kpi-bento">k</div><div data-hr-component="nope">n</div></article>',
     );
 
-    // 两个 div 都带 component 属性 → 都算块级、都会被注入；白名单外的那个只是不带 component 字段。
+    // Both divs carry the component attribute → both count as block-level and both get injected; the one outside the whitelist just carries no component field.
     expect(root.children.map((node) => node.tag)).toEqual(["div", "div"]);
     expect(root.children.map((node) => node.component)).toEqual(["kpi-bento", undefined]);
   });
@@ -153,7 +154,7 @@ describe("toDocumentModel · 解码与属性", () => {
   });
 });
 
-describe("toDocumentModel · 不可恢复的问题抛 invalid_document", () => {
+describe("toDocumentModel · unrecoverable problems throw invalid_document", () => {
   it("should throw when the document has no article", () => {
     const thrown = catchThrown(() => rawModelOf("<div>a</div>"));
 

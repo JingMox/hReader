@@ -1,5 +1,7 @@
-// sanitize 双预设测试：print 逐字节冻结的裁切口径、import 面向外来文档的更严口径。
-// 树构造用合成节点（判定不依赖解析器）与 parseHtml（依赖实体解码的场景）两条路。
+// Tests for sanitize's two presets: print's byte-frozen stripping convention, and import's
+// stricter convention for foreign documents.
+// Trees are built two ways: synthetic nodes (the verdict must not depend on the parser) and
+// parseHtml (scenarios relying on entity decoding).
 
 import { describe, expect, it } from "vitest";
 
@@ -25,7 +27,7 @@ const element = (tag: string, attrs: readonly HtmlAttribute[] = []): HtmlElement
 const attrNamesOf = (node: HtmlElementNode, preset: "print" | "import"): readonly string[] =>
   sanitizedAttributesOf(node, preset).map(([name]) => name);
 
-describe("print 预设 · 整删判定", () => {
+describe("print preset · whole-removal verdicts", () => {
   it.each([
     "script",
     "style",
@@ -42,7 +44,7 @@ describe("print 预设 · 整删判定", () => {
     "input",
     "select",
     "textarea",
-    // parse5 在 SVG 语境产驼峰名，判定必须归一化
+    // parse5 produces camelCase names in SVG context; the verdict must normalize them
     "image",
     "use",
     "feImage",
@@ -54,7 +56,7 @@ describe("print 预设 · 整删判定", () => {
     expect(isDroppedNode(element("div", [["data-hr-ui", "toolbar"]]), "print")).toBe(true);
     expect(isDroppedNode(element("p", [["contenteditable", "true"]]), "print")).toBe(true);
     expect(isDroppedNode(element("div", [["class", "x hr-sidebar y"]]), "print")).toBe(true);
-    // class 串里夹带空白 token 不应妨碍命中
+    // Whitespace tokens inside a class string must not prevent a hit
     expect(isDroppedNode(element("div", [["class", "  hr-toc-toggle  "]]), "print")).toBe(true);
     expect(isDroppedNode(element("div", [["class", "hr-mode-toggle"]]), "print")).toBe(true);
   });
@@ -62,14 +64,14 @@ describe("print 预设 · 整删判定", () => {
   it("should keep ordinary content elements when preset is print", () => {
     expect(isDroppedNode(element("p", [["class", "intro"]]), "print")).toBe(false);
     expect(isDroppedNode(element("svg", [["class", "hr-ish"]]), "print")).toBe(false);
-    // SMIL/隐藏壳是 import 才砍的面，print 的既有契约不含它们
+    // SMIL/hidden shells are surfaces only import cuts; print's existing contract does not cover them
     expect(isDroppedNode(element("animate"), "print")).toBe(false);
     expect(isDroppedNode(element("template"), "print")).toBe(false);
     expect(isDroppedNode(element("xmp"), "print")).toBe(false);
   });
 });
 
-describe("print 预设 · 属性剥除", () => {
+describe("print preset · attribute stripping", () => {
   it("should strip on* attributes and keep the rest when preset is print", () => {
     const p = element("p", [
       ["id", "a"],
@@ -105,7 +107,7 @@ describe("print 预设 · 属性剥除", () => {
       ["href", "https://example.com/x"],
       ["title", "外部链接"],
     ]);
-    // 只有 data:text/html 算脚本协议；其余 data: 值在 print 契约里原样保留
+    // Only data:text/html counts as a script protocol; other data: values stay verbatim in the print contract
     expect(attrNamesOf(element("a", [["href", "data:text/plain,hi"]]), "print")).toEqual(["href"]);
   });
 
@@ -119,7 +121,7 @@ describe("print 预设 · 属性剥除", () => {
     expect(
       attrNamesOf(element("p", [["style", "background: url(//evil.example/bg.png)"]]), "print"),
     ).toEqual([]);
-    // 没有外链 url() 的 style 原样保留
+    // A style with no external url() is kept verbatim
     expect(attrNamesOf(element("p", [["style", "color: red"]]), "print")).toEqual(["style"]);
     expect(
       attrNamesOf(
@@ -130,7 +132,7 @@ describe("print 预设 · 属性剥除", () => {
   });
 });
 
-describe("print 预设 · 外链资源判定", () => {
+describe("print preset · external-resource verdicts", () => {
   it.each([
     ["relative src", element("img", [["src", "x.png"]]), true],
     ["absolute http src", element("img", [["src", "https://cdn.example/x.png"]]), true],
@@ -156,7 +158,7 @@ describe("print 预设 · 外链资源判定", () => {
       element("img", [["srcset", "https://cdn.example/a.png 1x, data:image/png;base64,B 2x"]]),
       true,
     ],
-    // 非 base64 的 data: 载荷按 fail-closed 判外链
+    // A non-base64 data: payload is judged external per fail-closed
     [
       "srcset non-base64 payload",
       element("img", [["srcset", "data:image/svg+xml,<svg/> 1x"]]),
@@ -168,7 +170,7 @@ describe("print 预设 · 外链资源判定", () => {
   });
 });
 
-describe("import 预设 · 整删判定", () => {
+describe("import preset · whole-removal verdicts", () => {
   it.each(["script", "style", "iframe", "object", "embed", "form", "input", "feImage"])(
     "should keep print-level drops for <%s> when preset is import",
     (tag) => {
@@ -177,19 +179,19 @@ describe("import 预设 · 整删判定", () => {
   );
 
   it.each([
-    // SMIL 动画：能改写父节点事件/URL 属性，属性级过滤挡不住
+    // SMIL animation: it can rewrite the parent node's event/URL attributes — attribute-level filtering cannot stop it
     "animate",
     "animateMotion",
     "animateTransform",
     "set",
     "discard",
     "mpath",
-    // SVG 内嵌 HTML 的二次入口
+    // A second entry point for HTML embedded inside SVG
     "foreignObject",
-    // 隐藏/惰性内容壳
+    // Hidden/inert content shells
     "template",
     "noscript",
-    // 老式嵌入与 raw-text（子树是文本，脚本串会原样穿过过滤）
+    // Legacy embeds and raw-text (the subtree is text, so script strings pass through the filter verbatim)
     "applet",
     "frame",
     "frameset",
@@ -207,7 +209,7 @@ describe("import 预设 · 整删判定", () => {
   });
 
   it("should keep contenteditable element when preset is import", () => {
-    // 外来文档常把 contenteditable 挂在 body/大容器上，整删会把正文带走——只剥属性
+    // Foreign documents often hang contenteditable on body/large containers; whole removal would take the body text with it — strip the attribute only
     const editable = element("body", [["contenteditable", "true"]]);
     expect(isDroppedNode(editable, "import")).toBe(false);
     expect(attrNamesOf(editable, "import")).toEqual([]);
@@ -221,9 +223,9 @@ describe("import 预设 · 整删判定", () => {
   });
 });
 
-describe("import 预设 · 事件属性与伪协议", () => {
+describe("import preset · event attributes and pseudo-protocols", () => {
   it("should strip on* attributes case-insensitively when preset is import", () => {
-    // 手造树上的大写名：import 不假设输入树一定出自 parse5（parse5 会小写化）
+    // An uppercase name on a hand-built tree: import does not assume the input tree came from parse5 (which lowercases)
     const svg = element("svg", [
       ["onload", "alert(1)"],
       ["ONCLICK", "alert(2)"],
@@ -239,7 +241,7 @@ describe("import 预设 · 事件属性与伪协议", () => {
     "  javascript:alert(1)",
     "vbscript:msgbox(1)",
     "data:text/html;base64,PHNjcmlwdD4=",
-    // 严格归一化剥全部空白/控制字符：NEL(C1)、NBSP 都不是绕过面
+    // Strict normalization strips all whitespace/control characters: NEL(C1) and NBSP are not bypass surfaces
     "java\u0085script:alert(1)",
     "java\u00A0script:alert(1)",
   ])("should strip href=%s when preset is import", (value) => {
@@ -252,7 +254,7 @@ describe("import 预设 · 事件属性与伪协议", () => {
   });
 
   it("should strip entity-decoded javascript: URLs when preset is import", () => {
-    // 实体编码在解析阶段就解码：&#106; → j、&Tab; → \t，归一化后与字面 javascript: 同判
+    // Entity encoding is decoded at parse time: &#106; → j, &Tab; → \t, so after normalization it is judged the same as a literal javascript:
     const root = parseHtml(
       '<article><a href="&#106;avascript:alert(1)">a</a><a href="java&Tab;script:alert(2)">b</a></article>',
     ).root;
@@ -266,9 +268,9 @@ describe("import 预设 · 事件属性与伪协议", () => {
   });
 });
 
-describe("import 预设 · 链接与资源口径", () => {
+describe("import preset · link and resource conventions", () => {
   it("should strip every data: URL on links when preset is import", () => {
-    // 链接上的 data: 是整个文档的载荷面，连 data:image 也不留
+    // data: on a link is a payload surface for the whole document — even data:image is not kept
     expect(attrNamesOf(element("a", [["href", "data:text/plain,x"]]), "import")).toEqual([]);
     expect(attrNamesOf(element("a", [["href", "data:image/png;base64,AAAA"]]), "import")).toEqual(
       [],
@@ -292,7 +294,7 @@ describe("import 预设 · 链接与资源口径", () => {
   });
 
   it("should keep data:image on resource attributes when preset is import", () => {
-    // data:image 只在资源属性上放行
+    // data:image is only allowed through on resource attributes
     const img = element("img", [["src", "data:image/png;base64,AAAA"]]);
     expect(hasExternalResource(img, "import")).toBe(false);
     expect(attrNamesOf(img, "import")).toEqual(["src"]);
@@ -318,7 +320,7 @@ describe("import 预设 · 链接与资源口径", () => {
   });
 });
 
-describe("import 预设 · 剥掉的属性面", () => {
+describe("import preset · the stripped attribute surface", () => {
   it.each([
     "contenteditable",
     "autofocus",
@@ -342,7 +344,7 @@ describe("import 预设 · 剥掉的属性面", () => {
   });
 
   it("should strip every inline style when preset is import", () => {
-    // 托管文档的长相归主题（inline_style 本来就是警告面），外来 style 还常带定位/隐藏/外链
+    // A managed document's looks belong to the theme (inline_style is a warning surface anyway); a foreign style often also carries positioning/hiding/external links
     expect(attrNamesOf(element("p", [["style", "color: red"]]), "import")).toEqual([]);
     expect(attrNamesOf(element("p", [["style", "display: none"]]), "import")).toEqual([]);
   });
@@ -377,8 +379,8 @@ describe("import 预设 · 剥掉的属性面", () => {
   });
 });
 
-describe("两个预设的差异哨兵", () => {
-  // print 是逐字节冻结契约；这几条把"import 比 print 严"的边界钉在测试里。
+describe("sentinels for the two presets' differences", () => {
+  // print is a byte-frozen contract; these cases pin the "import is stricter than print" boundary in tests.
   it("should keep uppercase ON* for print but strip it for import", () => {
     const node = element("svg", [["ONCLICK", "alert(1)"]]);
     expect(attrNamesOf(node, "print")).toEqual(["ONCLICK"]);
@@ -405,14 +407,14 @@ describe("两个预设的差异哨兵", () => {
   });
 
   it("should strip whitespace-obfuscated javascript: for import but not print", () => {
-    // print 的历史口径只剥 ≤0x20：NEL/NBSP 在它眼里不是可剥字符（冻结行为）
+    // print's historical convention only strips ≤0x20: NEL/NBSP are not strippable characters in its eyes (frozen behavior)
     const node = element("a", [["href", "java\u0085script:alert(1)"]]);
     expect(attrNamesOf(node, "print")).toEqual(["href"]);
     expect(attrNamesOf(node, "import")).toEqual([]);
   });
 });
 
-describe("通用判定", () => {
+describe("shared verdicts", () => {
   it("should count img and svg image as dropped images", () => {
     expect(isCountedImage(element("img"))).toBe(true);
     expect(isCountedImage(element("image"))).toBe(true);
@@ -431,7 +433,7 @@ describe("通用判定", () => {
   });
 });
 
-describe("import 预设 · 端到端剥壳", () => {
+describe("import preset · end-to-end stripping", () => {
   const cleaned = (node: HtmlElementNode): HtmlElementNode | undefined => {
     if (isDroppedNode(node, "import") || hasExternalResource(node, "import")) {
       return undefined;
@@ -494,7 +496,7 @@ describe("import 预设 · 端到端剥壳", () => {
     expect(html).toContain('href="https://ok.example"');
     expect(html).toContain('src="data:image/png;base64,AAAA"');
     expect(html).toContain("<svg");
-    // 剥属性不剥节点：链接文字仍在
+    // Strips attributes, not the node: the link text remains
     expect(html).toContain(">链接</a>");
     expect(attributeValue(kept, "data-hr-id")).toBeUndefined();
   });

@@ -1,15 +1,20 @@
-// 这层管：`locateTarget` 的一条契约——**内部错误不伪装成用户错**。
-// 两跳里只有 `invalid_selector`/`node_not_found` 算“这一跳没解释通”，可以重试；其余 `HrError`
-// 说明定位之外出了事，必须原样上抛，不能改写成 `node_not_found`/`invalid_selector` 让用户
-// 以为是自己选择器写错了。第一跳、第二跳各钉一条（两跳是两段独立的 try/catch）。
+// This layer owns one `locateTarget` contract: **internal errors do not masquerade as user errors**.
+// Of the two hops only `invalid_selector`/`node_not_found` count as "this hop did not parse" and
+// may be retried; any other `HrError` means something outside locating went wrong and must be
+// rethrown as-is — it must not be rewritten into `node_not_found`/`invalid_selector`, which would
+// make the user think their selector was wrong. One pin per hop (the two hops are two independent
+// try/catch blocks).
 //
-// 为什么这两条仍要 mock：现实输入造不出不可重试的内部错误。真链路上 `parseSelector` 只抛
-// `invalid_selector`、`resolveSelector` 只抛 `invalid_selector`/`node_not_found`，全是可重试的，
-// 于是上面这条承诺在真链路上永远走不到——只有把 resolveSelector 换成会抛内部错的桩才走得到。
-// 真链路（用户真正会走到的每条成功与拒绝路径）归 `locate-real-chain.test.ts`，本文件不重复。
+// Why these two still need mocks: no real input can produce a non-retryable internal error. On
+// the real chain `parseSelector` only throws `invalid_selector` and `resolveSelector` only throws
+// `invalid_selector`/`node_not_found` — all retryable — so the promise above can never be reached
+// on a real chain; only a resolveSelector stub that throws an internal error reaches it.
+// The real chain (every success and refusal path a user really walks) lives in
+// `locate-real-chain.test.ts`; this file does not repeat it.
 //
-// 断言钉的是用户可见物：抛出的 `code` 与 `message` 原文（报文经 reportFailure 直出给用户），
-// 以及实际跑了几跳（原样上抛 = 当场停下，不再试下一跳）。
+// Assertions pin user-visible things: the thrown `code` and the `message` verbatim (the message
+// reaches the user via reportFailure), and how many hops actually ran (rethrowing as-is = stop on
+// the spot, no next hop).
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -18,16 +23,17 @@ import { HrError } from "../src/hr-error";
 import { locateTarget } from "../src/ops/locate";
 
 interface MockState {
-  /** 每跳实际喂给 `resolveSelector` 的串，按调用顺序。 */
+  /** The string actually fed to `resolveSelector` on each hop, in call order. */
   sources: string[];
-  /** 每跳要抛的东西，按调用顺序对齐 `sources`。 */
+  /** What each hop should throw, aligned with `sources` in call order. */
   throws: unknown[];
 }
 
 const state = vi.hoisted((): MockState => ({ sources: [], throws: [] }));
 
-// 文法层一律放行，把失败全部推到 `resolveSelector` 那一跳：两跳才会各自碰到桩，
-// `state.sources` 也才数得清到底是第几跳把异常抛上来的。
+// Let the grammar layer pass everything, pushing all failures onto the `resolveSelector` hop:
+// only then does each hop hit its own stub, and only then can `state.sources` tell exactly which
+// hop threw.
 vi.mock("../src/ops/read-node/selector", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return { ...actual, parseSelector: () => ({ kind: "tag", tag: "p" }) };
@@ -63,7 +69,7 @@ beforeEach(() => {
   state.throws = [];
 });
 
-describe("locateTarget · 第一跳抛出不可重试的 HrError", () => {
+describe("locateTarget · first hop throws a non-retryable HrError", () => {
   it("should rethrow the first hop's HrError verbatim instead of retrying", () => {
     state.throws = [new HrError("invalid_html", "解析器内部状态坏了")];
 
@@ -71,12 +77,12 @@ describe("locateTarget · 第一跳抛出不可重试的 HrError", () => {
 
     expect(failed.code).toBe("invalid_html");
     expect(failed.message).toBe("解析器内部状态坏了");
-    // 当场停下：没有第二跳。
+    // Stops on the spot: there is no second hop.
     expect(state.sources).toEqual(["hr-x"]);
   });
 });
 
-describe("locateTarget · 第二跳抛出不可重试的 HrError", () => {
+describe("locateTarget · second hop throws a non-retryable HrError", () => {
   it("should rethrow the second hop's HrError verbatim instead of reporting a user error", () => {
     state.throws = [
       new HrError("invalid_selector", "不是合法选择器"),
@@ -85,8 +91,8 @@ describe("locateTarget · 第二跳抛出不可重试的 HrError", () => {
 
     const failed = failureOf("hr-x");
 
-    // 第一跳是可重试的（选择器解释失败）→ 走到第二跳；第二跳的内部错原样上抛，
-    // 不会被改写成“没有 id 为 hr-x 的节点”。
+    // The first hop is retryable (the selector failed to parse) → the second hop runs; its
+    // internal error is rethrown as-is, never rewritten into "no node with id hr-x".
     expect(failed.code).toBe("duplicate_id");
     expect(failed.message).toBe("文档里两个元素共用一个 id");
     expect(state.sources).toEqual(["hr-x", '[data-hr-id="hr-x"]']);

@@ -1,4 +1,5 @@
-// 这层管：`loadDocument` 的两个分支——托管带模型 / 非托管只带分档；断言不抛异常。
+// This layer owns `loadDocument`'s two branches — managed carries the model / unmanaged only
+// carries the verdict; asserts no throw.
 
 import { describe, expect, it } from "vitest";
 

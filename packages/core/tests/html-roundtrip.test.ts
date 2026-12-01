@@ -14,7 +14,8 @@ const expectStable = (html: string): void => {
   expect(serializeHtml(second)).toBe(reprinted);
 };
 
-// 12 个我认为最狠的样本：每个都在踩 HTML 解析器的一个"会吃掉/改写东西"的角落。
+// The 12 nastiest samples in my view: each steps on a corner where an HTML parser "eats or
+// rewrites something".
 const NASTY = {
   duplicateAndCase: '<article><div z="1" A="2" z="3" Data-X="y"><p>x</p></div></article>',
   voidsAndSelfClosing: '<article><p>a<br/>b<img src="x"/><hr/><input disabled></p></article>',
@@ -31,7 +32,7 @@ const NASTY = {
   foreignContent: '<article><svg viewBox="0 0 1 1"><path d="M0 0"/></svg></article>',
   metaWithScriptClose: '<article><p>x</p></article><script id="hr-meta">{"x":"</script>"}</script>',
   textareaRaw: "<article><textarea></div>&amp;</textarea></article>",
-  // 真实文档（真实文档骨架 + 真 meta JSON）：往返必须逐字稳定。
+  // A real document (real document skeleton + real meta JSON): the round trip must be verbatim stable.
   realDocument: [
     "<!DOCTYPE html>",
     '<html lang="zh-CN"><head><meta charset="utf-8"><title>hReader</title></head><body><article>',
@@ -43,7 +44,7 @@ const NASTY = {
   ].join(""),
 } as const;
 
-describe("往返不变式 parse(serialize(parse(x)))", () => {
+describe("round-trip invariant parse(serialize(parse(x)))", () => {
   for (const [name, html] of Object.entries(NASTY)) {
     it(`should keep the tree stable for ${name}`, () => {
       expectStable(html);
@@ -52,7 +53,7 @@ describe("往返不变式 parse(serialize(parse(x)))", () => {
   }
 });
 
-describe("往返 · 序列化不接受文档美化", () => {
+describe("round-trip · serialization does not beautify the document", () => {
   it("should not add whitespace or reindent a compact document", () => {
     const html =
       "<!DOCTYPE html><html><head><title>t</title></head><body><article><h1>a</h1><p>b</p></article></body></html>";

@@ -1,4 +1,5 @@
-// 这层管：`hr_read_node` 的外壳边界（禁读目标 + 外壳剔除 + 泄漏面）；不测选择器文法与截断。
+// This layer owns `hr_read_node`'s shell boundary (unreadable targets + shell stripping + leak
+// surface); selector grammar and truncation are not tested here.
 
 import { describe, expect, it } from "vitest";
 
@@ -41,7 +42,7 @@ describe("shell · targets that must never be readable", () => {
   });
 
   it("should refuse the reserved anchor ids by name (never node_not_found)", () => {
-    // 锚点的 id 空间被整体保留：`#hr-meta` 连"找不到"都不许说，直接判禁读。
+    // The anchor's id space is reserved wholesale: `#hr-meta` may not even be answered with "not found" — it is judged unreadable outright.
     expect(codeOf(ARTICLE, "#hr-meta")).toBe("node_not_allowed");
     expect(codeOf(ARTICLE, "#hr-theme")).toBe("node_not_allowed");
     expect(codeOf(ARTICLE, '[data-hr-id="hr-meta"]')).toBe("node_not_allowed");

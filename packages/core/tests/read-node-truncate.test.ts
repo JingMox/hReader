@@ -1,4 +1,6 @@
-// 这层管：`hr_read_node` 的截断语义（可进入判定、最小可行字节、码点边界、可回读）；不测选择器与外壳判定。
+// This layer owns `hr_read_node`'s truncation semantics (readability verdict, minimum viable
+// bytes, code-point boundaries, re-readability); selectors and shell verdicts are not tested
+// here.
 
 import { describe, expect, it } from "vitest";
 
@@ -22,7 +24,7 @@ const codeOf = (html: string, target: string, maxBytes: number): string => {
   return "no-throw";
 };
 
-/** 标签配对栈校验：比 `parseHtml` 不抛更强，能抓到"闭合标签被吃掉"的错。 */
+/** Tag-pairing stack validation: stronger than "parseHtml does not throw" — it catches "a closing tag got eaten". */
 const expectBalanced = (html: string, tag: string): void => {
   const opens = html.split(new RegExp(`<${tag}(?=[\\s>])`, "g")).length - 1;
   const closes = html.split(`</${tag}>`).length - 1;
@@ -101,7 +103,7 @@ describe("truncate · minimum feasible size", () => {
   });
 });
 
-/** 截断后落在目标元素里的那截文本（用标签首尾定位，不依赖解析器）。 */
+/** The slice of text inside the target element after truncation (located by tag head/tail, not relying on the parser). */
 const bodyOf = (html: string): string =>
   html.slice(html.indexOf(">") + 1, html.indexOf("</section>"));
 
@@ -114,7 +116,8 @@ const expectCodepointClean = (html: string, budget: number): void => {
 };
 
 describe("truncate · codepoint boundaries", () => {
-  // 预算扫全区间：只测一个大预算会“恰好落在偶数边界”而放过按 UTF-16 码元切的实现。
+  // The budget sweep covers the whole range: testing only one large budget could "land exactly
+  // on an even boundary" and let a UTF-16-code-unit-cutting implementation slip through.
   const budgetsFrom = (minimum: number): number[] =>
     Array.from({ length: 40 }, (_, index) => minimum + index);
 
@@ -126,7 +129,7 @@ describe("truncate · codepoint boundaries", () => {
     }
   });
 
-  // 只在码点边界停手，NFD 的 `e`+U+0301 会被切出“没带重音的空壳 e”。
+  // Stopping only on code-point boundaries would cut the NFD `e`+U+0301 into a "bare e without the accent".
   // KD-05
   it.fails("should never leave an orphan combining mark for any budget", () => {
     const nfd = "e\u0301".repeat(2_000);
@@ -163,7 +166,7 @@ describe("truncate · multi-codepoint clusters", () => {
     expectBalanced(result.html, "section");
   });
 
-  // 截断只在码点边界停手，ZWJ 家族会被切出"半个家庭"。
+  // Stopping only on code-point boundaries would cut a ZWJ family into "half a family".
   // KD-05
   it.fails("should never cut a ZWJ family apart", () => {
     const result = readIn(`<section data-hr-id="s1">${"👨‍👩‍👧‍👦".repeat(600)}</section>`, "#s1", 2003);
@@ -227,7 +230,7 @@ describe("truncate · atomic leaves", () => {
   });
 
   it("should escape the budget measurement on the serialized form", () => {
-    // 预算 10B：原文能放 10 个 `&`，序列化后每个是 `&amp;`（5B），所以只容得下 2 个。
+    // Budget 10B: the source can hold 10 `&`, but each serializes as `&amp;` (5B), so only 2 fit.
     const result = readIn(`<section data-hr-id="s1">${"&".repeat(100)}</section>`, "#s1", 45);
 
     expect(result.html).toBe('<section data-hr-id="s1">&amp;&amp;</section>');
@@ -275,7 +278,7 @@ describe("truncate · diagnostics", () => {
 });
 
 describe("truncate · a non-empty prefix is still a partial read", () => {
-  // 实现删掉了 `truncate.ts` 里“前缀放不下就 none”的死臂；这条把新暴露的 `"partial"` 路径锁住。
+  // The implementation deleted `truncate.ts`'s dead arm "prefix does not fit → none"; this case locks the newly exposed `"partial"` path.
   it("should keep the open tag plus a non-empty text prefix instead of collapsing to a shell", () => {
     const html = `<section data-hr-id="s1">${"文".repeat(8)}</section>`;
     const minimal = 35;
