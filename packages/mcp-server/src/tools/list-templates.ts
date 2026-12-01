@@ -18,7 +18,7 @@ export const listTemplatesCall = (): Promise<CallToolResult> =>
       diagnostics: list.diagnostics.map((diagnostic) => ({
         id: diagnostic.id,
         source: diagnostic.source,
-        message: substituteErrorPaths(diagnostic.message, diagnostic.paths ?? [], pathDisplayOf),
+        message: substituteErrorPaths(diagnostic.message, diagnostic.paths, pathDisplayOf),
       })),
     });
   });

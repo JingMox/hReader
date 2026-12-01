@@ -65,7 +65,7 @@ export interface StyleDiagnostic {
   readonly reason: string;
   /** Same contract as `HrError.paths`: declarations for any path `reason` embeds — non-enumerable at
    * runtime so JSON surfaces never see it; the presentation boundary substitutes them on display. */
-  readonly paths?: readonly ErrorPath[] | undefined;
+  readonly paths: readonly ErrorPath[];
 }
 
 export type StyleSource = "explicit" | "project" | "user" | "builtin";

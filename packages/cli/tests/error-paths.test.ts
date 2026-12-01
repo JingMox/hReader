@@ -395,6 +395,19 @@ describe("hr template diagnostics · discovered dirs follow the same rule", () =
     assertNoHostPaths(all(), [w, ...roots(dir)]);
   });
 
+  it("should substitute the diagnostics message in --json output too", async () => {
+    const w = ws();
+    mkdirSync(join(w, ".hreader", "templates", "broken-j"), { recursive: true });
+    const { io, out, all } = ioAt(w);
+    const code = await run(["template", "list", "--json"], io);
+
+    expect(code).toBe(0);
+    expect(out()).toContain("broken-j");
+    expect(out()).toContain(".hreader/templates/broken-j");
+    expect(all()).not.toContain(w);
+    assertNoHostPaths(all(), [w, ...roots(dir)]);
+  });
+
   it("should hide a user-tier broken template dir (a discovered path, never typed)", async () => {
     const w = ws();
     const home = join(dir, "..", "hr-fake-home");

@@ -223,13 +223,11 @@ export const listTemplates = async (
           id: name,
           source: tier.source,
           message: candidate.error.message,
+          paths: errorPathsOf(candidate.error),
         };
         // The error's path declarations ride along so the boundary can substitute them — non-enumerable,
         // same contract as `HrError.paths` (JSON.stringify and `{...spread}` never see it).
-        Object.defineProperty(diagnostic, "paths", {
-          value: errorPathsOf(candidate.error),
-          enumerable: false,
-        });
+        Object.defineProperty(diagnostic, "paths", { enumerable: false });
         diagnostics.push(diagnostic);
       }
     }

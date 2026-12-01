@@ -70,7 +70,7 @@ export interface TemplateDiagnostic {
   /** Same contract as `HrError.paths`: the embedded-path declarations carried from the `invalid_template`
    * this diagnostic flattened — non-enumerable at runtime, so JSON surfaces never see it; the presentation
    * boundary substitutes them on display. */
-  readonly paths?: readonly ErrorPath[] | undefined;
+  readonly paths: readonly ErrorPath[];
 }
 
 export interface TemplateList {

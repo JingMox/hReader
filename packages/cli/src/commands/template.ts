@@ -7,7 +7,6 @@ import {
   createFromTemplate,
   listTemplates,
   nodeTemplateDeps,
-  PATH_HIDDEN,
   readTemplate,
   saveTemplate,
   substituteErrorPaths,
@@ -38,25 +37,27 @@ export interface TemplateListInput {
   readonly json: boolean;
   /** stderr route for per-template diagnostics (broken/shadowed entries never sink the list). */
   readonly warn: (message: string) => void;
-  /** Display rule for paths embedded in diagnostics; unwired = every embedded path hides. */
-  readonly display?: ((resolved: string) => string) | undefined;
+  /** Display rule for paths embedded in diagnostics (typed-echo closure from the dispatch layer). */
+  readonly display: (resolved: string) => string;
 }
 
 export const templateListCommand = async (input: TemplateListInput): Promise<string> => {
   const result = await listTemplates({ workspace: input.workspace }, depsOf(input.home));
-  const display = input.display ?? (() => PATH_HIDDEN);
+  // `message` embeds the raw absolute dir — substitute at both boundaries (warn channel + --json).
   for (const diagnostic of result.diagnostics) {
     input.warn(
       term(
-        `${substituteErrorPaths(
-          `warning: ${diagnostic.source} 层模板 ${diagnostic.id} 已跳过 — ${diagnostic.message}`,
-          diagnostic.paths ?? [],
-          display,
+        `warning: ${diagnostic.source} 层模板 ${diagnostic.id} 已跳过 — ${substituteErrorPaths(
+          diagnostic.message,
+          diagnostic.paths,
+          input.display,
         )}\n`,
       ),
     );
   }
-  return input.json ? jsonOk(dataTemplateList(result)) : humanTemplateList(result.templates);
+  return input.json
+    ? jsonOk(dataTemplateList(result, input.display))
+    : humanTemplateList(result.templates);
 };
 
 export interface TemplateShowInput {

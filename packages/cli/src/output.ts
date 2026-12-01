@@ -4,7 +4,7 @@
 import { relative, sep } from "node:path";
 
 import type { PrintHtmlResult } from "@hreader/renderer-html";
-import { BLOCKS_OUTLINE_LIMIT, cutAtCodePoint } from "@hreader/core";
+import { BLOCKS_OUTLINE_LIMIT, cutAtCodePoint, substituteErrorPaths } from "@hreader/core";
 import type {
   ApplyStyleResult,
   DaemonInfo,
@@ -531,16 +531,25 @@ const templateSummaryJson = (summary: TemplateSummary): string =>
     source: summary.source,
   });
 
-const templateDiagnosticJson = (diagnostic: TemplateDiagnostic): string =>
+const templateDiagnosticJson = (
+  diagnostic: TemplateDiagnostic,
+  display: (resolved: string) => string,
+): string =>
   JSON.stringify({
     id: diagnostic.id,
     source: diagnostic.source,
-    message: diagnostic.message,
+    // `message` embeds the raw absolute dir — substitute at this boundary like the warn channel does.
+    message: substituteErrorPaths(diagnostic.message, diagnostic.paths, display),
   });
 
-export const dataTemplateList = (list: TemplateList): string =>
+export const dataTemplateList = (
+  list: TemplateList,
+  display: (resolved: string) => string,
+): string =>
   `{"templates":[${list.templates.map(templateSummaryJson).join(",")}],` +
-  `"diagnostics":[${list.diagnostics.map(templateDiagnosticJson).join(",")}]}`;
+  `"diagnostics":[${list.diagnostics
+    .map((diagnostic) => templateDiagnosticJson(diagnostic, display))
+    .join(",")}]}`;
 
 /** Long free-text cells (name/tags) are capped so one row stays one line in the human table. */
 const TABLE_CELL_LIMIT = 40;

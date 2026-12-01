@@ -128,13 +128,14 @@ const collectFrom = async (path: string, deps: StyleDeps, state: DiscoveryState)
     if (text === undefined) return;
     state.styles.push(parseStyleText(text, path));
   } catch (error: unknown) {
-    const diagnostic: StyleDiagnostic = { path, reason: messageOf(error) };
+    const diagnostic: StyleDiagnostic = {
+      path,
+      reason: messageOf(error),
+      paths: errorPathsOf(error),
+    };
     // `reason` may embed `path`; the error's declarations ride along (non-enumerable) so a presentation
     // boundary can substitute them — same contract as `HrError.paths` / `TemplateDiagnostic.paths`.
-    Object.defineProperty(diagnostic, "paths", {
-      value: errorPathsOf(error),
-      enumerable: false,
-    });
+    Object.defineProperty(diagnostic, "paths", { enumerable: false });
     state.diagnostics.push(diagnostic);
   }
 };
