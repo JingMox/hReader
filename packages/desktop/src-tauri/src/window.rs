@@ -274,10 +274,22 @@ pub fn run(target: LaunchTarget) -> i32 {
             let focus_win = window.clone();
             let focus_shared = Arc::clone(&setup_shared);
             window.on_window_event(move |event| {
-                if let tauri::WindowEvent::Focused(true) = event {
-                    if let Ok(guard) = focus_shared.lock() {
-                        let _ = focus_win.eval(workbench::sync_payload_js(&guard.context()));
+                match event {
+                    tauri::WindowEvent::Focused(true) => {
+                        if let Ok(guard) = focus_shared.lock() {
+                            let _ = focus_win.eval(workbench::sync_payload_js(&guard.context()));
+                        }
                     }
+                    // Fullscreen always resizes the window (menu toggle, accelerator, or the
+                    // OS green button): re-reading is_fullscreen here keeps the menu label
+                    // truthful no matter which path flipped it.
+                    tauri::WindowEvent::Resized(_) => {
+                        refresh_fullscreen_menu(
+                            focus_win.app_handle(),
+                            focus_win.is_fullscreen().unwrap_or(false),
+                        );
+                    }
+                    _ => {}
                 }
             });
 
@@ -524,7 +536,7 @@ fn build_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         .item(&item(
             app,
             "toggle-native-fullscreen",
-            "进入全屏",
+            fullscreen_menu_label(false),
             Some(NATIVE_FULLSCREEN_ACCEL),
         )?)
         .separator()
@@ -572,6 +584,29 @@ const NATIVE_FULLSCREEN_ACCEL: &str = "Ctrl+CmdOrCtrl+F";
 #[cfg(not(target_os = "macos"))]
 const NATIVE_FULLSCREEN_ACCEL: &str = "F11";
 
+/// The fullscreen menu item's label: it reads "退出全屏" while the window is fullscreen
+/// and "进入全屏" otherwise — the two states of the same toggle.
+fn fullscreen_menu_label(fullscreen: bool) -> &'static str {
+    if fullscreen {
+        "退出全屏"
+    } else {
+        "进入全屏"
+    }
+}
+
+/// Syncs the fullscreen menu label with the window's real state: every path that can flip
+/// fullscreen (this menu item and its accelerator, the OS green button) must land here.
+fn refresh_fullscreen_menu(app: &tauri::AppHandle, fullscreen: bool) {
+    let Some(menu) = app.menu() else {
+        return;
+    };
+    let Some(tauri::menu::MenuItemKind::MenuItem(item)) = menu.get("toggle-native-fullscreen")
+    else {
+        return;
+    };
+    let _ = item.set_text(fullscreen_menu_label(fullscreen));
+}
+
 fn handle_menu_event(app: &tauri::AppHandle, shared: &SharedState, id: &str) {
     let Some(win) = app.get_webview_window("main") else {
         return;
@@ -580,6 +615,9 @@ fn handle_menu_event(app: &tauri::AppHandle, shared: &SharedState, id: &str) {
         "toggle-native-fullscreen" => {
             let next = !win.is_fullscreen().unwrap_or(false);
             let _ = win.set_fullscreen(next);
+            // The label re-reads the real state — async platforms (macOS) still report the
+            // old value here, and the Resized event below lands the final one.
+            refresh_fullscreen_menu(app, win.is_fullscreen().unwrap_or(false));
         }
         "pick-file" => pick_file_async(app.clone(), Arc::clone(shared)),
         "pick-folder" => pick_folder_async(app.clone(), Arc::clone(shared)),
