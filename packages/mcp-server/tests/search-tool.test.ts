@@ -7,9 +7,10 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { serializeSidecarFile } from "@hreader/core";
+import { SEARCH_LIMITS, serializeSidecarFile } from "@hreader/core";
 
 import {
+  codeOf,
   isErrorResultOf,
   isRecord,
   leaveWorkspace,
@@ -59,6 +60,21 @@ const seedSidecar = async (file: string, note: string): Promise<void> => {
         replies: [],
       },
     ]),
+    "utf8",
+  );
+};
+
+/** A sidecar whose every record is missing `id` — `parseSidecarFile` emits exactly one diagnostic per record, so `bad` controls the diagnostic count precisely. */
+const seedDirtSidecar = async (file: string, bad: number): Promise<void> => {
+  const dir = join(workspace, ".hreader", "annotations");
+  await mkdir(dir, { recursive: true });
+  await writeFile(
+    join(dir, `${createHash("sha1").update(file).digest("hex")}.json`),
+    JSON.stringify({
+      version: 1,
+      path: file,
+      annotations: Array.from({ length: bad }, (_u, index) => ({ note: `坏 ${String(index)}` })),
+    }),
     "utf8",
   );
 };
@@ -125,6 +141,38 @@ describe("hr_search", () => {
     }
   });
 
+  it("should bound the query in code points — 200 astral chars pass, 201 reject", async () => {
+    const client = await clientOf();
+    // An astral character is one code point but two UTF-16 code units: a
+    // `.length` check would read 200 of them as 400 and wrongly reject the cap.
+    const at = await client.callTool({
+      name: "hr_search",
+      arguments: { query: "🙂".repeat(SEARCH_LIMITS.queryChars) },
+    });
+    expect(isErrorResultOf(at)).toBe(false);
+    const over = await client.callTool({
+      name: "hr_search",
+      arguments: { query: "🙂".repeat(SEARCH_LIMITS.queryChars + 1) },
+    });
+    expect(isErrorResultOf(over)).toBe(true);
+    // The wire schema must reject before core — core's own guard answers
+    // `invalid_request` with different wording, so this pins the zod layer.
+    expect(textOf(over)).toContain(`查询词最多 ${String(SEARCH_LIMITS.queryChars)} 个码点`);
+  });
+
+  it.each([
+    [SEARCH_LIMITS.diagnostics - 1, SEARCH_LIMITS.diagnostics - 1],
+    [SEARCH_LIMITS.diagnostics, SEARCH_LIMITS.diagnostics],
+    [SEARCH_LIMITS.diagnostics + 1, SEARCH_LIMITS.diagnostics],
+  ])("should cap wire diagnostics — %i bad records yield %i lines", async (bad, expected) => {
+    await writeFile(join(workspace, "a.html"), DOC("t", "正文"), "utf8");
+    await seedDirtSidecar("a.html", bad);
+    const client = await clientOf();
+    const result = await client.callTool({ name: "hr_search", arguments: { query: "正文" } });
+    const diagnostics = payloadOf(result)["diagnostics"];
+    expect(Array.isArray(diagnostics) ? diagnostics.length : -1).toBe(expected);
+  });
+
   it("should fold a core failure into an error result", async () => {
     const client = await clientOf();
     // Deleting the cwd makes `searchLibrary`'s realpath fail — the tool must answer an
@@ -132,6 +180,8 @@ describe("hr_search", () => {
     await rm(workspace, { recursive: true, force: true });
     const result = await client.callTool({ name: "hr_search", arguments: { query: "摩托" } });
     expect(isErrorResultOf(result)).toBe(true);
+    // The folded core error, not a swallowed-rejection TypeError → internal.
+    expect(codeOf(result)).toBe("not_a_file");
   });
 
   it("should report a clean answer for an empty workspace", async () => {

@@ -3,7 +3,7 @@
 // Failure is a value (`orphaned` / `anchor_lost` / `ambiguous`), never a throw and never a delete.
 
 import type { HtmlElementNode, HtmlNode } from "../html/constants";
-import { HR_ID_ATTRIBUTE } from "../html/constants";
+import { ARTICLE_TAG, HR_ID_ATTRIBUTE } from "../html/constants";
 import { parseHtml } from "../html/parse";
 import { drainStack } from "../html/stack";
 import { attributeOf } from "../model/attrs";
@@ -289,6 +289,14 @@ const relocate = (view: DocView, annotation: SidecarAnnotation): RelocateResult 
  * this document's bytes — model ids for managed docs, `data-hr-id` scan for the rest,
  * then the selector path, then the body text. `body` is always implied by the parser;
  * an empty document's fallback text is the empty string.
+ *
+ * Text domain: matching reads `body.text` — the raw concatenation of text nodes
+ * under `<body>` (no whitespace normalization, script/style/template/noscript
+ * subtrees skipped). The old lost view (`lostOf` in server/annotation-replies.ts)
+ * matches against the model's whitespace-normalized `node.text` instead: the same
+ * `exact` can relocate here and read lost there (or the reverse) whenever the
+ * recorded spacing differs from the source's. The divergence is documented, not
+ * unified.
  */
 export const docRelocatorOf = (
   html: string,
@@ -300,7 +308,13 @@ export const docRelocatorOf = (
   const parsed = parseHtml(html, { scriptingEnabled: true });
   const managed = classifyDocument(parsed).cls === "managed";
   const model = managed ? toDocumentModel(parsed) : undefined;
-  const elements = elementsOf(parsed.root);
+  const all = elementsOf(parsed.root);
+  // For a managed document the model's id set is the addressable set — and the
+  // model covers only the <article> subtree, so the attribute scan must read
+  // the same subtree: a stray data-hr-id repeating a model id outside the
+  // article must not add a region the node level can hit on.
+  const article = managed ? all.find((element) => element.tag === ARTICLE_TAG) : undefined;
+  const elements = article === undefined ? all : elementsOf(article);
   const view: DocView = {
     root: parsed.root,
     elements,

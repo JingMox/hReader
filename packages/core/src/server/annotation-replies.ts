@@ -18,7 +18,16 @@ import { revisionOf } from "./revision";
 const bytesOf = (ctx: HandlerContext, target: ResolvedTarget): Promise<Uint8Array> =>
   ctx.deps.fs.readFile(target.realPath);
 
-/** Anchor resolution's "document side": failure is a value, not an exception — judged **by the annotation's own block**. */
+/**
+ * Anchor resolution's "document side": failure is a value, not an exception — judged **by the annotation's own block**.
+ *
+ * Text domain: this view matches `anchor.exact` against the model's `node.text`
+ * — whitespace-normalized (`\s+` collapsed to one space) at derive time — while
+ * the sidecar relocator (`docRelocatorOf`) matches the raw concatenated body
+ * text. The same anchor can therefore be lost here and relocatable there (or
+ * the reverse) whenever the recorded spacing differs from the source's. The
+ * divergence is documented, not unified.
+ */
 const lostOf = (model: DocumentModel, annotations: readonly Annotation[]): readonly string[] => {
   const nodes = flattenOf(model);
   const ids = nodes.map((node) => node.id);

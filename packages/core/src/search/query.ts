@@ -59,8 +59,9 @@ export interface LibrarySearchResult {
   /** All hits the query produced, before `limit` cut the visible list down. */
   readonly total: number;
   /**
-   * How the terms combined: `"and"` when the intersection answered, `"or"` when it came
-   * back empty and the union produced the list (single-term queries always read `"and"`).
+   * Which MiniSearch pass produced `results`/`total`: `"and"` when the AND-combined
+   * query returned at least one hit, `"or"` when it came back empty and the default
+   * OR-combined query ran instead — including when that pass also came back empty.
    */
   readonly combine: "and" | "or";
   /** The index is a bounded prefix of the library (doc cap or dropped diagnostics). */

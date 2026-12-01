@@ -53,33 +53,44 @@ const resolveOf = (document: PDFDocument, value: PDFObject | undefined): PDFObje
  * descends into nested dicts and arrays (depth-bounded, cycle-guarded), so an
  * attacker cannot hide an unvetted object behind /AA, /Next, an appearance
  * entry, or any key the keep-verdict never reads — anything unresolvable is a
- * hard failure, not a quiet keep.
+ * hard failure, not a quiet keep. A reference may itself name a reference: the
+ * chain is followed hop by hop, and a chain that folds back onto its own links
+ * is an object no hop can ever reach — a hard failure, not a stack overflow.
  */
 const assertResolvableOf = (document: PDFDocument, dict: PDFDict): void => {
   const seen = new Set<PDFObject>();
   const visit = (value: PDFObject, depth: number): void => {
-    if (value instanceof PDFRef) {
-      const resolved = document.context.lookup(value);
+    let current: PDFObject = value;
+    // The hop set is per walk entry: the same reference shared under two keys is
+    // legal and resolves twice, but a link revisited inside its own chain is a
+    // cycle — that reference can never produce a vettable object.
+    const chain = new Set<PDFObject>();
+    while (current instanceof PDFRef) {
+      if (chain.has(current)) {
+        // Stryker disable next-line StringLiteral: the diagnostic text is not part of the contract — the same throw becomes the same render_empty.
+        throw new Error(`cyclic reference ${current.toString()} inside an annotation`);
+      }
+      chain.add(current);
+      const resolved = document.context.lookup(current);
       if (resolved === undefined) {
         // Stryker disable next-line StringLiteral: the diagnostic text is not part of the contract — the same throw becomes the same render_empty.
-        throw new Error(`unresolvable object ${value.toString()} inside an annotation`);
+        throw new Error(`unresolvable object ${current.toString()} inside an annotation`);
       }
-      visit(resolved, depth);
-      return;
+      current = resolved;
     }
     if (depth <= 0) return;
-    // Stryker disable next-line ConditionalExpression: the seen check is only a cycle short-circuit — without it the depth bound still terminates the walk and re-entered containers re-resolve the same references to identical verdicts.
-    if (seen.has(value)) return;
-    if (value instanceof PDFDict) {
+    // Stryker disable next-line ConditionalExpression: the disable has to name both arms of one line. `false` removes the visit-once short-circuit — the depth bound still terminates the walk and re-entered containers re-resolve the same references to identical verdicts, so the arm is equivalent. `true` never descends into a container — the dangling-reference tests kill it — but a next-line mutator list cannot split the two arms of one expression.
+    if (seen.has(current)) return;
+    if (current instanceof PDFDict) {
       // Stryker disable next-line CallExpression: the seen set only short-circuits cycles — the depth bound alone still terminates the walk and every reference is still resolved-or-thrown.
-      seen.add(value);
-      for (const [, entry] of value.entries()) visit(entry, depth - 1);
+      seen.add(current);
+      for (const [, entry] of current.entries()) visit(entry, depth - 1);
       return;
     }
-    if (value instanceof PDFArray) {
+    if (current instanceof PDFArray) {
       // Stryker disable next-line CallExpression: the seen set only short-circuits cycles — the depth bound alone still terminates the walk and every reference is still resolved-or-thrown.
-      seen.add(value);
-      for (const entry of value.asArray()) visit(entry, depth - 1);
+      seen.add(current);
+      for (const entry of current.asArray()) visit(entry, depth - 1);
     }
   };
   for (const [, entry] of dict.entries()) visit(entry, RESOLVABLE_DEPTH);
@@ -139,7 +150,10 @@ const keepsUriOf = (text: string): boolean => {
     return false;
   }
   if (!KEEP_SCHEMES.has(url.protocol)) return false;
-  return url.hostname.toLowerCase() !== EXPORT_HOST;
+  // A single trailing dot is the same host's FQDN spelling — the URL parser
+  // keeps it verbatim, so the export-host check must fold it back.
+  const host = url.hostname.toLowerCase();
+  return host !== EXPORT_HOST && host !== `${EXPORT_HOST}.`;
 };
 
 /**
@@ -194,10 +208,10 @@ export const sanitizePdfLinks = async (bytes: Uint8Array): Promise<Uint8Array> =
         }
         kept.push(entry);
       }
-      // Stryker disable next-line ConditionalExpression: an always-true rewrite of /Annots with identical contents still only reaches save() when a drop occurred — the returned bytes are unchanged.
-      if (kept.length !== annots.size()) {
-        page.node.set(ANNOTS, document.context.obj(kept));
-      }
+      // Pages whose /Annots is rewritten to identical contents are harmless:
+      // the kept array holds the same entries, and with zero drops the original
+      // bytes are returned before save() anyway — so no length check is needed.
+      page.node.set(ANNOTS, document.context.obj(kept));
     }
     if (removed === 0) return bytes;
     return await document.save();

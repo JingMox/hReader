@@ -67,6 +67,8 @@ describe("parseSelectorPath · grammar", () => {
         { tag: "x1", nth: 1 },
       ],
     ],
+    ["p:nth-of-type(1)", [{ tag: "p", nth: 1 }]],
+    ["p:nth-of-type(9999)", [{ tag: "p", nth: SELECTOR_LIMITS.nth }]],
   ])("should parse %s into steps", (input, steps) => {
     expect(parseSelectorPath(input)).toEqual(steps);
   });
@@ -81,6 +83,10 @@ describe("parseSelectorPath · grammar", () => {
     ["an unknown pseudo", "p:first-child"],
     ["nth of zero", "p:nth-of-type(0)"],
     ["nth above the bound", `p:nth-of-type(${String(SELECTOR_LIMITS.nth + 1)})`],
+    ["a negative nth", "p:nth-of-type(-1)"],
+    ["a non-digit nth", "p:nth-of-type(NaN)"],
+    ["junk inside the index", "p:nth-of-type(1x)"],
+    ["a space inside the index", "p:nth-of-type( 2)"],
     ["nth without digits", "p:nth-of-type()"],
     ["unclosed pseudo", "p:nth-of-type(1"],
     ["over-length", `p:nth-of-type(${"9".repeat(SELECTOR_LIMITS.chars)})`],
@@ -282,6 +288,29 @@ describe("docRelocatorOf · nodeId relocation by document class", () => {
     expect(missing).toEqual({ ok: true, start: 0, end: 6, via: "body" });
   });
 
+  it("should not find a nodeId on an element outside the managed article", () => {
+    // The model's id set is the addressable set — hr-b inside <article> resolves,
+    // but a second element carrying the same data-hr-id outside <article> must
+    // not contribute a region: the node level misses it and the body level reads
+    // the same quote at the same offsets.
+    const relocate = docRelocatorOf(
+      '<html><body><div data-hr-id="hr-b">外头文本</div>' +
+        '<article data-hr-id="hr-a"><p data-hr-id="hr-b">正文一</p></article></body></html>',
+    );
+
+    expect(
+      relocate(
+        note({ nodeId: "hr-b", anchor: { exact: "外头文本", prefix: "", suffix: "", start: 0 } }),
+      ),
+    ).toEqual({ ok: true, start: 0, end: 4, via: "body" });
+    // Control: the same id inside the article still resolves at the node level.
+    expect(
+      relocate(
+        note({ nodeId: "hr-b", anchor: { exact: "正文一", prefix: "", suffix: "", start: 0 } }),
+      ),
+    ).toEqual({ ok: true, start: 4, end: 7, via: "node" });
+  });
+
   it("should resolve a nodeId on a foreign document through the attribute scan", () => {
     const relocate = docRelocatorOf('<div data-hr-id="a1">外部文本</div>');
     const result = relocate(
@@ -309,6 +338,27 @@ describe("docRelocatorOf · nodeId relocation by document class", () => {
     const relocate = docRelocatorOf(MANAGED);
 
     expect(relocate(note())).toEqual({ ok: false, reason: "orphaned", via: "none" });
+  });
+
+  it("should match anchors against the raw body text, not normalized model text", () => {
+    // The two annotation views read different text domains: the old lost view
+    // (lostOf → resolveAnchor, server/annotation-replies.ts) matches against the
+    // model's node.text — whitespace-normalized at derive time — while this
+    // relocator matches the raw concatenated body text. A normalized-space
+    // anchor therefore misses the raw run verbatim.
+    const relocate = docRelocatorOf(
+      '<html><body><article data-hr-id="hr-a"><p data-hr-id="hr-b">甲  乙</p></article></body></html>',
+    );
+    expect(
+      relocate(
+        note({ nodeId: "hr-b", anchor: { exact: "甲  乙", prefix: "", suffix: "", start: 0 } }),
+      ),
+    ).toEqual({ ok: true, start: 0, end: 4, via: "node" });
+    expect(
+      relocate(
+        note({ nodeId: "hr-b", anchor: { exact: "甲 乙", prefix: "", suffix: "", start: 0 } }),
+      ),
+    ).toEqual({ ok: false, reason: "anchor_lost", via: "body" });
   });
 });
 
