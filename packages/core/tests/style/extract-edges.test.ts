@@ -1,4 +1,5 @@
-// 这层管：统计层的边角（空分位、HTML 语料、空词表、非空 examples）；口径本身见 extract-stats。
+// This layer: edges of the stats layer (empty percentile, HTML corpus, empty word lists,
+// non-empty examples); the rules themselves live in extract-stats.
 
 import { describe, expect, it } from "vitest";
 
@@ -26,7 +27,7 @@ const INPUT: ExtractStyleInput = {
 
 const SPEC = styleSpecOf(INPUT, STATS, [], []);
 
-describe("percentileOf · 边界", () => {
+describe("percentileOf · boundaries", () => {
   it("should return 0 for an empty sample instead of NaN", () => {
     expect(percentileOf([], 0.75)).toBe(0);
   });
@@ -36,7 +37,7 @@ describe("percentileOf · 边界", () => {
   });
 });
 
-describe("markdownParagraphsOf · front matter 边界", () => {
+describe("markdownParagraphsOf · front matter boundaries", () => {
   it("should return nothing for empty text", () => {
     expect(markdownParagraphsOf("")).toEqual([]);
     expect(markdownParagraphsOf("  \n\n")).toEqual([]);
@@ -47,7 +48,7 @@ describe("markdownParagraphsOf · front matter 边界", () => {
   });
 });
 
-describe("paragraphTextsOf · HTML 语料", () => {
+describe("paragraphTextsOf · HTML corpus", () => {
   it("should take block-level paragraph text and skip empty ones", () => {
     const paragraphs = paragraphTextsOf([
       {
@@ -60,9 +61,10 @@ describe("paragraphTextsOf · HTML 语料", () => {
   });
 });
 
-describe("paragraphTextsOf · 浏览器另存页", () => {
+describe("paragraphTextsOf · browser-saved pages", () => {
   it("should read a browser-saved page that has no article at all", () => {
-    // 浏览器"另存为"的形态：有 html/body/标题/正文，零 data-hr-id、零 <article>。
+    // The shape of a browser "save as" page: html/body/title/body text, zero data-hr-id,
+    // zero <article>.
     const saved = [
       "<!doctype html>",
       '<html lang="zh"><head><meta charset="utf-8"><title>一篇博客</title></head>',
@@ -88,7 +90,7 @@ describe("paragraphTextsOf · 浏览器另存页", () => {
   });
 });
 
-describe("paragraphTextsOf · 语料顺序", () => {
+describe("paragraphTextsOf · corpus order", () => {
   it("should keep markdown and html corpora in argv order", () => {
     const paragraphs = paragraphTextsOf([
       { format: "markdown", text: "一。" },
@@ -99,7 +101,7 @@ describe("paragraphTextsOf · 语料顺序", () => {
   });
 });
 
-describe("styleSpecOf · 空词表", () => {
+describe("styleSpecOf · empty word lists", () => {
   it("should omit the 常用词 clause when nothing was recommended", () => {
     expect(SPEC.language.persona).toBe("以 20 字左右的句子写作，每段不超过 3 句。");
   });
@@ -116,7 +118,7 @@ describe("styleSpecOf · 空词表", () => {
   });
 });
 
-describe("styleYamlOf · 空列表与非空 examples", () => {
+describe("styleYamlOf · empty lists and non-empty examples", () => {
   it("should write [] for empty vocabulary lists instead of a bare key", () => {
     const spec: StyleSpec = {
       ...SPEC,
@@ -152,7 +154,7 @@ describe("styleYamlOf · 空列表与非空 examples", () => {
   });
 });
 
-describe("styleYamlOf · 需要转义的标量", () => {
+describe("styleYamlOf · scalars needing escapes", () => {
   const TRICKY = [
     '带"引号',
     "反斜杠\\",

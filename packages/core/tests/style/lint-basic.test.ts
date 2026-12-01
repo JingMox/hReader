@@ -1,4 +1,5 @@
-// 这层管：`lintByStyle` 的命中形状与文档序（偏移语义另见 lint-offset，限流另见 lint-limit）。
+// This layer: `lintByStyle`'s hit shape and document order (offset semantics see lint-offset,
+// throttling see lint-limit).
 
 import { describe, expect, it } from "vitest";
 
@@ -16,7 +17,7 @@ const node = (
   children: readonly DocumentModel[] = [],
 ): DocumentModel => ({ id, tag: "p", text, children });
 
-describe("lintByStyle · 命中形状", () => {
+describe("lintByStyle · hit shape", () => {
   it("should report path, word, excerpt and offset for a single hit", () => {
     const report = lintByStyle([node("n1", "我们要赋能业务")], VOCAB(["赋能"]));
 
@@ -53,7 +54,7 @@ describe("lintByStyle · 命中形状", () => {
   });
 });
 
-describe("lintByStyle · 文档序与极端形状", () => {
+describe("lintByStyle · document order and extreme shapes", () => {
   it("should walk children before the sibling that follows them (document order)", () => {
     const tree = [
       node("a", "顶层", [node("a1", "子块一赋能"), node("a2", "子块二")]),
@@ -78,7 +79,7 @@ describe("lintByStyle · 文档序与极端形状", () => {
   });
 });
 
-describe("lintByStyle · 摘录窗口", () => {
+describe("lintByStyle · excerpt window", () => {
   it("should not prepend an ellipsis when the hit starts near the block start", () => {
     const hit = lintByStyle([node("n1", "禁用后面还有很多很多文字")], VOCAB(["禁用"])).hits[0];
 

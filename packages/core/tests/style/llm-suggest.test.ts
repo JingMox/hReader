@@ -1,4 +1,5 @@
-// 这层管：模型响应 → `Suggestions` 的逐字段丢弃（坏 JSON、类型错、超长、原型污染）；合并在 llm-merge。
+// This layer: model response → `Suggestions`, per-field dropping (bad JSON, wrong types,
+// over-length, prototype pollution); merging lives in llm-merge.
 
 import { describe, expect, it } from "vitest";
 
@@ -21,7 +22,7 @@ const VALID = {
   forbidden: ["众所周知"],
 };
 
-describe("suggestionsOf · 假 port 回放", () => {
+describe("suggestionsOf · fake-port replay", () => {
   it("should read a response produced by an LlmPort implementation", async () => {
     const port: LlmPort = { complete: () => Promise.resolve(responseOf(contentOf(VALID))) };
     const raw = await port.complete("prompt");
@@ -33,7 +34,7 @@ describe("suggestionsOf · 假 port 回放", () => {
   });
 });
 
-describe("suggestionsOf · 正常响应", () => {
+describe("suggestionsOf · well-formed response", () => {
   it("should take every owned field as given", () => {
     const { suggestions, dropped } = suggestionsOf(responseOf(contentOf(VALID)));
 
@@ -65,7 +66,7 @@ describe("suggestionsOf · 正常响应", () => {
   });
 });
 
-describe("suggestionsOf · 坏响应不抛", () => {
+describe("suggestionsOf · bad responses do not throw", () => {
   it("should return empty suggestions for anything that is not a JSON body", () => {
     for (const raw of [
       "not json at all",
@@ -96,7 +97,7 @@ describe("suggestionsOf · 坏响应不抛", () => {
   });
 });
 
-describe("suggestionsOf · 整字段类型错", () => {
+describe("suggestionsOf · whole-field wrong types", () => {
   it("should drop fields of the wrong type one by one", () => {
     const { suggestions, dropped } = suggestionsOf(
       responseOf(
@@ -115,20 +116,21 @@ describe("suggestionsOf · 整字段类型错", () => {
   });
 });
 
-describe("suggestionsOf · 原型污染", () => {
+describe("suggestionsOf · prototype pollution", () => {
   it("should never let a __proto__ key reach Suggestions or Object.prototype", () => {
     const raw = responseOf('{"persona":"冷峻。","__proto__":{"polluted":true}}');
     const { suggestions, dropped } = suggestionsOf(raw);
 
     expect(Reflect.get(Object.prototype, "polluted")).toBeUndefined();
-    // `in` 会穿原型链：内部若用 `Object.assign`/展开把 `__proto__` 拷进来，这条会红。
+    // `in` walks the prototype chain: if the implementation copied `__proto__` in via
+    // `Object.assign`/spread, this test would go red.
     expect("polluted" in suggestions).toBe(false);
     expect(suggestions.persona).toBe("冷峻。");
     expect(dropped).toEqual([{ field: "__proto__", reason: "not_owned" }]);
   });
 });
 
-describe("suggestionsOf · 逐字段失败臂", () => {
+describe("suggestionsOf · per-field failure arms", () => {
   it("should drop a non-string persona and report the field", () => {
     expect(suggestionsOf(responseOf(contentOf({ persona: 5 }))).dropped).toEqual([
       { field: "persona", reason: "wrong_type" },
@@ -139,7 +141,7 @@ describe("suggestionsOf · 逐字段失败臂", () => {
   });
 });
 
-describe("suggestionsOf · 规则列表", () => {
+describe("suggestionsOf · rule lists", () => {
   it("should drop only the offending item of a rules list", () => {
     const { suggestions, dropped } = suggestionsOf(
       responseOf(contentOf({ narrative_rules: ["先结论", 7, "避免排比"] })),
@@ -159,7 +161,7 @@ describe("suggestionsOf · 规则列表", () => {
   });
 });
 
-describe("suggestionsOf · 例子", () => {
+describe("suggestionsOf · examples", () => {
   it("should drop an example whose side is blank", () => {
     const { suggestions, dropped } = suggestionsOf(
       responseOf(contentOf({ examples: [{ bad: "   ", good: "好" }] })),
@@ -191,7 +193,7 @@ describe("suggestionsOf · 例子", () => {
   });
 });
 
-describe("suggestionsOf · examples 边界：2 收 / 3 丢", () => {
+describe("suggestionsOf · examples boundary: 2 kept / 3 dropped", () => {
   it("should keep exactly two example pairs without complaint", () => {
     const pair = (index: number) => ({ bad: `坏${String(index)}`, good: `好${String(index)}` });
     const { suggestions, dropped } = suggestionsOf(
@@ -213,7 +215,7 @@ describe("suggestionsOf · examples 边界：2 收 / 3 丢", () => {
   });
 });
 
-describe("suggestionsOf · 列表上限", () => {
+describe("suggestionsOf · list caps", () => {
   it("should keep six rules and report the seventh", () => {
     const rules = ["一", "二", "三", "四", "五", "六", "七"];
     const { suggestions, dropped } = suggestionsOf(
@@ -241,7 +243,7 @@ describe("suggestionsOf · 列表上限", () => {
   });
 });
 
-describe("suggestionsOf · rhythm 双键", () => {
+describe("suggestionsOf · the rhythm twin keys", () => {
   it("should drop a rhythm that is not an object", () => {
     expect(suggestionsOf(responseOf(contentOf({ rhythm: "紧凑" }))).dropped).toEqual([
       { field: "rhythm", reason: "wrong_type" },
@@ -276,7 +278,7 @@ describe("suggestionsOf · rhythm 双键", () => {
   });
 });
 
-describe("llmUsableOf · 判据", () => {
+describe("llmUsableOf · the criteria", () => {
   it("should reject an unparsable response through the all-empty rule", () => {
     const { suggestions } = suggestionsOf("not json at all");
 

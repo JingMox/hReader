@@ -1,4 +1,5 @@
-// 这层管：非规范锚点（大写 id）整块重写成规范形态（apply.ts 的 isCanonicalAnchor=false 臂）。
+// This layer: a non-canonical anchor (uppercase id) gets its whole block rewritten into
+// canonical form (the `isCanonicalAnchor=false` arm of apply.ts).
 
 import { describe, expect, it } from "vitest";
 
@@ -6,7 +7,7 @@ import { replaceTheme } from "../../src/style/apply";
 
 const CSS = ".a{color:#1b1a17}";
 
-describe("replaceTheme · 非规范锚点的整块重写", () => {
+describe("replaceTheme · whole-block rewrite of a non-canonical anchor", () => {
   it("should canonicalize an uppercase id block and keep everything else", () => {
     const doc =
       '<!doctype html><html><head><style ID="HR-THEME">old{}</style></head><body>x</body></html>';

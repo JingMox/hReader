@@ -1,5 +1,6 @@
-// 这层管：`annotations/anchor.ts` 的解析矩阵与 `model.ts` 的 id 稳定性。
-// 纯函数直喂结构：每例既断 `status`，也断它带回来的定位信息（start/end 或 reason）。
+// This layer: the resolution matrix of `annotations/anchor.ts` and the id stability of `model.ts`.
+// Pure functions fed structures directly: each case asserts both `status` and the locating info
+// it brings back (start/end or reason).
 
 import { describe, expect, it } from "vitest";
 
@@ -29,7 +30,7 @@ const noteOf = (anchor: TextAnchor, nodeId = "hr-a"): Annotation => ({
   createdAt: "2024-01-01T00:00:00.000Z",
 });
 
-/** 断言成功并给出 [start, end]；失败时把 reason 一并打印，避免"只看到 undefined"。 */
+/** Assert success and return [start, end]; on failure print the reason too, so it is not "just undefined". */
 const offsetsOf = (result: ReturnType<typeof resolveAnchor>): [number, number] => {
   if (!result.ok) throw new Error(`预期解析成功，实际 anchor_lost：${result.reason}`);
   return [result.start, result.end];
@@ -38,7 +39,7 @@ const offsetsOf = (result: ReturnType<typeof resolveAnchor>): [number, number] =
 const reasonOf = (result: ReturnType<typeof resolveAnchor>): string =>
   result.ok ? `ok@${String(result.start)}` : result.reason;
 
-describe("resolveAnchor · 命中与消歧", () => {
+describe("resolveAnchor · hits and disambiguation", () => {
   it("should resolve a unique occurrence to its exact character range", () => {
     const anchor = anchorOf({ exact: "行人稀少", start: 6 });
     const at = TEXT.indexOf("行人稀少");
@@ -74,7 +75,7 @@ describe("resolveAnchor · 命中与消歧", () => {
   });
 });
 
-describe("resolveAnchor · 自重叠与并列", () => {
+describe("resolveAnchor · self-overlap and adjacency", () => {
   it("should allow self-overlapping matches (aaa / aa has two starts)", () => {
     const overlapping = anchorOf({ exact: "aa", start: 2 });
 
@@ -82,7 +83,7 @@ describe("resolveAnchor · 自重叠与并列", () => {
   });
 });
 
-describe("resolveAnchor · 位置漂移", () => {
+describe("resolveAnchor · position drift", () => {
   it("should follow a block that moved instead of reporting a loss", () => {
     const moved = ["灯火通明", "行人稀少", "夜晚的城市"].join("\n");
     const anchor = anchorOf({ exact: "行人稀少", start: 6 });
@@ -95,7 +96,7 @@ describe("resolveAnchor · 位置漂移", () => {
   });
 });
 
-describe("resolveAnchor · 失败是返回值", () => {
+describe("resolveAnchor · failure is a return value", () => {
   it("should report orphaned when the block itself is gone", () => {
     const result = resolveAnchor(noteOf(anchorOf({ exact: "行人稀少" }), "hr-gone"), doc(TEXT));
 
@@ -135,7 +136,7 @@ describe("resolveAnchor · 失败是返回值", () => {
   });
 });
 
-describe("annotationIdOf · 内容哈希而不是计数器", () => {
+describe("annotationIdOf · content hash, not a counter", () => {
   const anchor = anchorOf({ exact: "行人稀少", start: 6 });
 
   it("should be deterministic for the same input", () => {
@@ -162,7 +163,7 @@ describe("annotationIdOf · 内容哈希而不是计数器", () => {
   });
 });
 
-describe("resolveAnchor · 上下文不符", () => {
+describe("resolveAnchor · context mismatch", () => {
   it("should adopt a unique hit even when the stored prefix does not fit", () => {
     const result = resolveAnchor(noteOf(anchorOf({ exact: "正文", prefix: "错的前文" })), {
       text: "前文正文后文",

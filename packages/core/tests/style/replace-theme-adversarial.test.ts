@@ -1,4 +1,5 @@
-// 这层管：`replaceTheme` 源码区间拼接的对抗边界——锚点伪装、模板内锚点、块外可疑字节不动。
+// This layer: `replaceTheme`'s adversarial boundary in source-range splicing — anchor
+// impersonation, anchors inside templates, and suspicious bytes outside the block left untouched.
 
 import { describe, expect, it } from "vitest";
 
@@ -7,7 +8,7 @@ import { HrError } from "../../src/hr-error";
 
 const CSS = ".a{color:#1b1a17}";
 
-describe("replaceTheme · 块外字节原样", () => {
+describe("replaceTheme · out-of-block bytes untouched", () => {
   it("should leave an attribute value containing </style> untouched around the anchor", () => {
     const doc =
       `<!doctype html><html><head><meta charset="utf-8">` +
@@ -16,7 +17,8 @@ describe("replaceTheme · 块外字节原样", () => {
       `<body><p title="before </style> after">x</p></body></html>`;
     const result = replaceTheme(doc, CSS);
 
-    // 拼接只发生在锚点 span：title/data-note 里的 </style> 文本一字节不动。
+    // Splicing only happens at the anchor span: the </style> text inside title/data-note
+    // does not move a single byte.
     expect(result.html).toContain(`data-note="</style><script>"`);
     expect(result.html).toContain(`title="before </style> after"`);
     expect(result.html).toContain(`<style id="hr-theme">${CSS}</style>`);
@@ -38,10 +40,11 @@ describe("replaceTheme · 块外字节原样", () => {
   });
 });
 
-describe("replaceTheme · 多锚点收敛", () => {
+describe("replaceTheme · multi-anchor convergence", () => {
   it("should keep the first real anchor, delete later ones byte-wise, and not touch a template copy", () => {
-    // template 里那份 style#hr-theme 是惰性内容：anchor 收集若看到它（span 有字节）会被删——
-    // 记录现行行为：parse5 把 template 内容收进 content 片段，不在本树 children 里。
+    // The style#hr-theme inside template is inert content: if anchor collection saw it (the
+    // span has bytes) it would be deleted — recording current behavior: parse5 folds template
+    // content into a content fragment, not into this tree's children.
     const doc =
       `<!doctype html><html><head>` +
       `<style id="hr-theme">.old{a:1}</style>` +
@@ -60,7 +63,8 @@ describe("replaceTheme · 多锚点收敛", () => {
       `<body><style id="hr-theme">.body{}</style><p>x</p></body></html>`;
     const result = replaceTheme(doc, CSS);
 
-    // 首个锚点被替换、body 里那份整块删除，p 的位置字节不受影响。
+    // The first anchor is replaced, the one inside body is removed as a whole, and the p's
+    // positional bytes are unaffected.
     const styleIndex = result.html.indexOf(`<style id="hr-theme">${CSS}</style>`);
     expect(styleIndex).toBeGreaterThan(-1);
     expect(result.html).not.toContain(".body{}");
@@ -68,7 +72,7 @@ describe("replaceTheme · 多锚点收敛", () => {
   });
 });
 
-describe("replaceTheme · 拒绝带 </style 逃逸的主题 CSS", () => {
+describe("replaceTheme · rejecting theme CSS carrying a </style escape", () => {
   it("should reject theme css containing a markup breakout attempt", () => {
     expect(() =>
       replaceTheme(
@@ -79,7 +83,8 @@ describe("replaceTheme · 拒绝带 </style 逃逸的主题 CSS", () => {
   });
 
   it("should reject theme css containing </style even split across a comment", () => {
-    // `assertThemeSafe` 直接禁 `<`：任何形式的转义/注释拆分都过不了 `<` 的硬禁。
+    // `assertThemeSafe` bans `<` outright: no form of escaping or comment-splitting gets past
+    // the hard ban on `<`.
     for (const css of [".a{}</style><script>x</script>", ".a{}</sty\\6c e>", "/*</style>*/.a{}"]) {
       expect(() =>
         replaceTheme(

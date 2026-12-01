@@ -1,4 +1,5 @@
-// 这层管：`discoverStyles` 的坏文件隔离——坏一个不许毁掉全部，且每条独立成诊断。
+// This layer: `discoverStyles`'s bad-file isolation — one bad file must not sink the whole
+// batch, and each one becomes its own diagnostic.
 
 import { describe, expect, it } from "vitest";
 
@@ -8,7 +9,7 @@ import { builtinSeed, HOME, PROJECT_STYLE, STYLE_YAML, styleEnv, USER_STYLE } fr
 
 const ROOT = `${HOME}/.hreader/styles`;
 
-describe("discoverStyles · 正常发现", () => {
+describe("discoverStyles · normal discovery", () => {
   it("should return project style first, then user styles sorted by directory name", async () => {
     const env = styleEnv({
       ...builtinSeed(),
@@ -38,7 +39,7 @@ describe("discoverStyles · 正常发现", () => {
   });
 });
 
-describe("discoverStyles · 坏文件隔离", () => {
+describe("discoverStyles · bad-file isolation", () => {
   it("should keep the good styles and report each bad file separately", async () => {
     const env = styleEnv({
       ...builtinSeed(),
@@ -69,7 +70,7 @@ describe("discoverStyles · 坏文件隔离", () => {
   });
 });
 
-describe("discoverStyles · 目录故障", () => {
+describe("discoverStyles · directory failures", () => {
   it("should map a real readdir failure to style_io_failure", async () => {
     const env = styleEnv(builtinSeed());
     env.fake.fail("readdir", systemError("EACCES"));

@@ -1,4 +1,6 @@
-// 这层管：统计权威与模型建议的合并边界（数值独断、forbidden 去重保序与上限、空数组不抹）；解析另见 llm-suggest。
+// This layer: the merge boundary between statistical authority and model suggestions (numbers
+// stay deterministic, forbidden dedup keeps order under the cap, empty arrays do not erase);
+// parsing see llm-suggest.
 
 import { describe, expect, it } from "vitest";
 
@@ -26,7 +28,7 @@ const statOf = (overrides?: Partial<StyleSpec["language"]>): StyleSpec => ({
 
 const suggestionsOf = (extra: Partial<Suggestions>): Suggestions => ({ forbidden: [], ...extra });
 
-describe("mergeSuggestions · 数值权威", () => {
+describe("mergeSuggestions · numeric authority", () => {
   it("should keep the statistical sentence ceiling even when the model disagrees", () => {
     const merged = mergeSuggestions(statOf(), suggestionsOf({ narrativeRules: ["先结论后解释"] }), [
       { field: "rhythm.max_paragraph_sentences", reason: "not_owned" },
@@ -48,7 +50,7 @@ describe("mergeSuggestions · 数值权威", () => {
   });
 });
 
-describe("mergeSuggestions · forbidden 并集", () => {
+describe("mergeSuggestions · forbidden union", () => {
   it("should dedupe with the statistical table first and keep response order", () => {
     const merged = mergeSuggestions(
       statOf(),
@@ -66,11 +68,13 @@ describe("mergeSuggestions · forbidden 并集", () => {
   });
 });
 
-describe("mergeSuggestions · forbidden 归一 NFC", () => {
+describe("mergeSuggestions · forbidden NFC normalization", () => {
   it("should fold the two encodings of the same word into one and store NFC", () => {
     const composed = "caf\u00e9";
     const decomposed = "cafe\u0301";
-    // 统计侧给 NFC、模型给分解形（再重复一次 NFC）：两侧任一侧没归一，结果都会多出一条或存成分解形。
+    // Stats side gives NFC, the model gives the decomposed form (NFC repeated once more):
+    // if either side skipped normalization, the result would gain an extra entry or store
+    // the decomposed form.
     const merged = mergeSuggestions(
       statOf({ vocabulary: { forbidden: [composed], recommended: [] } }),
       suggestionsOf({ forbidden: [decomposed, composed, "话说"] }),
@@ -95,7 +99,7 @@ describe("mergeSuggestions · forbidden 归一 NFC", () => {
   });
 });
 
-describe("mergeSuggestions · forbidden 字面匹配与上限", () => {
+describe("mergeSuggestions · forbidden literal match and cap", () => {
   it("should not fold a full-width comma onto an ASCII comma", () => {
     const merged = mergeSuggestions(
       statOf({ vocabulary: { forbidden: ["随便，说说"], recommended: [] } }),
@@ -120,7 +124,7 @@ describe("mergeSuggestions · forbidden 字面匹配与上限", () => {
   });
 });
 
-describe("mergeSuggestions · 空数组不抹掉统计版", () => {
+describe("mergeSuggestions · empty arrays do not erase the stats version", () => {
   it("should keep the statistical examples when the model sends an empty array", () => {
     const merged = mergeSuggestions(
       statOf(),

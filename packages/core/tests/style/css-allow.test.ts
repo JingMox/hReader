@@ -1,4 +1,5 @@
-// 这层管：`assertThemeSafe` 的放行面——离线自足的主题必须全部通过（不能误杀）。
+// This layer: `assertThemeSafe`'s accept side — a self-contained offline theme must pass
+// in full (no false kills).
 
 import { describe, expect, it } from "vitest";
 
@@ -18,7 +19,7 @@ const codeFor = (css: string): string =>
     assertThemeSafe(css);
   });
 
-describe("assertThemeSafe · 放行", () => {
+describe("assertThemeSafe · acceptance", () => {
   it("should accept static CSS with relative/data/anchor urls", () => {
     const css = [
       SAMPLE,
@@ -39,10 +40,10 @@ describe("assertThemeSafe · 放行", () => {
   });
 
   it.each([
-    ["空样式表", ""],
-    ["只有注释", "/* 离线主题，无外部依赖 */\n"],
-    ["对比度注释里出现数字", "/* 16.42:1 */ :root{--hr-fg:#1b1a17}\n"],
-    ["CSS 变量里出现 http 字样", ":root{--hr-note:'http is forbidden';--hr-x:1}\n"],
+    ["an empty stylesheet", ""],
+    ["comments only", "/* 离线主题，无外部依赖 */\n"],
+    ["digits inside a contrast comment", "/* 16.42:1 */ :root{--hr-fg:#1b1a17}\n"],
+    ["http text inside a CSS variable", ":root{--hr-note:'http is forbidden';--hr-x:1}\n"],
   ])("should accept %s", (_label, css) => {
     expect(codeFor(css)).toBe("no_throw");
   });
@@ -56,7 +57,7 @@ describe("assertThemeSafe · 放行", () => {
     expect(codeFor("a{color:red}/* @import 'x.css';")).toBe("no_throw");
   });
 
-  it("should accept the real builtin theme (仓库交付物)", async () => {
+  it("should accept the real builtin theme (the shipped repo artifact)", async () => {
     const { readFile } = await import("node:fs/promises");
     const css = await readFile(
       new URL("../../themes/atelier-editorial/theme.css", import.meta.url),

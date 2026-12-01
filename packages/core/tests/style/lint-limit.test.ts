@@ -1,4 +1,5 @@
-// 这层管：`LINT_HIT_LIMIT` 的边界语义——每块各自截断，总量不跨块共享预算。
+// This layer: `LINT_HIT_LIMIT`'s boundary semantics — each block truncates on its own, the
+// total shares no cross-block budget.
 
 import { describe, expect, it } from "vitest";
 
@@ -11,10 +12,10 @@ const node = (id: string, text: string): DocumentModel => ({ id, tag: "p", text,
 
 const repeats = (count: number): string => Array.from({ length: count }, () => "赋能").join(" ");
 
-describe("lintByStyle · 单块边界", () => {
+describe("lintByStyle · single-block boundary", () => {
   it.each([
-    ["正好上限（100）", LINT_HIT_LIMIT, LINT_HIT_LIMIT, false],
-    ["超过上限（101）", LINT_HIT_LIMIT + 1, LINT_HIT_LIMIT, true],
+    ["exactly the limit (100)", LINT_HIT_LIMIT, LINT_HIT_LIMIT, false],
+    ["over the limit (101)", LINT_HIT_LIMIT + 1, LINT_HIT_LIMIT, true],
   ])("should mark %s as %i hits with truncated=%s", (_label, occurrences, expected, truncated) => {
     const report = lintByStyle([node("n1", repeats(occurrences))], VOCAB);
 
@@ -24,7 +25,7 @@ describe("lintByStyle · 单块边界", () => {
   });
 });
 
-describe("lintByStyle · 多块组合", () => {
+describe("lintByStyle · multi-block combination", () => {
   it("should set truncated when one block overflows even if the other is small", () => {
     const report = lintByStyle([node("a", repeats(60)), node("b", repeats(101))], VOCAB);
 

@@ -1,15 +1,16 @@
-// 这层管：`syntaxErrorOf` 的两种输入形状（有 pos / 无 pos）。
+// This layer: `syntaxErrorOf`'s two input shapes (with pos / without pos).
 //
-// 为什么从内部路径引入：`yaml` 的 `YAMLParseError` 恒带 `pos`，公开 API 永远走不到"无 pos"
-// 那一臂；该兜底是对第三方边界的防御，只能直接喂一个无 `pos` 的错误对象来钉住，
-// 而 `syntaxErrorOf` 是 `@internal`（未进 `src/index.ts` 公共面）。
+// Why import from the internal path: `yaml`'s `YAMLParseError` always carries `pos`, so the
+// public API can never reach the "no pos" arm; that fallback is a defense against the
+// third-party boundary and can only be pinned by feeding a `pos`-less error object directly —
+// and `syntaxErrorOf` is `@internal` (not on the `src/index.ts` public surface).
 
 import { describe, expect, it } from "vitest";
 
 import { HrError } from "../../src/hr-error";
 import { syntaxErrorOf } from "../../src/style/spec";
 
-describe("syntaxErrorOf · 报文的两种形状", () => {
+describe("syntaxErrorOf · the two message shapes", () => {
   it("should omit the line marker when the third-party error carries no pos", () => {
     const error = syntaxErrorOf({ message: "bad" }, "style.yaml", "a: 1");
 

@@ -1,4 +1,5 @@
-// 这层管：`parseStyleText` 的拒绝面——未知键（逐层）、id 逃逸、类型错误；每条都断 code 与出错位置。
+// This layer: `parseStyleText`'s rejection surface — unknown keys (level by level), id
+// escapes, type errors; every case asserts both the code and the error position.
 
 import { describe, expect, it } from "vitest";
 
@@ -34,9 +35,9 @@ const errorIn = (text: string): HrError => {
   throw new Error("期望 invalid_style 但没有抛");
 };
 
-describe("parseStyleText · 未知键逐层拒绝", () => {
+describe("parseStyleText · unknown keys rejected level by level", () => {
   const CASES: readonly (readonly [string, string, string])[] = [
-    ["顶层", "render: x", "style.yaml.render"],
+    ["top level", "render: x", "style.yaml.render"],
     ["language_style", `${BODY}\n  tone_style: x`, "language_style.tone_style"],
     [
       "sentence_rhythm",
@@ -72,7 +73,7 @@ describe("parseStyleText · 未知键逐层拒绝", () => {
 
 const legalOf = (text: string): string => errorIn(text).message;
 
-describe("parseStyleText · 未知键的提示按层列键集", () => {
+describe("parseStyleText · unknown-key hints list the key set per level", () => {
   it("should list the document-root keys for an unknown root key", () => {
     const message = legalOf(`${DOC(BODY)}\nrender: x`);
 
@@ -104,7 +105,7 @@ describe("parseStyleText · 未知键的提示按层列键集", () => {
   });
 });
 
-describe("parseStyleText · 深层的键集提示", () => {
+describe("parseStyleText · key-set hints at deeper levels", () => {
   it("should list vocabulary keys and example-item keys for nested layers", () => {
     const vocabulary = legalOf(
       DOC(BODY.replace("    forbidden: [赋能]", "    forbidden: [赋能]\n    banned: [x]")),
@@ -116,19 +117,19 @@ describe("parseStyleText · 深层的键集提示", () => {
   });
 });
 
-describe("parseStyleText · id 逃逸与形状", () => {
+describe("parseStyleText · id escapes and shape", () => {
   const withId = (id: string): string => DOC(BODY, id);
 
   it.each([
-    ["父目录穿越", "../../etc/x"],
-    ["单段穿越", ".."],
-    ["绝对路径", "/tmp/x"],
-    ["windows 分隔符", "a\\b"],
-    ["NUL 字节", "a\u0000b"],
-    ["大写", "Quiet"],
-    ["下划线", "quiet_clerk"],
-    ["前后空格", "' quiet '"],
-    ["unicode 同形字", "ｑuiet"],
+    ["parent-directory traversal", "../../etc/x"],
+    ["single-segment traversal", ".."],
+    ["absolute path", "/tmp/x"],
+    ["windows separator", "a\\b"],
+    ["NUL byte", "a\u0000b"],
+    ["uppercase", "Quiet"],
+    ["underscore", "quiet_clerk"],
+    ["surrounding spaces", "' quiet '"],
+    ["unicode lookalike", "ｑuiet"],
   ])("should reject %s as an id", (_label, id) => {
     expect(errorIn(withId(id)).code).toBe("invalid_style");
   });
@@ -139,45 +140,45 @@ describe("parseStyleText · id 逃逸与形状", () => {
   });
 });
 
-describe("parseStyleText · 类型与列表边界", () => {
+describe("parseStyleText · type and list edges", () => {
   it.each([
-    ["rhythm 为 0", BODY.replace("2", "0")],
-    ["rhythm 为负", BODY.replace("2", "-2")],
-    ["rhythm 为小数", BODY.replace("2", "1.5")],
-    ["narrative_rules 为空数组", BODY.replace("[一句话只放一个判断。]", "[]")],
-    ["narrative_rules 混入非字符串", BODY.replace("[一句话只放一个判断。]", "[ok, 3]")],
-    ["narrative_rules 是数字", BODY.replace("[一句话只放一个判断。]", "123")],
-    ["examples 不是列表", `${BODY}\n  examples: {bad: a, good: b}`],
-    ["examples 缺 good", `${BODY}\n  examples:\n    - bad: a`],
+    ["rhythm = 0", BODY.replace("2", "0")],
+    ["negative rhythm", BODY.replace("2", "-2")],
+    ["fractional rhythm", BODY.replace("2", "1.5")],
+    ["empty narrative_rules array", BODY.replace("[一句话只放一个判断。]", "[]")],
+    ["non-string in narrative_rules", BODY.replace("[一句话只放一个判断。]", "[ok, 3]")],
+    ["numeric narrative_rules", BODY.replace("[一句话只放一个判断。]", "123")],
+    ["examples not a list", `${BODY}\n  examples: {bad: a, good: b}`],
+    ["examples missing good", `${BODY}\n  examples:\n    - bad: a`],
   ])("should reject %s with invalid_style", (_label, languageBody) => {
     expect(errorIn(DOC(languageBody)).code).toBe("invalid_style");
   });
 });
 
-describe("parseStyleText · 空集合与缺省块合法", () => {
+describe("parseStyleText · empty collections and missing blocks are valid", () => {
   it.each([
     [
-      "forbidden 空数组",
+      "empty forbidden array",
       BODY.replace("    forbidden: [赋能]", "    forbidden: []"),
       { forbidden: [], recommended: [] },
     ],
     [
-      "recommended 空数组",
+      "empty recommended array",
       `${BODY}\n    recommended: []`,
       { forbidden: ["赋能"], recommended: [] },
     ],
     [
-      "两个列表都空",
+      "both lists empty",
       BODY.replace("    forbidden: [赋能]", "    forbidden: []\n    recommended: []"),
       { forbidden: [], recommended: [] },
     ],
-  ])("should accept %s as「不约束」", (_label, languageBody, expected) => {
+  ])("should accept %s as the「不约束」sentinel", (_label, languageBody, expected) => {
     const spec = parseStyleText(DOC(languageBody), "style.yaml");
 
     expect(spec.language.vocabulary).toEqual(expected);
   });
 
-  it("should accept style: '' as the「不约束句式」哨兵", () => {
+  it("should accept style: '' as the「不约束句式」sentinel", () => {
     const spec = parseStyleText(
       DOC(
         BODY.replace(
@@ -192,7 +193,7 @@ describe("parseStyleText · 空集合与缺省块合法", () => {
   });
 });
 
-describe("parseStyleText · 缺省块回落", () => {
+describe("parseStyleText · fallback for missing blocks", () => {
   it("should fall back to 3 sentences and 0 forbidden words when blocks are absent", () => {
     const text = [
       "id: s",
@@ -210,11 +211,11 @@ describe("parseStyleText · 缺省块回落", () => {
   });
 });
 
-describe("parseStyleText · rhythm.style 的非字符串", () => {
+describe("parseStyleText · non-string rhythm.style", () => {
   it.each([
-    ["数字", "    style: 3"],
-    ["布尔", "    style: true"],
-    ["列表", "    style: [a, b]"],
+    ["number", "    style: 3"],
+    ["boolean", "    style: true"],
+    ["list", "    style: [a, b]"],
   ])("should reject style: %s with invalid_style", (_label, injected) => {
     const languageBody = BODY.replace(
       "    max_paragraph_sentences: 2",

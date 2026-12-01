@@ -1,4 +1,5 @@
-// 这层管：`forbidden` 的去重（折叠后同值只留第一条、落盘取 NFC）与它对 lint 命中数的影响。
+// This layer: `forbidden` dedup (after folding, equal values keep only the first; the NFC
+// form lands on disk) and its effect on lint hit counts.
 
 import { describe, expect, it } from "vitest";
 
@@ -23,7 +24,8 @@ const styleOf = (forbidden: readonly string[]): string =>
 const forbiddenOf = (forbidden: readonly string[]): readonly string[] =>
   parseStyleText(styleOf(forbidden), "style.yaml").language.vocabulary.forbidden;
 
-/** 命中里回报的词（不是折叠串）：用户看到的就是它，所以去重后必须仍是词表里那个原文。 */
+/** The word reported in a hit (not the folded form): that is what the user sees, so after
+ * dedup it must still be the original entry from the word table. */
 const hitWordsOf = (forbidden: readonly string[], text: string): readonly string[] => {
   const vocabulary = parseStyleText(styleOf(forbidden), "style.yaml").language.vocabulary;
   return lintByStyle([{ id: "p1", tag: "p", text, children: [] }], vocabulary).hits.map(
@@ -31,7 +33,7 @@ const hitWordsOf = (forbidden: readonly string[], text: string): readonly string
   );
 };
 
-describe("forbidden 去重", () => {
+describe("forbidden dedup", () => {
   it("should treat precomposed and decomposed spellings as one word", () => {
     const words = forbiddenOf(["école", "e\u0301cole"]);
 
@@ -44,7 +46,7 @@ describe("forbidden 去重", () => {
   });
 });
 
-describe("forbidden 去重 · 顺序与命中", () => {
+describe("forbidden dedup · order and hits", () => {
   it("should preserve the original order of distinct words", () => {
     expect(forbiddenOf(["赋能", "助力", "赋能", "一站式解决方案"])).toEqual([
       "赋能",
@@ -54,7 +56,7 @@ describe("forbidden 去重 · 顺序与命中", () => {
   });
 });
 
-describe("forbidden 去重 · 折叠口径", () => {
+describe("forbidden dedup · folding rules", () => {
   it("should fold full-width and half-width spellings into one word", () => {
     const words = forbiddenOf(["ＡＢＣ", "abc"]);
 
@@ -77,7 +79,7 @@ describe("forbidden 去重 · 折叠口径", () => {
   });
 });
 
-describe("forbidden 去重 · 命中数", () => {
+describe("forbidden dedup · hit count", () => {
   it("should report one hit per occurrence instead of one per duplicate entry", () => {
     const vocabulary = parseStyleText(styleOf(["赋能", "赋能", "赋能"]), "style.yaml").language
       .vocabulary;

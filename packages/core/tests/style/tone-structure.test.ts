@@ -1,11 +1,12 @@
-// 这层管：`compileTone` 的固定骨架、确定性与空值约定（不验语气好坏，只验可复现）。
+// This layer: `compileTone`'s fixed skeleton, determinism and empty-value conventions (not
+// whether the tone is good — only that it is reproducible).
 
 import { describe, expect, it } from "vitest";
 
 import { compileTone } from "../../src/style/tone";
 import { sectionHeadings, TONE_SPEC, withLanguage } from "./harness";
 
-describe("compileTone · 骨架与确定性", () => {
+describe("compileTone · skeleton and determinism", () => {
   it("should emit the fixed section order, one trailing newline", () => {
     const markdown = compileTone(TONE_SPEC);
 
@@ -29,7 +30,7 @@ describe("compileTone · 骨架与确定性", () => {
   });
 });
 
-describe("compileTone · 条目渲染", () => {
+describe("compileTone · item rendering", () => {
   it("should render one numbered blockquote per narrative rule", () => {
     const markdown = compileTone(withLanguage({ narrativeRules: ["甲。", "乙。", "丙。"] }));
 
@@ -56,7 +57,7 @@ describe("compileTone · 条目渲染", () => {
   });
 });
 
-describe("compileTone · 空值约定", () => {
+describe("compileTone · empty-value conventions", () => {
   it("should use the explicit empty markers for rules/vocabulary/examples", () => {
     const markdown = compileTone(
       withLanguage({

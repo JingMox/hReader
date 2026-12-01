@@ -1,5 +1,6 @@
-// 这层管：覆盖率边角与门面——SVG 里的 `<style>`（非 raw text 子树）、摘录末尾、显式路径不带 id、
-// `inherits_visual` 缺省、列表内的未知键、非字符串输入、以及 `src/style` 门面本身。
+// This layer: coverage edges and the facade — `<style>` inside SVG (a non-raw-text subtree),
+// the excerpt's trailing boundary, explicit paths without an id, the `inherits_visual`
+// default, unknown keys inside list items, non-string input, and the `src/style` facade itself.
 
 import { describe, expect, it } from "vitest";
 
@@ -23,7 +24,7 @@ const codeOfThrow = (run: () => unknown): string => {
   }
 };
 
-describe("replaceTheme · SVG 里的 style 子树", () => {
+describe("replaceTheme · the style subtree inside SVG", () => {
   it("should replace the inner text of a non-raw-text <style> element", () => {
     const html =
       '<html><head></head><body><svg><style id="hr-theme"><g/></style></svg></body></html>';
@@ -36,7 +37,7 @@ describe("replaceTheme · SVG 里的 style 子树", () => {
   });
 });
 
-describe("lintByStyle · 摘录的末尾边界", () => {
+describe("lintByStyle · excerpt end boundary", () => {
   it("should not append an ellipsis when the hit reaches the block end", () => {
     const text = `${"前".repeat(40)}禁用`;
     const hit = lintByStyle([{ id: "n1", tag: "p", text, children: [] }], {
@@ -50,7 +51,7 @@ describe("lintByStyle · 摘录的末尾边界", () => {
   });
 });
 
-describe("lintByStyle · 同偏移并列", () => {
+describe("lintByStyle · same-offset ties", () => {
   it("should order hits that start at the same offset by vocabulary order", () => {
     const words = { forbidden: ["赋能", "赋能业务"], recommended: [] };
     const forward = lintByStyle([{ id: "n1", tag: "p", text: "赋能业务", children: [] }], words);
@@ -64,7 +65,7 @@ describe("lintByStyle · 同偏移并列", () => {
   });
 });
 
-describe("loadStyle · 空输入", () => {
+describe("loadStyle · empty input", () => {
   it("should fall back to the default builtin when neither id nor path is given", async () => {
     const env = styleEnv(builtinSeed());
     const loaded = await loadStyle({}, env.deps);
@@ -74,7 +75,7 @@ describe("loadStyle · 空输入", () => {
   });
 });
 
-describe("loadStyle · 显式路径不带 id", () => {
+describe("loadStyle · explicit path without an id", () => {
   it("should accept an explicit path whose id matches the requested id", async () => {
     const env = styleEnv({
       [EXPLICIT]: STYLE_YAML("quiet", "显式"),
@@ -99,7 +100,7 @@ describe("loadStyle · 显式路径不带 id", () => {
   });
 });
 
-describe("parseStyleText · 缺省与非法形状", () => {
+describe("parseStyleText · defaults and illegal shapes", () => {
   const MINIMAL = [
     "id: quiet",
     "name: 安静",
@@ -136,7 +137,7 @@ describe("parseStyleText · 缺省与非法形状", () => {
   });
 });
 
-describe("src/style 门面", () => {
+describe("src/style facade", () => {
   it("should re-export the public surface and keep it callable", () => {
     expect(typeof style.applyStyle).toBe("function");
     expect(typeof style.replaceTheme).toBe("function");
