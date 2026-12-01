@@ -1,8 +1,8 @@
-// 这层管：语料 → 风格产物的输入/输出类型与本卡的上限常量；不含逻辑、不碰 IO。
+// This layer: corpus → style-product input/output types and this card's cap constants; no logic, no IO.
 
 import type { StyleSpec } from "../contracts";
 
-/** 只影响段落切分（Markdown 行块 vs HTML 块元素），不影响统计口径。 */
+/** Only affects paragraph splitting (Markdown line blocks vs HTML block elements), not the statistics accounting. */
 export type CorpusFormat = "markdown" | "html";
 
 export interface CorpusText {
@@ -17,7 +17,7 @@ export interface ExtractStyleInput {
   readonly inheritsVisual: string;
 }
 
-/** 统计量随产物返回：`--json` 直接透出，调用方不必重算（P75 值就是这一项）。 */
+/** Statistics return with the product: `--json` passes them through, callers don't recompute (the P75 value is this field). */
 export interface ExtractStats {
   readonly paragraphs: number;
   readonly sentences: number;
@@ -32,14 +32,15 @@ export interface ExtractStyleResult {
 }
 
 /**
- * 硬上限：`forbidden` 24 条、`recommended` 16 条。
- * 统计层由套话表长度（恰好 24）兜底，这条上限还不 binding；LLM 追加工序才真正撞上它。
+ * Hard caps: `forbidden` 24 entries, `recommended` 16.
+ * The statistics layer is backstopped by the filler-table length (exactly 24), so this cap isn't binding
+ * yet; the LLM post-process is what really hits it.
  */
 export const MAX_FORBIDDEN = 24;
 
 export const MAX_RECOMMENDED = 16;
 
-/** "最多几句"的软区间：P75 落在此区间外就夹到端点。 */
+/** The soft "at most how many sentences" interval: a P75 landing outside clamps to the nearer endpoint. */
 export const MIN_PARAGRAPH_SENTENCES = 2;
 
 export const MAX_PARAGRAPH_SENTENCES = 5;

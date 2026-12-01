@@ -1,4 +1,4 @@
-// 这层管：readNode 的诊断（解析段子集 + 本层新码）；不改 ParsedHtml。
+// This layer: readNode's diagnostics (a subset of parse codes + this layer's new codes); doesn't change ParsedHtml.
 
 import { type Diagnostic, type DiagnosticCode, DIAGNOSTIC_SEVERITY } from "../../html/constants";
 
@@ -9,8 +9,9 @@ const diagnosticOf = (code: DiagnosticCode, message: string): Diagnostic => ({
 });
 
 /**
- * 只保留落在目标子树里的解析诊断：`path` 与目标相等或以 `目标路径>` 开头。
- * 文档级诊断（无 `path`）不属于任何子树，天然被排除。
+ * Keep only parse diagnostics inside the target subtree: `path` equals the target or starts with the
+ * target path followed by `>` (so `p[1]` can't match `p[12]`). Document-level diagnostics (no `path`)
+ * belong to no subtree and are naturally excluded.
  */
 export const withinSubtree = (
   diagnostics: readonly Diagnostic[],

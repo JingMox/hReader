@@ -1,4 +1,4 @@
-// 这层管：把一条批注按源码区间写回 `<script id="hr-meta">`（只改该 script 的内部文本）；不落盘、不加锁。
+// This layer: writing one annotation back into `<script id="hr-meta">` by source span (only that script's inner text changes); doesn't land on disk, no locking.
 
 import { elementsOf, insertMeta } from "../annotations/meta-insert";
 import { normalizeStatus, type Annotation } from "../annotations/model";
@@ -10,7 +10,7 @@ import { attributeOf } from "../model/attrs";
 import { jsonArray, jsonObject, parseJson } from "../schema";
 
 export interface AnnotationInput {
-  /** 块内字符偏移（含头不含尾），与 `Lint` 的偏移同一口径。 */
+  /** In-block character offset (inclusive start, exclusive end), same accounting as `Lint`'s offsets. */
   readonly start: number;
   readonly end: number;
   readonly text: string;
@@ -27,7 +27,7 @@ export interface AnnotationOutcome {
 const META_OPEN = `<script id="${META_SCRIPT_ID}">`;
 const META_CLOSE = "</script>";
 
-/** `</script>` 必须转义，否则批注正文能提前闭合 meta 脚本（与正文注入同一类问题）。 */
+/** `</script>` must be escaped, otherwise the annotation text can close the meta script early (same class of problem as content injection). */
 const scriptSafeJson = (value: unknown): string => JSON.stringify(value).replaceAll("</", "<\\/");
 
 const isInteger = (value: number): boolean => Number.isInteger(value);
@@ -42,7 +42,7 @@ const checkRange = (html: string, input: AnnotationInput): void => {
   if (input.text.length === 0) throw new HrError("invalid_input", "text 不能为空");
 };
 
-/** 覆盖 `[start, end)` 的最内层元素：区间更小的那个才是"批注真正落在哪"。 */
+/** The innermost element covering `[start, end)`: the one with the smaller span is "where the annotation really lands". */
 const deepestContaining = (
   elements: readonly HtmlElementNode[],
   start: number,
@@ -52,7 +52,7 @@ const deepestContaining = (
   let bestWidth = Number.MAX_SAFE_INTEGER;
   for (const element of elements) {
     const span = spanOf(element);
-    // 只有真实出现的元素能"覆盖"：合成节点（片段里的 `html/head/body`）区间零宽，直接跳过。
+    // Only really-present elements can "cover": synthesized nodes (a fragment's `html/head/body`) have zero-width spans — skipped outright.
     if (span.end <= span.start) continue;
     if (span.start > start || end > span.end) continue;
     const width = span.end - span.start;
@@ -70,8 +70,9 @@ const targetIdOf = (elements: readonly HtmlElementNode[], start: number, end: nu
 };
 
 /**
- * 记录形状必须与 `readAnnotations` 的必填判定同口径：`nodeId` / `anchor.exact` / `createdAt` 缺任一，
- * 卡片会被当成脏数据跳过——写成功、读不回来就是批注当场丢（容错不能替写入缺陷兜底）。
+ * The record shape must match `readAnnotations`'s required-field judgments verbatim: missing any of
+ * `nodeId` / `anchor.exact` / `createdAt` gets the card skipped as dirty data — a write that can't be
+ * read back is an annotation lost on the spot (error tolerance can't paper over a write defect).
  */
 const recordOf = (
   elements: readonly HtmlElementNode[],
@@ -81,7 +82,7 @@ const recordOf = (
 ): Annotation => ({
   id: newId,
   nodeId: targetIdOf(elements, input.start, input.end),
-  // 片段路径拿不到文档侧的上下文，前缀/后缀留空；`start` 只是消歧提示，仍是片段内偏移。
+  // The fragment path can't get document-side context, so prefix/suffix stay empty; `start` is only a disambiguation hint — still a fragment-internal offset.
   anchor: { exact: input.text, prefix: "", suffix: "", start: input.start },
   note: input.note ?? input.text,
   status: normalizeStatus(input.status) ?? "pending",
@@ -102,9 +103,10 @@ const annotationsOfMeta = (inner: string, file: string): readonly unknown[] => {
 };
 
 /**
- * 返回新 id 与整篇新文本；调用方负责加锁与原子写。
- * `createdAt` 由调用方从注入的时钟取（本层不读时钟），与 `annotation-ops` 的时间来源同一处。
- * `changed` 恒为真（追加一条批注必然改变文本），保留字段是为了和 `patch/style` 同一形状。
+ * Returns the new id and the whole new text; the caller handles locking and atomic write.
+ * `createdAt` comes from the caller's injected clock (this layer doesn't read clocks), same time source
+ * as `annotation-ops`. `changed` is invariably true (appending an annotation necessarily changes the
+ * text); the field is kept for shape parity with `patch/style`.
  */
 export const appendAnnotation = (
   html: string,

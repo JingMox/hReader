@@ -1,4 +1,4 @@
-// 这层管：内置预设 `executive-brief` 的语言维度（高管摘要调性）；不含逻辑、不碰 IO。
+// This layer: the language dimension of builtin preset `executive-brief` (executive-summary tone); no logic, no IO.
 
 import type { StyleSpec } from "../contracts";
 

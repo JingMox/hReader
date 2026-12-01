@@ -1,4 +1,4 @@
-// 这层管：端口的真实实现（本包唯一 import node:fs 与 write-file-atomic 的文件）；不含任何业务规则。
+// This layer: the real port implementations (the only file in this package importing node:fs and write-file-atomic); no business rules at all.
 
 import { existsSync } from "node:fs";
 import {
@@ -80,10 +80,10 @@ const nodeFileSystem: FileSystem = {
 
 const systemClock: Clock = { now: () => new Date() };
 
-/** 供默认依赖装配时同步探测内置资源目录是否存在。 */
+/** For default-deps assembly to synchronously probe whether a builtin-resource directory exists. */
 export const nodePathExists = (path: string): boolean => existsSync(path);
 
-/** CLI 与集成测试用的默认依赖；测试要换 fs/clock/sleep 就自己组一个 `PatchDeps`。 */
+/** Default deps used by the CLI and integration tests; tests that swap fs/clock/sleep assemble their own `PatchDeps`. */
 export const nodePatchDeps: PatchDeps = {
   fs: nodeFileSystem,
   clock: systemClock,

@@ -1,4 +1,4 @@
-// 这层管：文档形态（笔记 / 报告 / 纪要 / 简报 / 幻灯片）与各自的起稿骨架；只产出 HTML 文本，不落盘。
+// This layer owns: document kinds (note / report / minutes / brief / slides) and their starting skeletons; it only produces HTML text, nothing is written to disk.
 
 import { injectNodeIds } from "../html/inject";
 import { parseHtml } from "../html/parse";
@@ -10,7 +10,7 @@ export type DocKind = (typeof DOC_KINDS)[number];
 
 export const DEFAULT_DOC_KIND: DocKind = "note";
 
-/** 形态写在 `<article>` 上：主题按它分叉（幻灯片一节一屏），Agent 读大纲前也能知道这是什么文档。 */
+/** The kind lives on `<article>`: themes branch on it (slides get one section per screen), and an Agent knows what document this is before reading the outline. */
 export const KIND_ATTRIBUTE = "data-hr-kind";
 
 const KIND_NAMES: readonly string[] = DOC_KINDS;
@@ -19,7 +19,7 @@ export const isDocKind = (value: string): value is DocKind => KIND_NAMES.include
 
 export interface NewDocumentInput {
   readonly kind: DocKind;
-  /** 纯文本标题（写进 `<title>` 与 `<h1>`，这里负责转义）。 */
+  /** Plain-text title (written into `<title>` and `<h1>`; escaping is handled here). */
   readonly title: string;
 }
 
@@ -105,7 +105,7 @@ const articleOf = (kind: DocKind, title: string): string =>
     "</article>",
   ].join("\n");
 
-/** 幻灯片要占满视口，不进 68ch 的阅读版心；其余形态与示例库一样包一层 `.hr-layout` 居中。 */
+/** Slides fill the viewport and skip the 68ch reading column; the other kinds get wrapped in a centered `.hr-layout` like the sample library. */
 const bodyOf = (kind: DocKind, article: string): string =>
   kind === "slides" ? article : `<main class="hr-layout">\n${article}\n</main>`;
 
@@ -122,6 +122,6 @@ ${bodyOf(kind, articleOf(kind, title))}
 </html>
 `;
 
-/** 骨架里只手写 `<article data-hr-id="root">`，其余 id 交给 `injectNodeIds`（与 normalize 同一口径）。 */
+/** The skeleton only hand-writes `<article data-hr-id="root">`; the remaining ids come from `injectNodeIds` (same convention as normalize). */
 export const newDocumentHtml = (input: NewDocumentInput): string =>
   serializeHtml(injectNodeIds(parseHtml(skeletonOf(input.kind, escapeText(input.title)))).parsed);

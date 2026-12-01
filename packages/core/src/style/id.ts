@@ -1,4 +1,4 @@
-// 这层管：风格 id 的合法性与路径穿越防线（id 会拼进目录名，一个 `/` 就能逃出去）。
+// This layer: style-id legality and the path-traversal line of defense (an id joins a directory name — one `/` escapes).
 
 import { HrError } from "../hr-error";
 

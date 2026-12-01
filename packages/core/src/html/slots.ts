@@ -1,17 +1,18 @@
-// 这层管：把 `children` 映射成"同标签兄弟序号 + 原始下标"两张索引；不分配 ID、不判内容模型。
+// This layer owns: mapping `children` into two indexes — "same-tag sibling ordinal + raw index"; it assigns no IDs and judges no content model.
 
 import type { HtmlNode } from "./constants";
 
 interface ChildSlot {
-  /** 同标签兄弟序号：只喂 ID 种子，换写法会让既有 `data-hr-id` 全部变。 */
+  /** Same-tag sibling ordinal: feeds only the ID seed — changing the recipe shifts every existing `data-hr-id`. */
   readonly siblingIndex: number;
-  /** 父 `children` 里的原始下标：只喂诊断路径，与解析层同一口径。 */
+  /** The raw index inside the parent's `children`: feeds only diagnostic paths, same convention as the parse layer. */
   readonly childIndex: number;
 }
 
 /**
- * 元素按**同标签**计数（`<p>a<div>b</div><p>c` 的两个 `<p>` 是 0 和 1），非元素记 -1。
- * 注入器与 `injectSeedOf` 共用这一张表：两边口径一变，`replace` 复算出的 ID 就会与 normalize 错开。
+ * Elements are counted **per tag** (the two `<p>` in `<p>a<div>b</div><p>c` are 0 and 1), non-elements get -1.
+ * The injector and `injectSeedOf` share this one table: if either convention changes, the IDs that
+ * `replace` recomputes drift away from normalize's.
  */
 export const childSlots = (children: readonly HtmlNode[]): readonly ChildSlot[] => {
   const seen = new Map<string, number>();

@@ -1,4 +1,4 @@
-// 这层管：字节 ↔ 文本的严格往返与读取失败翻译；不含业务规则、不碰路径校验。
+// This layer: strict bytes ↔ text round-trip and read-failure translation; no business rules, no path validation.
 
 import { HrError } from "../hr-error";
 import { failureOf } from "./errors";
@@ -6,7 +6,7 @@ import type { FileSystem } from "./ports";
 
 const encoder = new TextEncoder();
 
-/** `ignoreBOM: true` 让 BOM 留在文本里：默认会吞掉它，往返就少 3 字节（往返要求逐字节一致）。 */
+/** `ignoreBOM: true` keeps the BOM in the text: the default would swallow it and the round-trip would lose 3 bytes (round-trip requires byte identity). */
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 export const encodeUtf8 = (text: string): Uint8Array => encoder.encode(text);

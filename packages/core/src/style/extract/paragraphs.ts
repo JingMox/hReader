@@ -1,4 +1,4 @@
-// 这层管：语料 → 纯文字段落 → 句数（Markdown 行块与 HTML 块元素两套切分）；不统计、不判定风格。
+// This layer: corpus → plain-text paragraphs → sentence counts (two splittings: Markdown line blocks and HTML block elements); doesn't compute statistics, doesn't judge styles.
 
 import { injectNodeIds, parseHtml } from "../../html";
 import type { HtmlNode, ParsedHtml } from "../../html";
@@ -8,8 +8,9 @@ import type { DocumentModel } from "../../model";
 import type { CorpusText } from "./contracts";
 
 /**
- * HTML 侧算"叙述正文"的块元素：标题、代码、表格与 Markdown 侧同口径排除。
- * 只列 `BLOCK_TAGS` 里的标签——不在那里的元素永不成为模型节点，列进来是死条目。
+ * Block elements that count as "narrative text" on the HTML side: headings, code, tables are excluded by
+ * the same accounting as the Markdown side. Only tags from `BLOCK_TAGS` are listed — an element not there
+ * never becomes a model node; listing one is a dead entry.
  */
 const PARAGRAPH_TAGS: ReadonlySet<string> = new Set(["p", "li", "blockquote"]);
 
@@ -35,7 +36,7 @@ const REFERENCE_DEFINITION = /^\s*\[[^\]]+\]:/u;
 
 const FRONT_MATTER = /^---$/u;
 
-/** 两行软换行拼接：只有两侧都是 ASCII 字母数字时才补空格，中文软换行不该被撑开。 */
+/** Two-line soft-wrap join: a space is inserted only when both sides are ASCII alphanumeric — a Chinese soft wrap mustn't be stretched. */
 const needsSpace = (left: string, right: string): boolean => {
   const last = left.charAt(left.length - 1);
   const first = right.charAt(0);
@@ -48,11 +49,11 @@ const joinSoft = (lines: readonly string[]): string =>
     "",
   );
 
-/** 去掉列表/引用标记：它们各自成段，但标记本身不算正文。 */
+/** Strip list/quote markers: each forms its own paragraph, but the marker itself isn't content. */
 const stripMarker = (line: string): string =>
   line.replace(LIST_MARKER, "").replace(QUOTE_MARKER, "");
 
-/** 结构性行（标题/表格/分隔线/整行 HTML 标签/链接定义）不进正文段落。 */
+/** Structural lines (headings/tables/rules/whole-line HTML tags/link definitions) don't enter content paragraphs. */
 const isStructuralLine = (line: string): boolean =>
   HEADING.test(line) ||
   HORIZONTAL_RULE.test(line) ||
@@ -60,7 +61,7 @@ const isStructuralLine = (line: string): boolean =>
   HTML_TAG_LINE.test(line) ||
   REFERENCE_DEFINITION.test(line);
 
-/** 只有首个非空行是 `---` 时才按 front matter 跳过：正文里的 `---` 是分隔线，不是块首。 */
+/** Only when the first non-empty line is `---` is it skipped as front matter: a `---` inside content is a divider, not a block head. */
 const frontMatterEnd = (lines: readonly string[]): number => {
   let opening = -1;
   for (const [index, line] of lines.entries()) {
@@ -75,7 +76,7 @@ const frontMatterEnd = (lines: readonly string[]): number => {
   return 0;
 };
 
-/** @internal 仅供统计层的边界测试直接驱动行级切分；对外入口是 `paragraphTextsOf`。 */
+/** @internal Only for the statistics layer's boundary tests to drive line-level splitting directly; the public entry is `paragraphTextsOf`. */
 export const markdownParagraphsOf = (text: string): readonly string[] => {
   const lines = text.replaceAll("\r\n", "\n").replaceAll("\r", "\n").split("\n");
   const paragraphs: string[] = [];
@@ -118,8 +119,9 @@ const hasArticle = (node: HtmlNode): boolean =>
   (node.kind === "element" && node.tag === ARTICLE) || childrenOf(node).some(hasArticle);
 
 /**
- * 另存下来的网页大多没有 `<article>`，而模型派生要求恰好一个。
- * 只在这里补一层空壳：改阅读器的派生语义会让真实文档的 `invalid_document` 失去意义。
+ * Most saved-as web pages lack `<article>`, while model derivation requires exactly one.
+ * Only here is an empty shell wrapped: changing the reader's derivation semantics would strip real
+ * documents' `invalid_document` of meaning.
  */
 const withArticle = (parsed: ParsedHtml): ParsedHtml =>
   hasArticle(parsed.root)
@@ -130,9 +132,10 @@ const withArticle = (parsed: ParsedHtml): ParsedHtml =>
       };
 
 /**
- * 文档模型只把带 `data-hr-id` 的块级元素算作节点，其余文本会被吸进最近的祖先：
- * 用户给的 HTML 语料通常没有 id，所以先注入——补全缺失 id；不合法 id 被改写并追加
- * `invalid_hr_id` 诊断；文本节点原样透传。
+ * The document model counts only block elements carrying `data-hr-id` as nodes — other text gets absorbed
+ * into the nearest ancestor: user-supplied HTML corpus usually has no ids, so inject first — missing ids
+ * are filled; illegal ids are rewritten with an `invalid_hr_id` diagnostic appended; text nodes pass
+ * through as-is.
  */
 const htmlParagraphsOf = (text: string): readonly string[] =>
   paragraphsOfModel(toDocumentModel(injectNodeIds(withArticle(parseHtml(text))).parsed));
@@ -147,16 +150,16 @@ export const paragraphTextsOf = (corpus: readonly CorpusText[]): readonly string
 
 const TERMINATORS = "。！？!?…";
 
-/** ASCII 句点只在"后面是空白或行尾"时算句末：`3.5`、`v1.0.1` 不是两句。 */
+/** An ASCII period only counts as sentence end "when followed by whitespace or line end": `3.5`, `v1.0.1` aren't two sentences. */
 const isAsciiPeriodEnd = (text: string, index: number): boolean => {
   if (text.charAt(index) !== ".") return false;
   const next = text.charAt(index + 1);
   return next === "" || SPACE.test(next);
 };
 
-/** 分号不算句末：`；` 连的是小句，`。！？!?…` 与行尾句点才结束一句。
+/** A semicolon isn't a sentence end: `；` joins clauses — `。！？!?…` and line-end periods finish a sentence.
  *
- * @internal 仅供统计层与边界测试使用；对外只经 `statisticsOf` 露出汇总量。
+ * @internal Only for the statistics layer and boundary tests; externally only aggregates surface via `statisticsOf`.
  */
 export const sentenceCountOf = (text: string): number => {
   let count = 0;
@@ -167,7 +170,7 @@ export const sentenceCountOf = (text: string): number => {
       previousTerminator = false;
       continue;
     }
-    // 连写的"？！"/"……"只算一次：它们还收在同一个句尾。
+    // Consecutive "？！"/"……" count once: they still close at the same sentence end.
     if (!previousTerminator) count += 1;
     previousTerminator = true;
   }

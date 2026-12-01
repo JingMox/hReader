@@ -1,4 +1,4 @@
-// 这层管：内置预设 `feynman-tech` 的语言维度（费曼式讲解调性）；不含逻辑、不碰 IO。
+// This layer: the language dimension of builtin preset `feynman-tech` (Feynman-style explanatory tone); no logic, no IO.
 
 import type { StyleSpec } from "../contracts";
 

@@ -1,4 +1,4 @@
-// 这层管：片段校验（先按 HTML5 容错解析成树，再校验恰好一个根元素 + 表格上下文 + 可执行内容拒绝名单）并剥掉片段自带 ID；不分配 ID、不碰 IO。
+// This layer: fragment validation (parse error-tolerantly into a tree per HTML5, then validate exactly-one-root-element + table context + executable-content reject list) and stripping fragment-brought IDs; no ID assignment, no IO.
 
 import type { Diagnostic, HtmlElementNode, HtmlNode } from "../../html/constants";
 import { HR_ID_ATTRIBUTE } from "../../html/constants";
@@ -28,9 +28,11 @@ import {
 import { walkElements } from "./walk";
 
 /**
- * 片段根是表格/下拉结构元素时，解析必须套上它的祖先链：脱离表格上下文单独解析，解析器会丢弃这些标签
- * （只剩字面文本）或把它们 foster-parent 移出表格。套上祖先链后，"`<tr>` 片段"解析回来仍是那个 `<tr>`。
- * 值 = 让片段根成为最深层容器**直接子节点**所需的开标签序列。
+ * When the fragment root is a table/select-structure element, parsing must wrap it in its ancestor chain:
+ * parsed alone out of table context, the parser drops those tags (leaving literal text) or foster-parents
+ * them out of the table. Wrapped in the ancestor chain, a "`<tr>` fragment" parses back as that `<tr>`.
+ * Value = the open-tag sequence needed to make the fragment root a **direct child** of the deepest
+ * container.
  */
 const CONTEXT_ANCESTORS: Readonly<Record<string, readonly string[]>> = {
   colgroup: ["table"],
@@ -46,12 +48,12 @@ const CONTEXT_ANCESTORS: Readonly<Record<string, readonly string[]>> = {
   optgroup: ["select"],
 };
 
-/** 片段里第一个根级标签名（小写）；纯文本片段没有标签，返回 undefined。 */
+/** The fragment's first root-level tag name (lowercase); a pure-text fragment has no tag — returns undefined. */
 const FIRST_TAG = /^\s*<\s*([a-zA-Z][a-zA-Z0-9-]*)/u;
 
 const firstTagOf = (html: string): string | undefined => FIRST_TAG.exec(html)?.[1]?.toLowerCase();
 
-/** 把片段套进祖先链一起解析；只拼固定标签名，无用户输入。 */
+/** Wrap the fragment in the ancestor chain and parse together; only fixed tag names are joined, no user input. */
 const inContext = (html: string, ancestors: readonly string[]): string =>
   ancestors.map((tag) => `<${tag}>`).join("") +
   html +
@@ -61,8 +63,8 @@ const inContext = (html: string, ancestors: readonly string[]): string =>
     .join("");
 
 const directChildTag = (node: HtmlNode, tag: string): HtmlElementNode | undefined => {
-  // 调用方只传 document 或 element（见 `ancestorChainOf` 的 root 与 `throughShells` 的栈，两者都只放外壳），
-  // `[]` 分支是类型收窄专用，跑不到。
+  // The caller only passes document or element (see `ancestorChainOf`'s root and `throughShells`'s stack — both hold only shells),
+  // so the `[]` branch is a type-narrowing-only branch — unreachable.
   /* v8 ignore next */
   const children = node.kind === "element" || node.kind === "document" ? node.children : [];
   return children.find(
@@ -71,9 +73,10 @@ const directChildTag = (node: HtmlNode, tag: string): HtmlElementNode | undefine
 };
 
 /**
- * 沿祖先链下钻到最深层容器元素：每层优先取直接子节点（解析器就是这么放结构元素的），
- * 只有第一层需要穿过外壳（`document`/`html`/`head`/`body`）。
- * 返回整条链（包装器逐个都在里面），`contextOf` 取链尾。
+ * Descend the ancestor chain to the deepest container element: prefer direct children at each level
+ * (that's where the parser puts structure elements); only the first level needs to go through shells
+ * (`document`/`html`/`head`/`body`). The whole chain is returned (every wrapper inside it); `contextOf`
+ * takes the tail.
  */
 const ancestorChainOf = (
   root: HtmlNode,
@@ -85,7 +88,7 @@ const ancestorChainOf = (
   let node = directChildTag(root, first) ?? throughShells(root, first);
   if (node !== undefined) chain.push(node);
   for (const tag of rest) {
-    // 解析器要么把整条包装链建出来，要么就建不出来：异常情况已被下面的 `throughShells` + `contextOf` 兜底。
+    // The parser either builds the whole wrapping chain or can't build it: anomalies are already covered by `throughShells` + `contextOf` below.
     /* v8 ignore next */
     if (node === undefined) break;
     node = directChildTag(node, tag);
@@ -97,8 +100,8 @@ const ancestorChainOf = (
 const contextOf = (root: HtmlNode, ancestors: readonly string[]): HtmlElementNode => {
   const chain = ancestorChainOf(root, ancestors);
   const context = chain.at(-1);
-  // 上下文包装链由 `inContext` 写进片段再交给解析器；解析器顶多截短（就成上位报错），不会凭空补链。
-  // 因此“链不全 / 容器缺失”只能靠变异证明（比如让 `CONTEXT_ANCESTORS` 写错），正常路径跑不到。
+  // The context wrapping chain is written into the fragment by `inContext` before parsing; the parser can at most truncate it (becoming the previous error), never invent a chain.
+  // So "incomplete chain / missing container" is only reachable via mutation proof (e.g. writing `CONTEXT_ANCESTORS` wrong) — unreachable on the normal path.
   /* v8 ignore start */
   if (chain.length !== ancestors.length || context === undefined) {
     throw new HrError(
@@ -110,14 +113,14 @@ const contextOf = (root: HtmlNode, ancestors: readonly string[]): HtmlElementNod
   return context;
 };
 
-/** 只在外壳层里找目标标签（`document`/`html`/`body`），不跨内容层——内容层的层级由 `contextOf` 逐层走。 */
+/** Look for the target tag only inside shell levels (`document`/`html`/`body`), never across content levels — content-level hierarchy is walked level by level by `contextOf`. */
 const throughShells = (root: HtmlNode, tag: string): HtmlElementNode | undefined => {
   const stack: HtmlNode[] = [root];
   for (const node of drainStack(stack)) {
     const found = directChildTag(node, tag);
     if (found !== undefined) return found;
-    // 防御兜底（只靠变异证明跑不到）：栈里只放根（document）与外壳元素，`shellChildren` 对它们必有值；
-    // 而“容器没进树”这种情形走不到这里——`inContext` 已把包装标签写进片段，缺链就是 `contextOf` 的 `invalid_fragment`。
+    // Defensive fallback (only mutation proof reaches it): the stack holds only the root (document) and shell elements, so `shellChildren` always has values for them;
+    // and "the container didn't make it into the tree" can't reach here — `inContext` already wrote the wrapping tags into the fragment; a missing chain is `contextOf`'s `invalid_fragment`.
     /* v8 ignore start */
     for (const child of shellChildren(node) ?? []) stack.push(child);
   }
@@ -127,7 +130,7 @@ const throughShells = (root: HtmlNode, tag: string): HtmlElementNode | undefined
 
 const forbidden = (message: string): HrError => new HrError("forbidden_content", message);
 
-/** `values` 的分隔符只认分号（SMIL 规范）：逗号/空白属于同一项，不能拿来切。 */
+/** `values`' separator only recognizes semicolons (SMIL spec): commas/whitespace belong to the same item and can't split. */
 const LIST_SEPARATOR = ";";
 
 const assertTagAllowed = (node: HtmlElementNode): void => {
@@ -142,13 +145,13 @@ const assertTagAllowed = (node: HtmlElementNode): void => {
   }
 };
 
-/** 危险协议的判定只此一处：属性值与 SVG 动画取值共用，避免两套口径漂移。 */
+/** The one and only dangerous-scheme judgment site: shared by attribute values and SVG-animation values so two accountings can't drift. */
 const forbiddenUrlOf = (raw: string): string | undefined =>
   FORBIDDEN_VALUE_PREFIXES.find((candidate) => normalizedUrl(raw).startsWith(candidate));
 
 /**
- * 列表取值（SMIL 的 `values`、以及任何可能写成 `a;b` 的属性）必须**逐项**判：
- * 只对整串做 `startsWith` 时 `values="safe;javascript:…"` 会直接绕过。
+ * List values (SMIL's `values`, and any attribute that can be written as `a;b`) must be judged **item by
+ * item**: a `startsWith` on the whole string lets `values="safe;javascript:…"` slip straight through.
  */
 const forbiddenInList = (raw: string): string | undefined => {
   for (const candidate of raw.split(LIST_SEPARATOR)) {
@@ -170,10 +173,10 @@ const assertAttributesAllowed = (node: HtmlElementNode): void => {
   }
 };
 
-/** 动画改的是"元素级 URL 属性"时必须与直接写 `href` **同口径**（都按 `;` 逐项判），否则就是绕过面。 */
+/** When animation rewrites an "element-level URL attribute" it must be judged with the **same accounting** as a direct `href` (both item-by-item on `;`), otherwise it's a bypass surface. */
 const ANIMATION_URL_TARGETS: ReadonlySet<string> = new Set(["href", "src", "xlink:href"]);
 
-/** `values` 是 SMIL 的分号列表；`to/from/by` 是单值（单值里的分号属于相对 URL 本身）。 */
+/** `values` is SMIL's semicolon list; `to/from/by` are single values (a semicolon inside a single value belongs to a relative URL itself). */
 const ANIMATION_LIST_ATTRIBUTE = "values";
 const ANIMATION_SINGLE_ATTRIBUTES: readonly string[] = ["to", "from", "by"];
 
@@ -181,7 +184,7 @@ const forbidValue = (node: HtmlElementNode, name: string, prefix: string): never
   throw forbidden(`片段含 SVG <${node.tag} ${name}="${prefix}…">（可写危险 URL），已拒绝`);
 };
 
-/** SVG 动画元素能改写父节点事件属性（`attributeName="onload"`），必须按 svg 上下文单独判。 */
+/** SVG animation elements can rewrite parent-node event attributes (`attributeName="onload"`) — must be judged in svg context separately. */
 const assertAnimationAllowed = (node: HtmlElementNode): void => {
   if (!SVG_EVENT_TAGS.has(node.tag)) return;
   const target = normalizedUrl(attributeValueLoose(node.attrs, "attributename") ?? "");
@@ -198,7 +201,7 @@ const assertAnimationAllowed = (node: HtmlElementNode): void => {
   if (listPrefix !== undefined) forbidValue(node, ANIMATION_LIST_ATTRIBUTE, listPrefix);
 };
 
-/** 只在 `<svg>` 子树里判：树外的同名标签没有改写父属性的能力，不该被误杀。 */
+/** Judge only inside `<svg>` subtrees: same-named tags outside the tree can't rewrite parent attributes and mustn't be killed by mistake. */
 const assertSvgAnimations = (svg: HtmlElementNode): void => {
   walkElements(svg, assertAnimationAllowed);
 };
@@ -212,8 +215,9 @@ const assertNoForbiddenContent = (root: HtmlNode): void => {
 };
 
 /**
- * 对外契约：入参不合法必须是 `invalid_html`，不能漏成 TypeError。
- * `parseFragment` 在 `parseHtml` 之前还有 token 扫描，类型外的入参必须先在这里被拦住。
+ * Outward contract: illegal input must be `invalid_html`, not leak out as a TypeError.
+ * `parseFragment` also has a token scan before `parseHtml`, so out-of-type input must be stopped here
+ * first.
  */
 function assertHtmlString(html: unknown): asserts html is string {
   if (typeof html !== "string") {
@@ -221,21 +225,23 @@ function assertHtmlString(html: unknown): asserts html is string {
   }
 }
 
-/** 片段结果的返回面：`warnings` 是片段自己的解析诊断；`rootId` 是片段根**显式带过的** id（剥前取）。 */
+/** The fragment result's return face: `warnings` is the fragment's own parse diagnostics; `rootId` is the id the fragment root **explicitly brought** (taken before stripping). */
 interface FragmentResult {
   readonly root: HtmlNode;
   readonly warnings: readonly Diagnostic[];
-  /** 片段自带、已被丢弃的 `data-hr-id`；没带就是 `undefined`。 */
+  /** The fragment's own `data-hr-id`, already discarded; `undefined` if it didn't bring one. */
   readonly rootId: string | undefined;
 }
 
 /**
- * 片段根上自带的 `data-hr-id` 一律剥掉：ID 只能由注入器按整篇文档重新分配。
- * 这一版把解析诊断一并回给调用方（`applyPatch` 当 warning 上浮）；只要树的调用方用 `parseFragment`。
+ * A `data-hr-id` brought by the fragment root is always stripped: IDs can only be re-assigned by the
+ * injector against the whole document. This version also returns parse diagnostics to the caller
+ * (`applyPatch` floats them up as warnings); callers wanting just the tree use `parseFragment`.
  */
 /**
- * 片段自带的 id 一律被剥掉（id 由 hreader 生成）：真扔掉了一个不同的 id 就得说一声。
- * `finalRootId` 是注入后新根的 id——与片段自带的一致时不算"忽略"。
+ * An id brought by the fragment is always stripped (ids are generated by hreader): if a different id was
+ * really thrown away it must be reported. `finalRootId` is the injected new root's id — matching the
+ * fragment's own doesn't count as "ignored".
  */
 export const fragmentIdWarnings = (
   fragmentRootId: string | undefined,
@@ -252,37 +258,37 @@ export const fragmentIdWarnings = (
       ];
 
 export const parseFragmentWithDiagnostics = (html: string): FragmentResult => {
-  // 空片段是"内容不成立"；非字符串与 parseHtml 同口径（invalid_html）。
+  // An empty fragment is "content doesn't hold"; non-strings take the same accounting as parseHtml (invalid_html).
   assertHtmlString(html);
   if (html.trim().length === 0) {
     throw new HrError("invalid_fragment", "片段为空或只有空白：必须恰好有一个根元素");
   }
-  // 先解析、后校验：可选结束标签（`<li>a<li>b` 等）由 HTML5 容错解析自动闭合，
-  // 不能在解析前拿原始源码当平衡错误拒绝。表格/下拉结构片段先套上祖先链再解析，
-  // 否则解析器会把它们整个丢掉；根数校验仍在解析后的树上做。
+  // Parse first, validate after: optional end tags (`<li>a<li>b` etc.) are auto-closed by HTML5 error-tolerant parsing,
+  // so raw source can't be rejected as a balance error before parsing. Table/select-structure fragments get the ancestor chain wrapped first,
+  // otherwise the parser drops them wholesale; root-count validation still happens on the parsed tree.
   const rootTag = firstTagOf(html);
   const ancestors = (rootTag === undefined ? undefined : CONTEXT_ANCESTORS[rootTag]) ?? [];
-  // token 级自证放在解析前：`</table>` 逃逸与“解析器会丢标签”都能在解析前就拒绝。
+  // Token-level self-verification runs before parsing: `</table>` escapes and "the parser will drop tags" can both be rejected pre-parse.
   const tokens = scanTokens(html, ancestors);
   assertNoAncestorClosed(tokens, ancestors);
   const parsed = parseHtml(ancestors.length === 0 ? html : inContext(html, ancestors));
   assertNoForbiddenContent(parsed.root);
   assertTokensSurvived(tokens, parsed.root, ancestors);
-  // 套了祖先链时，片段根是**最深层容器的子节点**，不能把容器自己算进根列表；
-  // 包装链之外的节点必须先归零：那就是 foster parenting 挤出去、投影时会静默丢掉的部分。
+  // With the ancestor chain wrapped, the fragment root is a **child of the deepest container** — the container itself must not enter the root list;
+  // nodes outside the wrapping chain must be zeroed first: those are the parts squeezed out by foster parenting and silently lost in projection.
   const chain = ancestorChainOf(parsed.root, ancestors);
   assertNothingEscaped(parsed.root, chain);
   const context = ancestors.length === 0 ? undefined : contextOf(parsed.root, ancestors);
   const candidates =
     context === undefined ? contentNodesOf(parsed.root) : context.children.filter(isContentNode);
   const root = singleElementOf(candidates);
-  // id 归产品所有：片段自带的 id 一律剥掉，但先记下它——调用方要靠它发 `fragment_ids_ignored`。
+  // ids belong to the product: a fragment-brought id is always stripped, but record it first — the caller needs it to emit `fragment_ids_ignored`.
   const rootId = attributeValueLoose(root.attrs, HR_ID_ATTRIBUTE);
   const stripped = stripHrIds(root);
-  // 排版约束在写入时就查：片段照样落盘，但组件结构不对 / 带内联 style 会跟回执一起上浮。
+  // Layout constraints are checked at write time: the fragment still lands, but a wrong component structure / inline styles float up with the receipt.
   const warnings = [...parsed.diagnostics, ...checkLayout(stripped)];
   return { root: stripped, warnings, rootId };
 };
 
-/** 只要片段树的调用方（对外公开面）：诊断丢不丢由调用方自己决定。 */
+/** Callers wanting only the fragment tree (the public face): whether diagnostics are dropped is the caller's own decision. */
 export const parseFragment = (html: string): HtmlNode => parseFragmentWithDiagnostics(html).root;

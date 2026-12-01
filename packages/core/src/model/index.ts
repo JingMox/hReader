@@ -1,4 +1,4 @@
-// 这层管：模型子模块门面（派生 + 校验 + 模型类型）；不做 HTML 解析、不碰 IO。
+// This layer owns: the model submodule's facade (derive + validate + model types); it does no HTML parsing and touches no IO.
 
 export { classifyDocument } from "./classify";
 export { toDocumentModel } from "./derive";

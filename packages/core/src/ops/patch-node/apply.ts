@@ -1,4 +1,4 @@
-// 这层管：patch 的纯变换（校验 → 定位 → 只改写目标源码区间 → 片段 ID 重注入）；不碰 IO、不改入参。
+// This layer: patch's pure transformation (validate → locate → rewrite only the target's source span → re-inject fragment IDs); no IO, no input mutation.
 
 import type { Diagnostic, HtmlElementNode, HtmlNode, SourceSpan } from "../../html/constants";
 import { ARTICLE_TAG, HR_ID_ATTRIBUTE } from "../../html/constants";
@@ -22,7 +22,7 @@ import { fragmentIdWarnings, parseFragmentWithDiagnostics } from "./fragment";
 import { collectHrIds, stripHrIds } from "./ids";
 import { findElement, parentElementOf } from "./locate";
 
-/** 无内容的 `delete` 与必须带内容的四种分开：后面的分支因此不需要"html 是否缺失"的二次判定。 */
+/** A contentless `delete` is separated from the four content-required actions: later branches need no second "is html missing" judgment. */
 type FragmentRequest =
   | { readonly action: "delete" }
   | { readonly action: Exclude<PatchAction, "delete">; readonly html: string };
@@ -30,7 +30,7 @@ type FragmentRequest =
 interface Located {
   readonly target: HtmlElementNode;
   readonly targetId: string;
-  /** 目标就是最外层 `<article>`：只允许 replace / append，且按"内容区域"而非整元素换。 */
+  /** The target is the outermost `<article>` itself: only replace / append allowed, and it swaps by "content region", not the whole element. */
   readonly isRoot: boolean;
 }
 
@@ -40,20 +40,20 @@ interface Splice {
   readonly text: string;
   readonly newIds: readonly string[];
   readonly replacedIds: readonly ReplacedId[];
-  /** 片段自己的解析诊断（如 `duplicate_attribute` 属性被吞）：上浮给调用方当 warning。 */
+  /** The fragment's own parse diagnostics (e.g. a swallowed `duplicate_attribute`): floated up to the caller as warnings. */
   readonly warnings: readonly Diagnostic[];
 }
 
 interface Injected {
   readonly text: string;
   readonly newIds: readonly string[];
-  /** 注入后片段根元素拿到的 id：`replace` 靠它把旧 id 映射到新 id。 */
+  /** The id the fragment root element gets after injection: `replace` maps the old id to the new id through it. */
   readonly rootId: string | undefined;
 }
 
 const NO_DIAGNOSTICS: readonly Diagnostic[] = [];
 
-/** locations 模式下每个元素都有 span（隐含骨架为零宽），这里只取值，不回答"元素在不在"。 */
+/** Under locations mode every element has a span (implicit skeletons are zero-width); here we only read it — "does the element exist" isn't answered. */
 const spanOrZero = (target: HtmlElementNode): SourceSpan => ({ ...ZERO_SPAN, ...target.span });
 
 const isKnownAction = (value: string): boolean => PATCH_ACTIONS.some((action) => action === value);
@@ -79,7 +79,7 @@ const locateById = (root: HtmlNode, targetId: string): HtmlElementNode => {
     (node) => attributeValue(node.attrs, HR_ID_ATTRIBUTE) === targetId,
   );
   if (found === undefined) {
-    // 全文一个 id 都没有：不是“id 写错了”，而是这份文档从没规范化过（B-03）。
+    // Not a single id in the whole document: not "the id is wrong" but this document was never normalized (B-03).
     if (collectHrIds(root).length === 0) {
       throw new HrError(
         "needs_normalize",
@@ -105,18 +105,18 @@ const locateTarget = (root: HtmlNode, targetId: string): Located => {
     return { target: article, targetId, isRoot: true };
   }
   const target = locateById(root, targetId);
-  // 按身份判而不是按 tag：`<article id="root">` 这种"id 撞到骨架"的输入也必须走 root 规则。
+  // Judge by identity, not by tag: input like `<article id="root">` (an id colliding with the skeleton) must also take the root rule.
   return { target, targetId, isRoot: target === article };
 };
 
-/** #12 的"规范内容"：剥掉 `data-hr-id` 后序列化；重复执行不会因为换 ID 而"看起来变了"。 */
+/** #12's "canonical content": serialize after stripping `data-hr-id`; re-running doesn't "look changed" because of swapped IDs. */
 const contentKey = (nodes: readonly HtmlNode[]): string =>
   serializeHtml({
     root: { kind: "document", children: nodes.map((node) => stripHrIds(node)) },
     diagnostics: NO_DIAGNOSTICS,
   });
 
-/** root 目标比的是 `<article>` 的子节点：剥 ID 后的规范形式相同才叫"内容没变"（#12）。 */
+/** A root target compares `<article>`'s children: identical canonical form after ID stripping means "content unchanged" (#12). */
 const sameContent = (located: Located, fragment: HtmlNode): boolean =>
   contentKey(located.isRoot ? located.target.children : [located.target]) ===
   contentKey([fragment]);
@@ -132,14 +132,14 @@ const rangeFor = (
   return isRoot ? { from: span.innerStart, to: span.innerEnd } : { from: span.start, to: span.end };
 };
 
-/** 被 replace 掉的节点连同 ID 消失：从保留集摘掉，重复 patch 才能重导出同 ID 保持幂等。 */
+/** A replaced node's ID disappears with it: remove it from the reserved set so a repeated patch can re-derive the same ID and stay idempotent. */
 const withoutSelfId = (reserved: readonly string[], target: HtmlElementNode): readonly string[] => {
   const self = attributeValue(target.attrs, HR_ID_ATTRIBUTE);
-  // self 缺失时 `id !== undefined` 恒真，效果等同“原样返回”，不必再分支。
+  // When self is missing `id !== undefined` is always true — same effect as "return as-is", no extra branch needed.
   return reserved.filter((id) => id !== self);
 };
 
-/** 摘掉整个被替换区间的 ID，避免复算原 ID 被迫带 `-2` 后缀导致未改子树锚点丢失（④）。 */
+/** Strip the IDs of the entire replaced span, so recomputing original IDs isn't forced onto `-2` suffixes that lose unchanged-subtree anchors (④). */
 const withoutReplacedIds = (
   reserved: readonly string[],
   target: HtmlElementNode,
@@ -151,13 +151,13 @@ const withoutReplacedIds = (
 
 interface ReplaceScope {
   readonly reserved: readonly string[];
-  /** 片段根在文档里的原位置：`root` 目标不适用。 */
+  /** The fragment root's original position in the document: doesn't apply to a `root` target. */
   readonly seed: ReturnType<typeof injectSeedOf>;
-  /** 片段新根要继承的目标 id：`replace` 时 id 归产品所有，不能跟着新内容重算。 */
+  /** The target id the fragment's new root should inherit: under `replace` the id belongs to the product — can't be recomputed with the new content. */
   readonly rootId: string | undefined;
 }
 
-/** `replace` 的保留集、种子与根 id：`root` 目标只摘自身 ID、不继承根 id。 */
+/** `replace`'s reserved set, seed and root id: a `root` target strips only its own ID and doesn't inherit a root id. */
 const replaceScopeOf = (
   root: HtmlNode,
   located: Located,
@@ -194,7 +194,7 @@ const injectFragment = (
   };
 };
 
-/** `from` = 片段根自带的 id，`to` = 新根继承的目标 id；无自带 id 或 root 目标为空。 */
+/** `from` = the id the fragment root brought, `to` = the target id the new root inherits; empty when there's no brought id or the target is root. */
 const replacedIdsOf = (
   located: Located,
   action: PatchAction,
@@ -207,7 +207,7 @@ const replacedIdsOf = (
   return [{ from: fragmentRootId, to }];
 };
 
-/** 片段最终落在谁的子节点里：`append` 落在目标自身，其余三种落在目标原来的位置（父容器）。 */
+/** Whose children the fragment finally lands in: `append` lands inside the target itself; the other three land at the target's original position (parent container). */
 const containerOf = (
   root: HtmlNode,
   located: Located,
@@ -215,7 +215,7 @@ const containerOf = (
 ): HtmlElementNode | undefined =>
   action === "append" ? located.target : parentElementOf(root, located.target);
 
-/** `delete` 就是"把目标区间替换成空串"：不注入、不产新 id，警告自然也没有。 */
+/** `delete` is "replace the target's span with an empty string": no injection, no new ids, and naturally no warnings. */
 const deleteSplice = (span: SourceSpan): Splice => ({
   from: span.start,
   to: span.end,
@@ -225,7 +225,7 @@ const deleteSplice = (span: SourceSpan): Splice => ({
   warnings: [],
 });
 
-/** 零跨度说明文件里尚无该元素源码区间（未拆开的隐含 `<p>`）：拦 `delete`/`replace`，放行插入类。 */
+/** A zero-width span means the file has no source span for this element yet (an un-split implicit `<p>`): block `delete`/`replace`, allow insert-type actions. */
 const assertByteSpan = (span: SourceSpan, targetId: string, action: PatchAction): void => {
   if (action !== "delete" && action !== "replace") return;
   if (span.start !== span.end) return;
@@ -247,7 +247,7 @@ const spliceFor = (
   }
   assertByteSpan(span, located.targetId, request.action);
   if (request.action === "delete") return deleteSplice(span);
-  // 片段的解析诊断不再静默丢：`duplicate_attribute` 这类意味着“写出去的字节里少了东西”，必须让用户看见。
+  // Fragment parse diagnostics are no longer silently dropped: `duplicate_attribute` and friends mean "the written bytes lost something" — the user must see it.
   const {
     root: fragment,
     warnings,
@@ -255,7 +255,7 @@ const spliceFor = (
   } = parseFragmentWithDiagnostics(request.html);
   const container = containerOf(root, located, request.action);
   if (container !== undefined) assertFragmentFits(container, fragment);
-  // 内容相同就原样返回，不重新注入（否则同一内容重复 patch 会一直换 ID）。
+  // Identical content returns as-is without re-injection (otherwise repeating the same patch keeps swapping IDs).
   if (request.action === "replace" && sameContent(located, fragment)) return undefined;
   const scope =
     request.action === "replace"
@@ -270,7 +270,7 @@ const spliceFor = (
   };
 };
 
-/** 纯字符串进出：只拼接目标元素的源码区间，等价内容再 patch 一次不产新 ID、不改文件。 */
+/** Pure string in/out: only splices the target element's source span; re-patching equivalent content produces no new IDs and doesn't change the file. */
 export const applyPatch = (html: string, request: PatchRequest): PatchOutcome => {
   if (!isKnownAction(request.action)) {
     throw new HrError("invalid_input", `未知 action：${request.action}`);
@@ -282,7 +282,7 @@ export const applyPatch = (html: string, request: PatchRequest): PatchOutcome =>
   if (splice === undefined) {
     return { html, newIds: [], replacedIds: [], changed: false, warnings: [] };
   }
-  // 走到这里必然有字节变化：等值分支已在上面提前返回。
+  // Reaching here means bytes definitely changed: the equivalence branch already returned above.
   return {
     html: `${html.slice(0, splice.from)}${splice.text}${html.slice(splice.to)}`,
     newIds: splice.newIds,

@@ -1,14 +1,15 @@
-// 这层管：`StyleSpec` → YAML 文本（键序固定、标量一律双引号）；不校验语义、不落盘。
+// This layer: `StyleSpec` → YAML text (fixed key order, scalars always double-quoted); no semantic validation, doesn't land on disk.
 
 import { stringify } from "yaml";
 
 import type { StyleSpec } from "../contracts";
 
 /**
- * 空列表输出为 `[]`（键后面什么都不写在 YAML 里是 null，会被严格解析器判成类型错）；
- * `lineWidth: 0` 关掉折行，`aliasDuplicateObjects: false` 避免共享数组被写成 `&a1` / `*a1`。
+ * An empty list emits `[]` (a key with nothing after it is null in YAML — strict parsers would call it a
+ * type error); `lineWidth: 0` disables line folding; `aliasDuplicateObjects: false` keeps shared arrays
+ * from being written as `&a1` / `*a1`.
  *
- * @internal 只给 extract 自身与序列化边界测试用；对外入口是 `extractStyle`。
+ * @internal Only for extract itself and serialization-boundary tests; the public entry is `extractStyle`.
  */
 export const styleYamlOf = (spec: StyleSpec): string => {
   const { language } = spec;

@@ -1,4 +1,4 @@
-// 这层管：片段的 token 级自证与根级内容节点判定（tokenizer 计数、包装祖先逃逸、根列表）；不做建树、不碰 IO。
+// This layer: fragment token-level self-verification and root-level content-node judgment (tokenizer counts, wrapper-ancestor escapes, root list); no tree building, no IO.
 
 import { Tokenizer } from "parse5";
 import type { TokenHandler } from "parse5";
@@ -14,7 +14,7 @@ export const isContentNode = (node: HtmlNode): boolean => {
   return node.kind === "text" && node.value.trim().length > 0;
 };
 
-/** 外壳层（document → html → head/body）可以反复出现：非外壳节点即候选根，其余继续下钻。 */
+/** The shell level (document → html → head/body) may repeat: non-shell nodes are candidate roots, the rest keep descending. */
 export const shellChildren = (node: HtmlNode): readonly HtmlNode[] | undefined => {
   if (node.kind === "document") return node.children;
   if (node.kind === "element" && SHELL_TAGS.has(node.tag)) return node.children;
@@ -38,7 +38,7 @@ export const contentNodesOf = (root: HtmlNode): readonly HtmlNode[] => {
 export const singleElementOf = (candidates: readonly HtmlNode[]): HtmlElementNode => {
   const [only] = candidates;
   if (candidates.length === 1 && only?.kind === "element") return only;
-  // 恰好一个根、但它不是元素（注释/纯文本）：报文要和"根数不对"分开，否则用户看到"实际 1 个"会以为程序算错。
+  // Exactly one root but it isn't an element (comment/plain text): the message must differ from "wrong root count", else seeing "actually 1" the user thinks the program miscounted.
   if (candidates.length === 1) {
     throw new HrError("invalid_fragment", "片段的根不是元素（是注释或纯文本），请给一个元素");
   }
@@ -48,14 +48,15 @@ export const singleElementOf = (candidates: readonly HtmlNode[]): HtmlElementNod
   );
 };
 
-/** 报文里把标签名去重后排成 `<a>/<b>`，用户才看得出是哪几个元素被丢了。 */
+/** Dedupe tag names in the message into `<a>/<b>` form so the user can see which elements were dropped. */
 const tagListOf = (tags: readonly string[]): string =>
   [...new Set(tags)].map((tag) => (tag === "文本" ? tag : `<${tag}>`)).join("/");
 
 /**
- * tokenizer 会把 raw-text/RCDATA 容器里的内容当字面文本，不产生子 token：
- * 计数时按标签名整段跳过，否则 `<textarea><b>x</b></textarea>` 会被误判成“丢了 `<b>`”。
- * 名单与 parse5 的 `_switchToTextParsing` / `TokenizerMode` 调用点一一对应。
+ * The tokenizer treats raw-text/RCDATA container contents as literal text and produces no child tokens:
+ * when counting, skip whole sections by tag name, otherwise `<textarea><b>x</b></textarea>` would be
+ * misjudged as "lost `<b>`". The list corresponds one-to-one with parse5's `_switchToTextParsing` /
+ * `TokenizerMode` call sites.
  */
 const TEXT_ONLY_TAGS: ReadonlySet<string> = new Set([
   "iframe",
@@ -69,7 +70,7 @@ const TEXT_ONLY_TAGS: ReadonlySet<string> = new Set([
   "xmp",
 ]);
 
-/** 解析器会自行补出来的元素：`<table><tr>` 补 `<tbody>`、`<table><col>` 补 `<colgroup>`，片段里并没有这些 token。 */
+/** Elements the parser supplies on its own: `<table><tr>` gets `<tbody>`, `<table><col>` gets `<colgroup>` — the fragment doesn't contain these tokens. */
 const IMPLIED_ELEMENTS: ReadonlySet<string> = new Set([
   "body",
   "colgroup",
@@ -80,11 +81,11 @@ const IMPLIED_ELEMENTS: ReadonlySet<string> = new Set([
 
 export interface FragmentTokens {
   readonly startTags: readonly string[];
-  /** 片段里闭合了包装祖先的结束标签（如 `<tbody>` 目标下的 `</table>`）；没有则为 undefined。 */
+  /** An end tag in the fragment that closed a wrapper ancestor (e.g. `</table>` under a `<tbody>` target); undefined if none. */
   readonly closedAncestor: string | undefined;
 }
 
-/** tokenizer 回调之间要共享的计数状态：抽成对象，避免每个回调各自长出一堆分支。 */
+/** Counting state shared across tokenizer callbacks: extracted as an object so each callback doesn't grow its own pile of branches. */
 interface Scanning {
   readonly ancestors: readonly string[];
   readonly startTags: string[];
@@ -136,8 +137,9 @@ const handlerOf = (scan: Scanning): TokenHandler => ({
 });
 
 /**
- * 用 parse5 的 `Tokenizer`（与建树共用一个实现）走原始片段：只数 `startTag` 与包装祖先的闭合深度。
- * 不手写扫描器：手写的扫描器和被扫描的解析器会一起错。
+ * Walk the raw fragment with parse5's `Tokenizer` (shared implementation with tree building): count only
+ * `startTag`s and the close depth of wrapper ancestors. No hand-written scanner: a hand-written scanner and
+ * the scanned parser would be wrong together.
  */
 export const scanTokens = (html: string, ancestors: readonly string[]): FragmentTokens => {
   const scan: Scanning = {
@@ -151,7 +153,7 @@ export const scanTokens = (html: string, ancestors: readonly string[]): Fragment
   return { startTags: scan.startTags, closedAncestor: scan.closedAncestor };
 };
 
-/** `</table>` 之类把包装祖先关掉的结束标签：后面写的内容会被挤到包装器之外、投影时看不见。 */
+/** An end tag like `</table>` that closes a wrapper ancestor: content written after it gets squeezed outside the wrapper and is invisible in projection. */
 export const assertNoAncestorClosed = (
   tokens: FragmentTokens,
   ancestors: readonly string[],
@@ -159,7 +161,7 @@ export const assertNoAncestorClosed = (
   if (tokens.closedAncestor === undefined) return;
   const closed = tokens.closedAncestor;
   const wrapper = ancestors.map((tag) => `<${tag}>`).join("");
-  // 关掉外层 `<table>` 同时也把更深的包装祖先（`tbody`）一起关掉，报文得把两边都点名。
+  // Closing the outer `<table>` also closes deeper wrapper ancestors (`tbody`) — the message must name both sides.
   const inner = ancestors
     .filter((tag) => tag !== closed)
     .map((tag) => `<${tag}>`)
@@ -173,7 +175,7 @@ export const assertNoAncestorClosed = (
   );
 };
 
-/** 解析出的元素按标签名计数（`walkElements` 会带上探针，但这里只数标签）。 */
+/** Count parsed elements by tag name (`walkElements` carries probes, but only tags are counted here). */
 const tagCountsOf = (root: HtmlNode): Map<string, number> => {
   const counts = new Map<string, number>();
   const stack: HtmlNode[] = [root];
@@ -186,10 +188,11 @@ const tagCountsOf = (root: HtmlNode): Map<string, number> => {
 };
 
 /**
- * token 级自证：解析后的元素必须接得住 tokenizer 数出来的起始标签。
- * 解析器在 `select`/`template`/表格上下文里会**整类忽略**起始标签（`<select><div>`、`<td><tr>`），
- * 那些内容写出去就没了，而“解析后恰好一个根”根本看不出来。
- * 不算包装祖先（不在片段 token 里）与解析器补出来的隐含元素（`html/head/body/tbody/colgroup`）。
+ * Token-level self-verification: the parsed elements must account for every start tag the tokenizer counted.
+ * In `select`/`template`/table contexts the parser **ignores whole classes** of start tags (`<select><div>`,
+ * `<td><tr>`); that content is simply gone when written out, while "exactly one root after parsing" can't
+ * see it. Wrapper ancestors (not in fragment tokens) and parser-supplied implicit elements
+ * (`html/head/body/tbody/colgroup`) aren't counted.
  */
 export const assertTokensSurvived = (
   tokens: FragmentTokens,
@@ -218,7 +221,7 @@ export const assertTokensSurvived = (
   );
 };
 
-/** 根到目标的路径（含目标）：判断"哪些节点是包装器"必须看全局，不能只看片段投影。 */
+/** The root-to-target path (incl. the target): judging "which nodes are wrappers" requires the global view, not just the fragment projection. */
 const pathToNode = (root: HtmlNode, target: HtmlNode): readonly HtmlNode[] | undefined => {
   if (root === target) return [root];
   if (root.kind !== "element" && root.kind !== "document") return undefined;
@@ -229,14 +232,14 @@ const pathToNode = (root: HtmlNode, target: HtmlNode): readonly HtmlNode[] | und
   return undefined;
 };
 
-/** 不在包装容器里、不是解析器外壳（`html`/`body`）、却又是片段内容的节点：就是被挤出去的那批。 */
+/** Nodes not inside the wrapping container, not the parser shell (`html`/`body`), yet belonging to the fragment content: the squeezed-out batch. */
 const isStray = (node: HtmlNode, inside: boolean, wrappers: ReadonlySet<HtmlNode>): boolean => {
   if (inside || wrappers.has(node)) return false;
   const shell = node.kind === "element" && SHELL_TAGS.has(node.tag);
   return !shell && isContentNode(node);
 };
 
-/** 包装容器之外、又属于"片段内容"的节点：foster parenting / 静默重排的产物。 */
+/** Nodes outside the wrapping container yet belonging to "fragment content": the products of foster parenting / silent rearrangement. */
 const straysOf = (
   root: HtmlNode,
   context: HtmlNode,
@@ -256,9 +259,10 @@ const straysOf = (
 };
 
 /**
- * 包装器之外的内容：foster parenting 会把 `<td>` 里的 `<p>`/文本挪到 `<table>` 之前，
- * 而根列表只取最深层容器的子节点⇒那部分会被静默丢掉。
- * 只把"容器自身 + 它的祖先"（`html`/`body` 外壳、包装链）算作包装器，其余内容节点就是逃出去的。
+ * Content outside the wrapper: foster parenting moves `<p>`/text inside `<td>` to before `<table>`,
+ * and the root list only takes children of the deepest container ⇒ that part would be silently dropped.
+ * Only "the container itself + its ancestors" (the `html`/`body` shell, the wrapping chain) count as
+ * wrappers; every other content node is an escapee.
  */
 export const assertNothingEscaped = (root: HtmlNode, chain: readonly HtmlElementNode[]): void => {
   const context = chain.at(-1);

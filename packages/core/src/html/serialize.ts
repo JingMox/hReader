@@ -1,4 +1,4 @@
-// 这层管：把 HTML 树还原成字符串（属性保序、raw text 不转义、不美化）；不做校验、不碰 IO。
+// This layer owns: restoring an HTML tree to a string (attributes keep order, raw text is not escaped, no prettifying); no validation, no IO.
 
 import {
   type HtmlDoctypeNode,
@@ -13,7 +13,7 @@ import { drainStack } from "./stack";
 export const escapeText = (value: string): string =>
   value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
-/** 属性值只处理 `&` 和 `"`：其余字符在双引号值里是字面量，多转义会破坏往返。 */
+/** Attribute values only handle `&` and `"`: other characters are literal inside double quotes — over-escaping would break round-tripping. */
 const escapeAttribute = (value: string): string =>
   value.replaceAll("&", "&amp;").replaceAll('"', "&quot;");
 

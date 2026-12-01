@@ -1,11 +1,11 @@
-// 这层管：`hr-meta` 的类型与状态常量；不解析 JSON、不产出诊断。
+// This layer owns: `hr-meta` types and status constants; it does not parse JSON or produce diagnostics.
 
 import type { Diagnostic } from "../html/constants";
 
-/** 旧版 meta 的待处理状态；新版阅读器写的是 `pending`。 */
+/** The pending status of legacy meta; the new reader writes `pending`. */
 const PENDING_ANNOTATION_STATUS = "pending_ai";
 
-/** 进 `pendingAnnotations` 的状态：旧版 `pending_ai` 与阅读器写入的 `pending` 都算（与 `annotations/model` 的两态归一同口径）。 */
+/** Statuses that count as `pendingAnnotations`: both legacy `pending_ai` and reader-written `pending` (same convention as the two-state normalization in `annotations/model`). */
 export const PENDING_ANNOTATION_STATUSES: ReadonlySet<string> = new Set([
   PENDING_ANNOTATION_STATUS,
   "pending",

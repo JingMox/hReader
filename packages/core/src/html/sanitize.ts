@@ -1,14 +1,17 @@
-// 这层管：把不可信 HTML 裁成安全语义内容的判定（整删的元素、剥掉的属性、伪协议与外链口径），
-// 外加"文档有没有可执行面"的探测；`print`（打印稿）与 `import`（外来文档托管化）两个预设共用
-// 同一套判定、两张规则表；不改树、不解析、不序列化。
+// This layer: the judgments that cut untrusted HTML down to safe semantic content (wholesale-dropped elements,
+// stripped attributes, pseudo-protocol and external-link accounting), plus probing "does the document have
+// an executable surface"; the `print` (print output) and `import` (foreign-document onboarding) presets share
+// the same judgments and the same two rule tables; this module does not mutate the tree, parse, or serialize.
 
 import type { HtmlAttribute, HtmlElementNode, HtmlNode } from "./constants";
 import { decodeCssEscapes, scrubCss } from "../css/scrub";
 import { drainStack } from "./stack";
 
 /**
- * `print`：打印稿裁切，行为是既有契约（逐字节兼容），相对宽松——源文档本身就是托管文档。
- * `import`：`hr import` 的外来文档裁切，面更严——外来 HTML 的编辑态/隐藏面/SMIL 都要清掉。
+ * `print`: print-output sanitization; behavior is an existing contract (byte-compatible), relatively lax —
+ * the source document is already a hosted document.
+ * `import`: sanitization of foreign documents via `hr import`; stricter — a foreign HTML's editing
+ * state/hidden surface/SMIL must all be cleaned.
  * `capture`: browser-extension captures — keeps presentation (stylesheets,
  * inline styles, shadow DOM, forms, SVG/MathML, media) while executable content
  * is removed and dangerous URL schemes are neutralized to `#`.
@@ -16,8 +19,9 @@ import { drainStack } from "./stack";
 export type SanitizePreset = "print" | "import" | "capture";
 
 /**
- * 可执行/外部资源容器的最小公约数：`forbidden_content`（ops/patch-node）的拒绝名单与
- * 下方两个预设的整删名单共用这张底表，避免两份清单各自演进后漂移。
+ * The lowest common denominator of executable/external-resource containers: the `forbidden_content`
+ * (ops/patch-node) reject list and the wholesale-drop lists of the two presets below share this base table,
+ * so two lists don't drift as each evolves.
  */
 export const FORBIDDEN_CONTAINER_TAGS: ReadonlySet<string> = new Set([
   "script",
@@ -30,22 +34,23 @@ export const FORBIDDEN_CONTAINER_TAGS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * "能执行/能换文档"的 URL 协议前缀：与 `forbidden_content` 共用同一份取值。
- * `vbscript:` 只在 sanitize 侧追加——片段校验加它会改变既有拒绝口径，不许顺手"补齐"。
+ * URL scheme prefixes that "can execute / can swap the document": shares the same value set as
+ * `forbidden_content`. `vbscript:` is appended only on the sanitize side — adding it to fragment validation
+ * would change the existing reject accounting; don't "fill it in" on the side.
  */
 export const DANGEROUS_URL_PREFIXES: readonly string[] = ["javascript:", "data:text/html"];
 
-/** 浏览器解析协议前会丢掉空白与控制字符：`java\tscript:`、`java&#x0A;script:` 与 `javascript:` 等价。 */
+/** Browsers drop whitespace and control characters before parsing the scheme: `java\tscript:`, `java&#x0A;script:` are equivalent to `javascript:`. */
 const URL_IGNORABLE = /[\s\p{Cc}]/gu;
 
-/** 严格归一化（import 与 `forbidden_content` 共用）：剥全部空白/控制字符再小写。 */
+/** Strict normalization (shared by import and `forbidden_content`): strip all whitespace/control characters, then lowercase. */
 export const normalizedUrl = (value: string): string =>
   value.replaceAll(URL_IGNORABLE, "").toLowerCase();
 
-/** `on*` 一律算事件属性；大小写不敏感——不依赖"属性名必已被解析器小写化"这个前提。 */
+/** `on*` always counts as an event attribute; case-insensitive — doesn't rely on the premise "attribute names are already lowercased by the parser". */
 export const isEventAttribute = (name: string): boolean => name.toLowerCase().startsWith("on");
 
-/** 非正文内容、交互控件、外部媒体：整节点删掉。CSS 隐藏的节点照样进打印稿。 */
+/** Non-content, interactive controls, external media: drop the whole node. CSS-hidden nodes still go into print output. */
 const PRINT_DROPPED_TAGS: ReadonlySet<string> = new Set([
   ...FORBIDDEN_CONTAINER_TAGS,
   "meta",
@@ -56,22 +61,24 @@ const PRINT_DROPPED_TAGS: ReadonlySet<string> = new Set([
   "input",
   "select",
   "textarea",
-  // `<noscript>` 的 raw-text 解析歧义（属性值里的 `</noscript>` 会截出活元素）：只能整子树删。
+  // `<noscript>`'s raw-text parsing ambiguity (`</noscript>` inside an attribute value cuts out a live element): only wholesale subtree deletion works.
   "noscript",
-  // SVG 资源元素整删（`<use href="#sym">` 也不留，否则等于把外部资源面留给主题去赌）
+  // SVG resource elements are dropped wholesale (`<use href="#sym">` isn't kept either — that would leave the external-resource surface for the theme to gamble on)
   "image",
   "use",
   "feimage",
 ]);
 
 /**
- * `import` 在 `print` 名单上补三面：
- * - SMIL 动画元素（`animate`/`set` 等）：能改写父节点属性——`attributeName="onload"` 写事件处理器、
- *   `values="…;javascript:…"` 写危险 URL，属性级过滤挡不住取值列表，只能整元素删；
- * - `foreignObject`：SVG 里的 HTML 二次入口，外来文档没有保留它的正当理由；
- * - 隐藏/惰性内容壳与老式嵌入、raw-text 元素：`template` 的内容不进渲染面；
- *   `xmp`/`noembed`/`noframes`/`plaintext` 的子树是文本不是元素，序列化原样照出——
- *   `<xmp><script>…</script></xmp>` 的脚本字符串会原样穿过过滤，只能整删。
+ * `import` adds three surfaces on top of `print`'s list:
+ * - SMIL animation elements (`animate`/`set` etc.): they can rewrite parent-node attributes —
+ *   `attributeName="onload"` writes an event handler, `values="…;javascript:…"` writes a dangerous URL;
+ *   attribute-level filtering can't cover value lists, so the whole element must go;
+ * - `foreignObject`: a second HTML entry point inside SVG; foreign documents have no legitimate reason to keep it;
+ * - hidden/lazy content shells, legacy embeds, raw-text elements: `template`'s content doesn't enter the
+ *   rendering surface; `xmp`/`noembed`/`noframes`/`plaintext` subtrees are text, not elements, and serialize
+ *   verbatim — the script string of `<xmp><script>…</script></xmp>` passes through filtering as-is; only
+ *   wholesale deletion works.
  */
 const IMPORT_DROPPED_TAGS: ReadonlySet<string> = new Set([
   ...PRINT_DROPPED_TAGS,
@@ -92,24 +99,25 @@ const IMPORT_DROPPED_TAGS: ReadonlySet<string> = new Set([
   "plaintext",
 ]);
 
-/** 交互 UI 类名（实测：这些类在 app 侧 0 命中，故清单是防御性的，不是既有契约）。 */
+/** Interactive-UI class names (measured: these classes have 0 hits on the app side, so the list is defensive, not an existing contract). */
 const UI_CLASSES: readonly string[] = ["hr-sidebar", "hr-toc-toggle", "hr-mode-toggle"];
 
-/** 带协议即等于脚本执行的属性。 */
+/** Attributes where carrying a scheme equals script execution. */
 const SCRIPT_URL_ATTRIBUTES: ReadonlySet<string> = new Set(["href", "src", "xlink:href"]);
 
-/** `scriptUrlPrefixes` 之外还要在链接属性上单独拦的前缀（`data:` 只拦链接，不拦资源属性）。 */
+/** Prefixes to block on link attributes beyond `scriptUrlPrefixes` (`data:` blocks links only, not resource attributes). */
 const LINK_URL_ATTRIBUTES: ReadonlySet<string> = new Set(["href", "xlink:href"]);
 
 const SCRIPT_SCHEMES: readonly string[] = [...DANGEROUS_URL_PREFIXES, "vbscript:"];
 
-/** 资源属性只放行内联的 `data:image/…`；相对路径也删（单文件产物里它必然是坏图）。 */
+/** Resource attributes only allow inline `data:image/…`; relative paths are also dropped (in a single-file artifact they're necessarily broken images). */
 const DATA_IMAGE_URL = /^data:image\//iu;
 
 /**
- * `srcset` 按候选逐个判，不能只看串首：`data:image/png;base64,AAA 1x, https://cdn/b.png 2x` 串首是内联图，
- * 第二个候选却会真的外联。描述符只抵密度/宽度两种；非 base64 的内联载荷（`;charset=…,<svg…>`）
- * 会被当成外链整张删掉——fail-closed，那个形状本来就是载荷面。
+ * `srcset` is judged per candidate, not just by the string head: `data:image/png;base64,AAA 1x,
+ * https://cdn/b.png 2x` starts with an inline image, but the second candidate really goes external.
+ * Descriptors only cover density/width; non-base64 inline payloads (`;charset=…,<svg…>`) count as external
+ * and the whole attribute is dropped — fail-closed, since that shape is a payload surface anyway.
  */
 const INLINE_SRCSET_ITEM =
   /^\s*data:image\/[a-z0-9.+-]+(?:;base64)?,[A-Za-z0-9+/=%]*\s*(?:\d+(?:\.\d+)?(?:w|x))?\s*(?:,|$)/iu;
@@ -126,19 +134,20 @@ const hasExternalSrcset = (value: string): boolean => {
   return false;
 };
 
-/** 引号内空白与大小写变体也归一拦：解码后的 `url( ' //…' )` 仍是同一个外链请求。 */
+/** Whitespace inside quotes and case variants are normalized then blocked: a decoded `url( ' //…' )` is still the same external request. */
 const STYLE_EXTERNAL_URL = /url\(\s*['"]?\s*(?:[a-z][a-z0-9+.-]*:)?\/\//iu;
 
 /**
- * 不带 `url(` 的裸串取图函数：`image-set("https://…" 1x)`（含 -webkit-/-moz- 前缀）、
- * `image("…")`、`cross-fade("…","…")`、`src("…")` 按 CSS Images 语法都吃引号 URL。
- * print 导出稿进 Chrome 渲染时这就是一次真实请求——内网 SSRF 与 file:// 泄漏的洞。
- * 与上一条同口径：引号（含前置空白）+ 可选 scheme + `//` 才判，相对路径裸串放行。
+ * Bare-string image functions without `url(`: `image-set("https://…" 1x)` (incl. -webkit-/-moz- prefixes),
+ * `image("…")`, `cross-fade("…","…")`, `src("…")` all take quoted URLs per CSS Images syntax.
+ * When a print export renders in Chrome this is a real request — an intranet-SSRF and file://-leak hole.
+ * Same accounting as the previous rule: quote (with leading whitespace) + optional scheme + `//` to block;
+ * relative-path bare strings pass.
  */
 const STYLE_EXTERNAL_STRING =
   /(?:image-set|cross-fade|image|src)\s*\([^)]*?['"]\s*(?:[a-z][a-z0-9+.-]*:)?\/\//iu;
 
-/** print 的历史口径：只剥 ≤0x20 的字符。比严格口径窄（NEL/C1 等不剥），但 print 行为是冻结契约。 */
+/** print's historical accounting: only strips characters ≤0x20. Narrower than strict accounting (NEL/C1 etc. not stripped), but print behavior is a frozen contract. */
 const normalizedPrintUrl = (value: string): string => {
   let normalized = "";
   for (const char of value) {
@@ -151,26 +160,26 @@ const normalizedPrintUrl = (value: string): string => {
 
 interface SanitizeRules {
   readonly droppedTags: ReadonlySet<string>;
-  /** 命中即整节点删除的属性名（UI/编辑态标记，不是按值判）。 */
+  /** Attribute names that drop the whole node on hit (UI/editing-state markers, not judged by value). */
   readonly droppedIfAttributes: readonly string[];
   readonly droppedIfClasses: readonly string[];
   /**
-   * 属性名比较前先小写：parse5 会把属性名小写化（foreign adjustment 只还原已知驼峰清单），
-   * 但 import 不假设输入树一定出自 parse5——`ONLOAD` 在手造树上仍是事件属性。
-   * print 关闭它是为了逐字节兼容。
+   * Lowercase before comparing attribute names: parse5 lowercases attribute names (foreign adjustment only
+   * restores a known camelCase list), but import doesn't assume the input tree came from parse5 — `ONLOAD`
+   * on a hand-built tree is still an event attribute. print disables it for byte compatibility.
    */
   readonly lowercaseAttributeNames: boolean;
-  /** 命中即剥的属性名（元素保留）。 */
+  /** Attribute names stripped on hit (the element is kept). */
   readonly strippedAttributes: ReadonlySet<string>;
-  /** 命中即剥的属性名前缀：namespace 级占用，逐个点名会漏掉将来新增的值。 */
+  /** Attribute-name prefixes stripped on hit: namespace-level occupation; naming values one by one would miss future additions. */
   readonly strippedAttributePrefixes: readonly string[];
   readonly scriptUrlPrefixes: readonly string[];
-  /** 只在链接属性上追加拦截的前缀（import 连 `data:` 一起拦）。 */
+  /** Prefixes blocked only on link attributes (import blocks `data:` along with them). */
   readonly blockedLinkPrefixes: readonly string[];
   readonly normalizeUrl: (value: string) => string;
-  /** 只放行内联 `data:image/` 的资源属性面；两个预设目前同口径，但口径归规则表不归函数。 */
+  /** Resource-attribute surface allowing only inline `data:image/`; the two presets currently share the accounting, but accounting belongs to the rule table, not the function. */
   readonly resourceAttributes: readonly string[];
-  /** `style` 处理：print 只丢带外链 `url()` 的（逐字节契约）；import 全丢。 */
+  /** `style` handling: print only drops ones carrying external `url()` (byte-level contract); import drops all. */
   readonly style: "keep-unless-external-url" | "drop";
 }
 
@@ -190,32 +199,32 @@ const PRINT_RULES: SanitizeRules = {
 
 const IMPORT_RULES: SanitizeRules = {
   droppedTags: IMPORT_DROPPED_TAGS,
-  // 外来文档常把 contenteditable 挂在 body/大容器上（编辑器导出物）：整删会把正文一起带走，降级为剥属性。
+  // Foreign documents often hang contenteditable on body/large containers (editor exports): wholesale deletion would take the content along, so degrade to attribute stripping.
   droppedIfAttributes: ["data-hr-ui"],
   droppedIfClasses: UI_CLASSES,
   lowercaseAttributeNames: true,
   strippedAttributes: new Set<string>([
-    // 编辑/交互 affordance：托管文档不是编辑器，这些属性带进来全是残留。
+    // Editing/interaction affordances: a hosted document isn't an editor; these attributes are pure residue once imported.
     "contenteditable",
     "autofocus",
     "tabindex",
     "accesskey",
     "draggable",
     "spellcheck",
-    // `hidden` 的内容不可见，不算语义内容；`ping` 是跟踪信标；`background` 是老式外链面。
+    // `hidden` content is invisible and isn't semantic content; `ping` is a tracking beacon; `background` is a legacy external-link surface.
     "hidden",
     "ping",
     "background",
   ]),
-  // `data-hr-*` 是 hReader 自己的命名空间：外来文档里的 `data-hr-id` 会与注入器分配的 ID 撞车。
+  // `data-hr-*` is hReader's own namespace: `data-hr-id` in a foreign document collides with injector-assigned IDs.
   strippedAttributePrefixes: ["data-hr-"],
   scriptUrlPrefixes: SCRIPT_SCHEMES,
-  // 链接上的 `data:` 是整个文档的载荷（`data:image` 只在资源属性上放行，见 hasExternalResource）。
+  // `data:` on a link is a whole document's payload (`data:image` is allowed only on resource attributes — see hasExternalResource).
   blockedLinkPrefixes: ["data:"],
   normalizeUrl: normalizedUrl,
   resourceAttributes: ["src", "srcset", "poster"],
-  // 托管文档里内联 style 本来就是 `inline_style` 警告面（长相归主题）；外来 style 还常带
-  // 定位/隐藏/外链 url()，逐条解析 CSS 声明来过滤不划算，全剥。
+  // In hosted documents inline style is already an `inline_style` warning surface (appearance belongs to the theme); foreign styles often also carry
+  // positioning/hiding/external url(), and filtering by parsing CSS declarations one by one isn't worth it — strip all.
   style: "drop",
 };
 
@@ -402,7 +411,7 @@ const captureAttributesOf = (node: HtmlElementNode): readonly HtmlAttribute[] =>
   return kept;
 };
 
-/** 被删时计入 `droppedImages` 的标签：`<img>` 与 SVG `<image>`；`<svg>` 内的 `<image>` 随 `<svg>` 整删，自然不计。 */
+/** Tags counted into `droppedImages` on deletion: `<img>` and SVG `<image>`; an `<image>` inside `<svg>` goes with `<svg>`'s wholesale drop and naturally isn't counted. */
 export const isCountedImage = (node: HtmlElementNode): boolean =>
   node.tag.toLowerCase() === "img" || node.tag.toLowerCase() === "image";
 
@@ -419,7 +428,7 @@ export const isDroppedNode = (node: HtmlElementNode, preset: SanitizePreset): bo
     return isDroppedCaptureNode(node);
   }
   const rules = RULES[preset];
-  // parse5 会把 SVG 标签名改成 camelCase（`feImage`），故先归一化再查表。
+  // parse5 rewrites SVG tag names to camelCase (`feImage`), so normalize before the table lookup.
   return (
     rules.droppedTags.has(node.tag.toLowerCase()) ||
     rules.droppedIfAttributes.some((name) => attributeOf(node, name) !== undefined) ||
@@ -427,7 +436,7 @@ export const isDroppedNode = (node: HtmlElementNode, preset: SanitizePreset): bo
   );
 };
 
-/** 命中即删**整个元素**（不是只删属性）：留着无 `src` 的 `<img>` 在纸面上是个坏图标。 */
+/** On hit, drop the **whole element** (not just the attribute): keeping a `<img>` without `src` is a broken-image icon on paper. */
 export const hasExternalResource = (node: HtmlElementNode, preset: SanitizePreset): boolean =>
   // capture keeps external resources — it neutralizes dangerous URLs instead of
   // dropping elements. `RULES` has no "capture" entry, so the preset check is a
@@ -445,8 +454,8 @@ const hasAnyPrefix = (normalized: string, prefixes: readonly string[]): boolean 
   prefixes.some((prefix) => normalized.startsWith(prefix));
 
 /**
- * 只丢属性、不丢节点：`on*` 一律丢（含 `svg onload`），伪协议只丢那个属性
- * （正文里的 `<a href="https://…">` 是内容，必须留）。
+ * Drop attributes only, not the node: `on*` always drops (incl. `svg onload`), pseudo-protocols drop just
+ * that attribute (`<a href="https://…">` in the content is content and must stay).
  */
 const isDroppedAttribute = ([name, value]: HtmlAttribute, rules: SanitizeRules): boolean => {
   const key = rules.lowercaseAttributeNames ? name.toLowerCase() : name;
@@ -485,9 +494,10 @@ export const sanitizedAttributesOf = (
     : node.attrs.filter((attribute) => !isDroppedAttribute(attribute, RULES[preset]));
 
 /**
- * 可执行面的元素清单：`IMPORT_DROPPED_TAGS` 里"能跑代码/能再开一份文档"的子集
- * （`style`/`link`/`template` 这类非执行容器不算）。与整删名单同源演进：
- * 将来 import 预设新删的可执行容器要同步加进这里。
+ * The element list for the executable surface: the "can run code / can open another document" subset of
+ * `IMPORT_DROPPED_TAGS` (non-executable containers like `style`/`link`/`template` don't count). Evolves
+ * from the same source as the wholesale-drop list: future executable containers newly dropped by the
+ * import preset must be synced here.
  */
 const EXECUTABLE_TAGS: ReadonlySet<string> = new Set([
   "script",
@@ -497,7 +507,7 @@ const EXECUTABLE_TAGS: ReadonlySet<string> = new Set([
   "applet",
   "frame",
   "frameset",
-  // SMIL 能改写父节点属性（`attributeName="onload"`、`values="javascript:…"`），属性级探测挡不住。
+  // SMIL can rewrite parent-node attributes (`attributeName="onload"`, `values="javascript:…"`); attribute-level probing can't cover it.
   "animate",
   "animatemotion",
   "animatetransform",
@@ -507,8 +517,9 @@ const EXECUTABLE_TAGS: ReadonlySet<string> = new Set([
   "foreignobject",
 ]);
 
-/** 探测面比剥离面宽：`action`/`formaction` 只在探测侧算"能执行"——整删它们的宿主元素在
- *  两个预设里都整删，剥离名单不必跟进；漏报只是探测漏报。 */
+/** The probe surface is wider than the strip surface: `action`/`formaction` count as "can execute" only on the probe side —
+ *  the host elements carrying them are wholesale-dropped in both presets, so the strip list needn't follow; a
+ *  miss is only a probe miss. */
 const EXECUTABLE_URL_ATTRIBUTES: ReadonlySet<string> = new Set([
   ...SCRIPT_URL_ATTRIBUTES,
   "action",
@@ -516,7 +527,7 @@ const EXECUTABLE_URL_ATTRIBUTES: ReadonlySet<string> = new Set([
 ]);
 
 const hasExecutableAttribute = (node: HtmlElementNode): boolean => {
-  // `srcdoc` 把整份 HTML 载荷收进属性值：元素级探测摸不到里面，只能按属性本身算。
+  // `srcdoc` packs a whole HTML payload into an attribute value: element-level probing can't reach inside, so it's judged by the attribute itself.
   if (attributeOf(node, "srcdoc") !== undefined) return true;
   const equiv = attributeOf(node, "http-equiv");
   const refreshMeta =
@@ -528,8 +539,8 @@ const hasExecutableAttribute = (node: HtmlElementNode): boolean => {
       const normalized = normalizedUrl(value);
       if (hasAnyPrefix(normalized, SCRIPT_SCHEMES)) return true;
     }
-    // `<meta http-equiv="refresh" content="0; url=javascript:…">`：协议藏在 content 里，
-    // 归一化后按子串判（前面还有 `0;url=` 前缀，不能用 startsWith）。
+    // `<meta http-equiv="refresh" content="0; url=javascript:…">`: the scheme hides inside content,
+    // so judge by substring after normalization (there's still a `0;url=` prefix up front — can't use startsWith).
     return (
       refreshMeta &&
       key === "content" &&
@@ -539,9 +550,9 @@ const hasExecutableAttribute = (node: HtmlElementNode): boolean => {
 };
 
 /**
- * 文档级"有没有可执行内容"的探测（`GET /api/doc/:id/info` 的 `scripts` 字段）。
- * 它只回答"阅读器该不该给用户'允许脚本'的入口"——真正的防线是 `/s/` 下发的 CSP `sandbox`，
- * 漏报最坏是入口不显，不构成放行。
+ * Document-level "does it have executable content" probe (the `scripts` field of `GET /api/doc/:id/info`).
+ * It only answers "should the reader offer the user an 'allow scripts' entry" — the real defense is the CSP
+ * `sandbox` served under `/s/`; a miss at worst hides the entry, it doesn't constitute allowance.
  */
 export const hasExecutableContent = (root: HtmlNode): boolean => {
   const stack: HtmlNode[] = [root];

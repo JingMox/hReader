@@ -1,4 +1,4 @@
-// 这层管：按字节上限在元素边界截断序列化结果（补齐闭合标签、按码点切）；不改树、不判可见性。
+// This layer: truncating serialized output at element boundaries by a byte cap (closing tags re-supplied, cut by code point); doesn't modify the tree, doesn't judge visibility.
 
 import { HrError } from "../../hr-error";
 import { type HtmlElementNode, type HtmlNode, VOID_TAGS } from "../../html/constants";
@@ -6,15 +6,15 @@ import { serializeHtml } from "../../html/serialize";
 
 const encoder = new TextEncoder();
 
-/** 只编一次、只量一次：成本与输出字节数同阶，不做“整串反复算长度”。 */
+/** Serialize once, measure once: cost is on the order of output bytes — no "re-measure the whole string repeatedly". */
 const utf8Length = (text: string): number => encoder.encode(text).length;
 
 interface Fitted {
   readonly html: string;
   readonly truncated: boolean;
-  /** 完整进入输出的节点数（正文文本被切一半的文本节点也算）。 */
+  /** Number of nodes that entered the output whole (a text node whose content is cut in half counts too). */
   readonly keptNodes: number;
-  /** 完整序列化的字节数，与输出无关，只作诊断。 */
+  /** Byte count of full serialization; independent of output, diagnostics only. */
   readonly originalBytes: number;
 }
 
@@ -27,7 +27,7 @@ const shallowOf = (node: HtmlElementNode): HtmlElementNode => ({
   children: [],
 });
 
-/** 开标签复用序列化器（转义规则只有一份）：空子树结果去掉闭合标签即是开标签。 */
+/** The open tag reuses the serializer (there's only one copy of the escaping rules): an empty-subtree result minus its close tag is the open tag. */
 const startTagOf = (node: HtmlElementNode): string => {
   const text = serializeNode(shallowOf(node));
   return VOID_TAGS.has(node.tag) ? text : text.slice(0, text.length - (node.tag.length + 3));
@@ -41,7 +41,7 @@ type Task =
 interface Emitter {
   readonly chunks: string[];
   used: number;
-  /** 已排队但还没写出的闭合标签字节：留着位置，免得它们把输出顶出上限。 */
+  /** Bytes of close tags already queued but not yet written: reserve room for them so they don't push output over the cap. */
   reserved: number;
 }
 
@@ -55,7 +55,7 @@ const fits = (emitter: Emitter, text: string, limit: number): boolean => {
   return true;
 };
 
-/** 文本装不下时取码点前缀：二分探测，代理对与组合字符都不会被切开；同时返回字节数。 */
+/** When text doesn't fit, take a code-point prefix: binary probe that never splits surrogate pairs or combining sequences; returns the byte count too. */
 const prefixThatFits = (value: string, budget: number): { text: string; bytes: number } => {
   const units = Array.from(value);
   let low = 0;
@@ -73,7 +73,7 @@ const prefixThatFits = (value: string, budget: number): { text: string; bytes: n
   return { text: serialized, bytes: utf8Length(serialized) };
 };
 
-/** 元素子节点必须可再分：压成叶子会让大子树整块被判“装不下”而丢掉。 */
+/** An element's children must be sub-divisible: squashing to a leaf would get a large subtree judged "doesn't fit" wholesale and dropped. */
 const loadChildren = (source: readonly HtmlNode[], tasks: Task[]): void => {
   for (const child of [...source].reverse()) {
     tasks.push(
@@ -82,7 +82,7 @@ const loadChildren = (source: readonly HtmlNode[], tasks: Task[]): void => {
   }
 };
 
-/** 元素的闭合标签先排队再写出：它占的字节要提前从预算里扣掉。 */
+/** An element's close tag is queued before being written: its bytes are deducted from the budget up front. */
 const queueClose = (node: HtmlElementNode, emitter: Emitter, tasks: Task[]): void => {
   const text = `</${node.tag}>`;
   emitter.reserved += utf8Length(text);
@@ -105,7 +105,7 @@ const openElement = (
   return true;
 };
 
-/** 文本可以只取前缀（`partial` 也算截断）；注释/doctype 是原子单元，装不下就整个丢掉。 */
+/** Text may take a prefix only (`partial` still counts as truncated); comments/doctype are atomic units — dropped whole when they don't fit. */
 type LeafOutcome = "full" | "partial" | "none";
 
 const openLeaf = (node: HtmlNode, emitter: Emitter, limit: number): LeafOutcome => {
@@ -132,7 +132,7 @@ const flushClose = (text: string, emitter: Emitter): void => {
   emitter.used += size;
 };
 
-/** 目标自身的最小可行字节数：开标签 + 闭合标签（void 元素只有开标签）。 */
+/** The target's own minimum viable bytes: open tag + close tag (a void element has only the open tag). */
 const minimumBytes = (node: HtmlElementNode): number =>
   VOID_TAGS.has(node.tag)
     ? utf8Length(startTagOf(node))

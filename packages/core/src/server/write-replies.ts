@@ -1,4 +1,4 @@
-// 这层管：写路由的"按 kind 选处理器 + 同文档串行"；不解析 body 语义。
+// This layer: the write route's "pick handler by kind + serialize per document"; doesn't parse body semantics.
 
 import type { IncomingMessage } from "node:http";
 
@@ -45,7 +45,7 @@ const docIdOf = (
 ): string => {
   const pathDocId = params["docId"];
   if (pathDocId === undefined) return parseBody(requiredDocId, body).docId;
-  // 路径 `<docId>` 是唯一真相：browser 端可省略 body.docId，但给了不一致的值必须拒收。
+  // The path `<docId>` is the single source of truth: the browser side may omit body.docId, but an inconsistent given value must be rejected.
   const { docId: bodyDocId } = parseBody(optionalDocId, body);
   if (bodyDocId !== undefined && bodyDocId !== pathDocId) {
     throw new HrError("invalid_payload", `body.docId（${bodyDocId}）与路径（${pathDocId}）不一致`);
@@ -95,7 +95,7 @@ const writeReplyOf = (
   return annotationReply(context, body, LOCK_WAIT_MS);
 };
 
-/** `dispatchWrite` 是写路由的唯一入口：同文档串行 + body 解析都在这里，handler 只看 record。 */
+/** `dispatchWrite` is the write route's only entry: per-document serialization + body parsing live here; handlers only see record. */
 interface WriteRequest {
   readonly req: IncomingMessage;
   readonly bodyMs: number;

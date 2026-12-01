@@ -1,5 +1,5 @@
-// 这层管：Annotation 的类型、长度上限、id 生成与脏数据归一；不碰 IO、不读时钟。
-// 时间戳一律由调用方传入（`createdAt` 是字符串），本文件没有任何 `new Date()`。
+// This layer owns: the Annotation type, length limits, id generation and dirty-data normalization; it touches no IO and reads no clock.
+// Timestamps are always passed in by the caller (`createdAt` is a string); there is no `new Date()` in this file.
 
 import { z } from "zod";
 
@@ -7,12 +7,12 @@ import { sha256Hex } from "../io/digest";
 import { jsonObject, looseString } from "../schema";
 import { cutAtCodePoint } from "../text/truncate";
 
-/** 一段文本锚点：`exact` 是要高亮的原文，`prefix`/`suffix` 用来在多处命中时消歧。 */
+/** A text anchor: `exact` is the original text to highlight; `prefix`/`suffix` disambiguate multiple hits. */
 export interface TextAnchor {
   readonly exact: string;
   readonly prefix: string;
   readonly suffix: string;
-  /** 写入时的字符偏移（只是消歧用的提示，不是真相源）。 */
+  /** The character offset at write time (only a hint for disambiguation, not a source of truth). */
   readonly start: number;
 }
 
@@ -29,11 +29,11 @@ export interface Annotation {
   readonly resolutionNote?: string;
 }
 
-/** 长度上限：超出**截断**并返回诊断，绝不静默丢字段。 */
+/** Length caps: excess is **truncated** with a diagnostic returned — fields are never silently dropped. */
 export const ANCHOR_LIMITS = { exact: 500, prefix: 64, suffix: 64 } as const;
 export const NOTE_LIMIT = 2000;
 
-/** 脏数据读取：除 `exact` 外都不抛，缺省 `""` / `0`，其余校验与截断在 `normalizeAnchor`。 */
+/** Dirty-data reads: everything except `exact` defaults instead of throwing (`""` / `0`); the remaining checks and truncation live in `normalizeAnchor`. */
 const anchorSchema = z.object({
   exact: z.string(),
   prefix: z.string().catch(""),
@@ -41,16 +41,16 @@ const anchorSchema = z.object({
   start: z.number().int().nonnegative().safe().catch(0),
 });
 
-/** 旧版的 `pending_ai` 与 `pending` 合并成同一个待处理态：状态机只有两态。 */
+/** Legacy `pending_ai` and `pending` merge into one pending state: the state machine has only two states. */
 const statusSchema = z
   .enum(["pending", "pending_ai", "resolved"])
   .transform((status): AnnotationStatus => (status === "resolved" ? "resolved" : "pending"));
 
-/** 键全集同时是"未知字段"的判据：新增字段只需改这一处。 */
+/** The full key set doubles as the "unknown field" test: adding a field only touches this one place. */
 const annotationSchema = z.object({
   id: looseString,
   nodeId: looseString,
-  // 旧版 meta 用 `targetId` / `comment`：升级不能让旧批注读不出来。
+  // Legacy meta uses `targetId` / `comment`: the upgrade must keep old annotations readable.
   targetId: looseString,
   anchor: z.unknown(),
   note: z.unknown(),
@@ -61,12 +61,12 @@ const annotationSchema = z.object({
   resolutionNote: looseString,
 });
 
-/** `an-<8 hex>`：输入含 `createdAt`，同一位置写两条批注得到两个 id。 */
+/** `an-<8 hex>`: the input includes `createdAt`, so two annotations at the same position get two ids. */
 export const annotationIdOf = (input: {
   readonly nodeId: string;
   readonly anchor: TextAnchor;
   readonly createdAt: string;
-  /** 同位置同句两条批注也要两个 id——把 `note` 与该块已有批注数拼进种子。 */
+  /** Two annotations on the same position and sentence still need two ids — mix `note` and the block's existing annotation count into the seed. */
   readonly salt?: string;
 }): string => {
   const material = [
@@ -87,7 +87,7 @@ interface AnchorOutcome {
   readonly diagnostics: readonly string[];
 }
 
-/** 只截断、不抛错：太长是作者的输入问题，阅读器要多活一会儿。 */
+/** Truncate only, never throw: overlong is the author's input problem and the reader should survive it. */
 export const normalizeAnchor = (raw: unknown): AnchorOutcome | undefined => {
   const parsed = anchorSchema.safeParse(raw);
   if (!parsed.success) return undefined;
@@ -98,7 +98,7 @@ export const normalizeAnchor = (raw: unknown): AnchorOutcome | undefined => {
     diagnostics.push(truncatedDiagnostic(field, value.length, ANCHOR_LIMITS[field]));
     return cutAtCodePoint(value, ANCHOR_LIMITS[field]);
   };
-  // 诊断顺序固定为 exact → prefix → suffix，与字段在界面上的出现顺序一致。
+  // Diagnostic order is fixed at exact → prefix → suffix, matching the order fields appear in the UI.
   return {
     anchor: {
       exact: bound("exact", exact),
@@ -110,7 +110,7 @@ export const normalizeAnchor = (raw: unknown): AnchorOutcome | undefined => {
   };
 };
 
-/** 状态只有两态：写路径与读路径必须走同一个归一函数，否则写进 meta 的值和读出来的值会分叉。 */
+/** Only two states: write and read paths must go through the same normalize function, or the value written into meta and the value read back would diverge. */
 export const normalizeStatus = (raw: unknown): AnnotationStatus | undefined => {
   const parsed = statusSchema.safeParse(raw);
   return parsed.success ? parsed.data : undefined;
@@ -136,7 +136,7 @@ const lifecycleOf = (record: {
   ...(record.resolutionNote === undefined ? {} : { resolutionNote: record.resolutionNote }),
 });
 
-/** 一条脏批注 → 诊断（不是异常）：调用方决定跳过还是展示。 */
+/** One dirty annotation → a diagnostic (not an exception): the caller decides whether to skip or display. */
 export const parseAnnotationOf = (raw: unknown, index: number): ParseOutcome | string => {
   const record = annotationSchema.safeParse(raw);
   if (!record.success) return `annotations[${String(index)}] 不是对象，已跳过`;
@@ -163,7 +163,7 @@ export const parseAnnotationOf = (raw: unknown, index: number): ParseOutcome | s
   };
 };
 
-/** 新增字段只报**一条**诊断：逐字段刷屏会把真正的错误淹掉。 */
+/** New fields produce only **one** diagnostic: per-field spam would drown the real errors. */
 export const unknownFieldsOf = (raw: unknown): readonly string[] => {
   const record = jsonObject.safeParse(raw);
   if (!record.success) return [];

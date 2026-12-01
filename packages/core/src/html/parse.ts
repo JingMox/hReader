@@ -1,4 +1,4 @@
-// 这层管：容错解析 HTML 成纯数据树 + 收集诊断；不管语义校验、不碰 IO。
+// This layer: error-tolerant HTML parsing into a plain data tree + diagnostic collection; no semantic validation, no IO.
 
 import { ErrorCodes, parse as parse5, parseFragment as parse5Fragment } from "parse5";
 import type { DefaultTreeAdapterTypes } from "parse5";
@@ -40,7 +40,7 @@ interface ParseContext {
   readonly scriptingEnabled: boolean;
 }
 
-/** 元素必有 startTag；缺位置时整体退化为零宽区间。 */
+/** An element always has a startTag; without positions the whole thing degrades to a zero-width span. */
 type P5Location = NonNullable<P5Element["sourceCodeLocation"]>;
 type P5StartTag = NonNullable<P5Location["startTag"]>;
 
@@ -62,15 +62,16 @@ const sourceSpanOf = (element: P5Element): SourceSpan => {
 interface OpenTask {
   readonly source: P5Node;
   readonly sink: HtmlNode[];
-  /** 父节点的定位串；空串代表文档根。 */
+  /** The parent node's locator string; an empty string means the document root. */
   readonly parentPath: string;
-  /** 在父节点 childNodes 里的下标。 */
+  /** Index within the parent's childNodes. */
   readonly index: number;
 }
 
 /**
- * 只保留能实测触发的 parse5 错误码：parse5 的 `onParseError` 只报 tokenizer 级问题，
- * 未闭合/错嵌套这类树构造级错误它根本不报（由 balance.ts 从原文自检）。
+ * Keep only parse5 error codes that can actually be triggered in tests: parse5's `onParseError` only
+ * reports tokenizer-level problems — it never reports tree-construction errors like unclosed/misnested
+ * tags (those are self-checked from the source by balance.ts).
  */
 const PARSE5_TO_DIAGNOSTIC: Readonly<Partial<Record<ErrorCodes, DiagnosticCode>>> = {
   [ErrorCodes.eofBeforeTagName]: "unclosed_tag",
@@ -84,7 +85,7 @@ const PARSE5_TO_DIAGNOSTIC: Readonly<Partial<Record<ErrorCodes, DiagnosticCode>>
   [ErrorCodes.duplicateAttribute]: "duplicate_attribute",
 };
 
-/** 用户看得懂的报文；表里没有的 parse5 错误码退回原始码。 */
+/** User-readable message; parse5 error codes not in the table fall back to the raw code. */
 const PARSE5_MESSAGE: Readonly<Partial<Record<ErrorCodes, string>>> = {
   [ErrorCodes.duplicateAttribute]:
     "开始标签里有重复属性（parse5: duplicate-attribute），解析器只保留第一个，写回去会少掉后一个",
@@ -98,8 +99,9 @@ const isLeaf = (node: P5Node): node is P5Leaf =>
   node.nodeName === "#text" || node.nodeName === "#comment" || node.nodeName === "#documentType";
 
 /**
- * 只有 HTML 命名空间的 `template` 才有 `content` 片段（parse5 仅在 `_insertTemplate` 里挂，且硬编码 `NS.HTML`）；
- * foreign content（svg/math）里的 `<template>` 是普通元素，按 `nodeName` 判定会去读不存在的 `content`。
+ * Only `template` in the HTML namespace has a `content` fragment (parse5 attaches it only in
+ * `_insertTemplate`, hardcoded to `NS.HTML`); a `<template>` in foreign content (svg/math) is a normal
+ * element, and checking by `nodeName` would read a nonexistent `content`.
  */
 const hasTemplateContent = (node: P5Element): node is P5Template => "content" in node;
 
@@ -124,7 +126,7 @@ const attributeOf = (element: P5Element, name: string): string | undefined => {
 const joinPath = (parentPath: string, segment: string): string =>
   parentPath.length === 0 ? segment : `${parentPath}>${segment}`;
 
-/** `template` 的子节点挂在 `content` 上而不是 `childNodes`，漏了会在往返时丢掉整棵子树。 */
+/** `template`'s children hang on `content`, not `childNodes`; missing this drops the whole subtree on round-trip. */
 const descendantsOf = (element: P5Element): readonly P5Node[] =>
   hasTemplateContent(element) ? element.content.childNodes : element.childNodes;
 
@@ -142,7 +144,7 @@ const componentDiagnostic = (element: P5Element, context: ParseContext, path: st
   );
 };
 
-/** 只处理叶子：元素先建骨再由调用方填子，深文档下也不会递归爆栈。 */
+/** Only leaves handled here: elements are skeletonized first and filled by the caller, so deep documents don't blow the recursion stack. */
 const leafNode = (source: P5Leaf, context: ParseContext): HtmlNode => {
   const location = context.locations ? source.sourceCodeLocation : undefined;
   const span: LeafSpan | undefined =
@@ -239,8 +241,9 @@ const buildTree = (
 };
 
 /**
- * meta 契约是"浏览器端可 JSON.parse"。原文里写了 `</script>` 会提前结束 raw text，
- * 剩下的 JSON 必然解析失败，所以 JSON 可解析性就是"是否被截断"的判据。
+ * The meta contract is "JSON.parse-able on the browser side". A literal `</script>` in the source ends raw
+ * text early and the remaining JSON necessarily fails to parse, so JSON parseability is exactly the
+ * "was it truncated" criterion.
  */
 const metaScriptDiagnostics = (context: ParseContext): void => {
   for (const script of context.metaScripts) {
@@ -265,8 +268,8 @@ const metaScriptDiagnostics = (context: ParseContext): void => {
 const parseWithErrorDiagnostics = (html: string, context: ParseContext): P5Document =>
   parse5(html, {
     sourceCodeLocationInfo: context.locations,
-    // 浏览器在不跑脚本时的默认口径：`<noscript>` 内容按标记解析（实体解码），不是 raw text。
-    // parse5 自己的默认是 true，会把它当 raw text 保留原始实体串，序列化时再被转义一次。
+    // The browser's default accounting when not running scripts: `<noscript>` content parses as markup (entities decoded), not raw text.
+    // parse5's own default is true, treating it as raw text that keeps the original entity string — which then gets escaped once more on serialization.
     // The annotation body-text domain (relocate) needs true instead: that tree always
     // runs in a scripting-enabled browser, where `<noscript>` ends at the first
     // `</noscript>`, and both sides must agree on the visible text.
@@ -309,7 +312,7 @@ export const parseHtml = (
   context.diagnostics.push(...tagBalanceDiagnostics(html));
   const root = buildTree(document, context);
   metaScriptDiagnostics(context);
-  // 解析器的 quirks 文档会把 `<table>` 留在 `<p>` 里（HTML5 只在 no-quirks 下补隐式结束）：树建完再统一补。
+  // A quirks document leaves `<table>` inside `<p>` (HTML5 only adds the implicit close under no-quirks): patch the tree uniformly after it's built.
   return closeImplicitParagraphs({ root, diagnostics: context.diagnostics });
 };
 

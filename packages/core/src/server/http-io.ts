@@ -1,4 +1,4 @@
-// 这层管：HTTP 协议的读写细节（响应写入 / 请求体读取 / 鉴权与 CSRF 判定）；不含业务调用。
+// This layer: HTTP protocol read/write details (response writing / request-body reading / auth & CSRF judgment); no business calls.
 
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { extname } from "node:path";
@@ -18,7 +18,7 @@ const JSON_HEADERS = {
   "x-content-type-options": "nosniff",
 } as const;
 
-/** 协议层错误：需要精确状态码（413/501），而 `HrError` 的码集已冻结、一个码只对应一个状态。 */
+/** Protocol-level errors: need precise status codes (413/501), while `HrError`'s code set is frozen with one status per code. */
 export class HttpFault extends Error {
   readonly status: number;
 
@@ -35,7 +35,7 @@ const FIXED_MESSAGES: Partial<Record<HrErrorCode, string>> = {
   invalid_utf8: "文件不是合法的 UTF-8",
 };
 
-/** 响应体只放"人不该看到内部路径"的文案：绝对路径与 JSON 源片段一律抹掉，细节只进 `--debug` 的 stderr。
+/** Response bodies carry only "humans shouldn't see internal paths" copy: absolute paths and JSON source fragments are scrubbed, details go only to `--debug`'s stderr.
  * @internal the thumb route's render-error translation reuses this same exit; not part of the public export surface. */
 export const publicMessageOf = (text: string): string => {
   const withoutPaths = text.replace(/\/(?:[\w.@%+-]+\/+)+[\w.@%+-]*/gu, "[路径已隐藏]");
@@ -98,18 +98,20 @@ export const contentTypeOf = (path: string): string =>
   CONTENT_TYPES[extname(path).toLowerCase()] ?? "application/octet-stream";
 
 /**
- * 应用页只允许同源脚本与样式表：`/assets/main.js` 和 `/assets/styles.css` 同属 `'self'`（inline 样式只为主题挂载 `#hr-theme`）。
- * `frame-src 'self'` 给外来文档的沙箱 iframe（`/s/<docId>`）用：框架内的隔离由 iframe 的 `sandbox`
- * 属性和 `/s/` 响应自带的 CSP `sandbox` 指令保证，这里只是允许嵌入同源地址。
+ * The app page only allows same-origin scripts and stylesheets: `/assets/main.js` and
+ * `/assets/styles.css` are both `'self'` (inline style only mounts `#hr-theme` for the theme).
+ * `frame-src 'self'` serves the foreign-document sandboxed iframe (`/s/<docId>`): in-frame isolation is
+ * guaranteed by the iframe's `sandbox` attribute plus the CSP `sandbox` directive on `/s/` responses —
+ * this merely allows embedding a same-origin address.
  */
 export const APP_CSP =
   "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-src 'self'";
 
 const MAX_ASSET_PATH = 512;
-/** 文件名单段上限（多数文件系统 255）：更长的段交给内核只会拿到 `ENAMETOOLONG`。 */
+/** Single-segment filename cap (255 on most filesystems): handing a longer segment to the kernel only earns `ENAMETOOLONG`. */
 const MAX_SEGMENT_NAME = 255;
 
-/** `/assets/<path>` 的解码后白名单：空段、`.`、`..`、反斜杠、NUL、超长一律拒。 */
+/** The decoded whitelist for `/assets/<path>`: empty segments, `.`, `..`, backslashes, NUL, overlong — all refused. */
 export const assetSegmentsOf = (rawPath: string): readonly string[] | undefined => {
   if (rawPath.length === 0 || rawPath.length > MAX_ASSET_PATH) return undefined;
   if (rawPath.includes("\0") || rawPath.includes("\\") || rawPath.startsWith("/")) return undefined;
@@ -125,7 +127,7 @@ export const headerOf = (req: IncomingMessage, name: string): string | undefined
   return typeof value === "string" ? value : undefined;
 };
 
-/** 监听 `data` 而不是 `for await`：`IncomingMessage` 是 `any` 流，事件回调参数能拿到 `Buffer` 类型。 */
+/** Listening on `data` rather than `for await`: `IncomingMessage` is an `any` stream; event-callback args get `Buffer` typing. */
 const chunksOf = (req: IncomingMessage, timeoutMs: number): Promise<readonly Uint8Array[]> =>
   new Promise((resolve, reject) => {
     const chunks: Uint8Array[] = [];
@@ -175,7 +177,7 @@ const bodyTextOf = async (req: IncomingMessage, timeoutMs: number): Promise<stri
   try {
     return decodeUtf8(joined, "请求体");
   } catch {
-    // `invalid_utf8` 是给文档文件的码（500）：请求体里的坏字节是客户端的错，按 400 走。
+    // `invalid_utf8` is the code for document files (500): bad bytes in a request body are the client's fault — go 400.
     throw new HrError("invalid_request", "请求体不是合法 UTF-8");
   }
 };
@@ -191,7 +193,7 @@ export const bodyRecordOf = async (
 
 interface AuthOutcome {
   readonly denied?: Reply;
-  /** `Location` 的相对路径：带 `?t=` 的首次访问 302 到不带 token 的同名路径。 */
+  /** `Location`'s relative path: a first visit carrying `?t=` 302s to the same path without the token. */
   readonly redirect?: string;
 }
 
@@ -204,11 +206,11 @@ export const authOf = (
   token: string,
 ): AuthOutcome => {
   if (route.auth === "none") return {};
-  // `/f/` 只认 URL 里的 cap（分发层拿它查能力簿）；cookie 既不必须也不被采信。
+  // `/f/` only trusts the cap in the URL (the dispatch layer looks it up in the capability book); a cookie is neither required nor accepted.
   if (route.auth === "capability") return {};
   const cookieOk = tokenMatches(cookieOf(headerOf(req, "cookie"), COOKIE_NAME), token);
   if (route.auth === "token") {
-    // 两个参数名都认：`?t=` 是桌面壳与旧链接的形状，`?token=` 是 `hr serve` 打印地址的形状。
+    // Both parameter names are accepted: `?t=` is the desktop shell and old-link shape, `?token=` is what `hr serve` prints.
     const query = url.searchParams.get("t") ?? url.searchParams.get("token");
     if (query !== null && tokenMatches(query, token)) return { redirect: url.pathname };
     return cookieOk ? {} : unauthorized;

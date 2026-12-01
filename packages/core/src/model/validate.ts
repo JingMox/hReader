@@ -1,4 +1,4 @@
-// 这层管：文档级不变量校验（重复/非法 id、article 数量、标题层级）；不修数据、不碰 IO。
+// This layer owns: document-level invariant checks (duplicate/invalid ids, article count, heading levels); it doesn't fix data and touches no IO.
 
 import {
   DIAGNOSTIC_SEVERITY,
@@ -16,9 +16,10 @@ import { attributeOf } from "./attrs";
 import { ARTICLE_TAG, HEADING_LEVELS } from "./constants";
 
 /**
- * 路径是节点到根的段链。注意 `enterElement` 对每个元素都拼一次路径串，
- * 所以本模块整体是 O(n·depth)（深链文档是最坏形态）。实测仍在门禁内：
- * 430KB/6000 块 4.3ms；4000 深 97.2ms（阈值 200ms）——故不为此改惰性路径。
+ * A path is the node's chain of segments up to the root. Note that `enterElement` builds the
+ * path string once per element, so this module is O(n·depth) overall (deeply nested documents
+ * are the worst shape). Measured still inside the budget: 430KB/6000 blocks 4.3ms; depth 4000
+ * at 97.2ms (threshold 200ms) — so we don't switch to lazy paths for this.
  */
 interface PathNode {
   readonly segment: string;
@@ -28,7 +29,7 @@ interface PathNode {
 interface Occurrence {
   readonly id: string;
   readonly path: string;
-  /** 文档序位置：重复 id 的诊断要按各自的首次出现顺序落位。 */
+  /** Document-order position: duplicate-id diagnostics land in each id's own first-occurrence order. */
   readonly order: number;
 }
 
@@ -46,7 +47,7 @@ interface Task {
   readonly kind: "enter";
   readonly node: HtmlNode;
   readonly path: PathNode;
-  /** 父 `children` 里的原始下标：与解析层诊断的 `path` 同一口径。 */
+  /** The raw index inside the parent's `children`: same convention as parse-layer diagnostic `path`s. */
   readonly childIndex: number;
 }
 
@@ -63,7 +64,7 @@ const pathToString = (node: PathNode): string => {
   const segments: string[] = [];
   let current: PathNode | undefined = node;
   while (current !== undefined) {
-    // 根占位段是空串：跳过它，输出才与解析层的 `html[0]>body[1]>…` 逐字同构。
+    // The root placeholder segment is an empty string: skip it so the output is verbatim-identical to the parse layer's `html[0]>body[1]>…`.
     if (current.segment !== "") {
       segments.push(current.segment);
     }
@@ -157,7 +158,7 @@ const enterNode = (task: Task, state: State): void => {
   pushChildren(task.node, task.path, state);
 };
 
-/** 重复 ID 逐条报告：先按 id 归组，再对出现 ≥2 次的组按文档序输出每一处的位置。 */
+/** Report duplicate ids one occurrence at a time: group by id first, then for groups occurring ≥2 times emit each position in document order. */
 const duplicateDiagnostics = (state: State): readonly OrderedDiagnostic[] => {
   const groups = new Map<string, Occurrence[]>();
   for (const occurrence of state.occurrences) {
@@ -225,7 +226,7 @@ const dedupe = (diagnostics: readonly Diagnostic[]): readonly Diagnostic[] => {
   return result;
 };
 
-/** 与解析层的诊断合并：同一 code 空间，按 `code|path|message` 去重，保留首次出现的位置。 */
+/** Merge with parse-layer diagnostics: same code space, dedup by `code|path|message`, keeping the first-seen position. */
 export const validateDocument = (parsed: ParsedHtml): readonly Diagnostic[] => {
   const state: State = {
     tasks: [
@@ -245,7 +246,7 @@ export const validateDocument = (parsed: ParsedHtml): readonly Diagnostic[] => {
   for (const task of drainStack(state.tasks)) {
     enterNode(task, state);
   }
-  // 只对本模块自己的诊断做段内稳定排序；跨段顺序固定为"解析诊断在前、本模块在后"。
+  // Only this module's own diagnostics get a stable within-section sort; across sections the order is fixed: parse diagnostics first, this module's after.
   const derived = [
     ...state.ownDiagnostics,
     ...duplicateDiagnostics(state),

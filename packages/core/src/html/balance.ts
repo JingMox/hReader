@@ -1,4 +1,4 @@
-// 这层管：从原文统计未闭合与错嵌套（parse5 只报 tokenizer 级错误，树构造级错误不报）；不做修复。
+// This layer owns: counting unclosed and misnested tags from the source (parse5 only reports tokenizer-level errors, not tree-construction ones); it does not repair.
 
 import {
   type Diagnostic,
@@ -9,7 +9,7 @@ import {
   VOID_TAGS,
 } from "./constants";
 
-/** 结束标签可省的元素：EOF 时缺失属正常（HTML 允许），不能报未闭合。 */
+/** Elements whose end tag may be omitted: at EOF their absence is normal (HTML allows it) — not unclosed. */
 const OPTIONAL_END_TAGS: ReadonlySet<string> = new Set([
   "p",
   "li",
@@ -30,7 +30,7 @@ const OPTIONAL_END_TAGS: ReadonlySet<string> = new Set([
   "body",
 ]);
 
-/** 新起这些标签时，栈顶的对应元素会被浏览器事实关闭；静默 pop，不算错。 */
+/** When one of these tags opens, the matching element on the stack top is closed by the browser in effect; pop silently, not an error. */
 const BLOCK_STARTERS: ReadonlySet<string> = new Set([
   "p",
   "div",
@@ -77,8 +77,9 @@ const CLOSED_BY: Readonly<Record<string, ReadonlySet<string>>> = {
 };
 
 /**
- * 只保留"格式化元素"：外层结束标签收尾它们时，浏览器要做收养机构算法重建节点，
- * 结构真的被改写 → 报错嵌套。其余元素被祖先结束标签收尾属规范内的隐式闭合（`<ul><li>a</ul>`）。
+ * Keep only "formatting elements": when an outer end tag closes them, the browser has to run the
+ * adoption agency algorithm and rebuild nodes — the structure really is rewritten → misnested.
+ * Other elements closed by an ancestor's end tag are spec-legal implicit closes (`<ul><li>a</ul>`).
  */
 const FORMATTING_TAGS: ReadonlySet<string> = new Set([
   "a",
@@ -99,9 +100,11 @@ const FORMATTING_TAGS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * 树构造要求的最小父链（只表单元格三兄弟）：栈里的父不是合法父时，说明这些元素是解析器
- * 硬塞进去的（`<table><td>x</table>`），属真错嵌套，不能像 `<li>` 那样静默闭合。
- * `tr` 允许 `table` 父：`<table><tr>` 在源码层合法，合成 `tbody` 是解析器的事，不该报诊断。
+ * Minimal parent chains required by tree construction (only the three table-cell siblings): when the
+ * on-stack parent isn't a legal parent, these elements were force-inserted by the parser
+ * (`<table><td>x</table>`) — a genuine misnesting that can't close silently like `<li>`.
+ * `tr` allows a `table` parent: `<table><tr>` is legal at the source level; synthesizing `tbody`
+ * is the parser's business and deserves no diagnostic.
  */
 const LEGAL_PARENTS: Readonly<Record<string, ReadonlySet<string>>> = {
   td: new Set(["tr"]),
@@ -128,7 +131,7 @@ const diagnosticOf = (code: DiagnosticCode, message: string): Diagnostic => ({
   message,
 });
 
-/** raw text 元素的内容里可能出现 `<` / `</`，先整体剥掉（含其结束标签），避免误判标签。 */
+/** A raw-text element's content may contain `<` / `</`; strip it wholesale (including its end tag) so no tag is misread. */
 const stripRawText = (html: string): string => html.replaceAll(RAW_TEXT_PATTERN, "<$1$2></$1>");
 
 const tagTokens = (html: string): readonly TagToken[] => {
@@ -136,7 +139,7 @@ const tagTokens = (html: string): readonly TagToken[] => {
   const tokens: TagToken[] = [];
   for (const match of cleaned.matchAll(TAG_PATTERN)) {
     const closing = match[1] === "/";
-    // 捕获组 2 是正则的必匹配项，String() 只过类型层（noUncheckedIndexedAccess），不是运行时兼底。
+    // Capture group 2 is a mandatory part of the regex; String() only satisfies the type layer (noUncheckedIndexedAccess), it's not a runtime fallback.
     const tag = String(match[2]).toLowerCase();
     if (tag.length > 0) {
       tokens.push({ closing, tag });

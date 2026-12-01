@@ -1,13 +1,14 @@
-// 这层管：字数与截断（词切分口径的唯一实现）；不做归一、不判断标签、不遍历 DOM。
+// This layer: word counting and truncation (the single implementation of the word-split accounting); no normalization, no tag judgment, no DOM traversal.
 
 const WORD_CHARACTER = /[\p{L}\p{N}]/u;
 const COMBINING_MARK = /\p{M}/u;
 const CJK_CHARACTER = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 
 /**
- * 字数规则：先 NFC 归一（组合附标不另计、NFC/NFD 同值）。
- * 一个 `[\p{L}\p{N}]` 连续串计 1 词，**只有** CJK（汉字/假名/谚文，含扩展 B）逐字符各计 1；
- * 全角拉丁/希伯来/阿拉伯等非 CJK 字母按连串计。连字符/撇号/逗号/句点/空白都是分隔符。
+ * Word-count rule: NFC-normalize first (combining marks don't count separately; NFC/NFD give the same
+ * value). A run of `[\p{L}\p{N}]` counts as 1 word; **only** CJK (Han/kana/Hangul, incl. Extension B)
+ * counts 1 per character; full-width Latin/Hebrew/Arabic and other non-CJK letters count per run.
+ * Hyphens/apostrophes/commas/periods/whitespace are all separators.
  */
 export const countWords = (text: string): number => {
   let count = 0;
@@ -33,9 +34,9 @@ export const countWords = (text: string): number => {
   return count;
 };
 
-/** 码点长度：astral 字符（CJK 扩展 B、emoji）按 1 计，与字数规则同口径。 */
+/** Code-point length: astral characters (CJK Ext-B, emoji) count as 1, same accounting as the word-count rule. */
 const characterCount = (text: string): number => Array.from(text).length;
 
-/** 超上限时保留前 `limit` 个码点并以 `…` 结尾；是否发生截断由调用方统计。 */
+/** Over the limit, keep the first `limit` code points and end with `…`; whether truncation happened is the caller's statistic. */
 export const truncate = (text: string, limit: number): string =>
   characterCount(text) > limit ? `${Array.from(text).slice(0, limit).join("")}…` : text;

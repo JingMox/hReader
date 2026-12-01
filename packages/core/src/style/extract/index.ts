@@ -1,4 +1,4 @@
-// 这层管：语料 → `style.yaml` 的纯统计路径（切分 → 统计 → 组装 → 序列化 → 自校验）；不碰网络与 io。
+// This layer: corpus → `style.yaml` pure-statistics path (split → stats → compose → serialize → self-verify); no network, no io.
 
 import { HrError } from "../../hr-error";
 import { parseStyleText } from "../spec";
@@ -30,8 +30,9 @@ export type { Dropped, DroppedReason, Suggestions } from "./llm/suggest";
 export { mergeSuggestions } from "./llm/merge";
 
 /**
- * 产物必须能过 `parseStyleText`：用例里断言"提取出的 YAML 能被 `loadStyle` 读回"
- * 依赖的就是这一步——序列化写错在这里当场暴露，而不是等到用户 `hr style` 才炸。
+ * The product must pass `parseStyleText`: tests asserting "the extracted YAML can be read back by
+ * `loadStyle`" rely on exactly this step — a serialization mistake surfaces here on the spot, not when
+ * the user runs `hr style`.
  */
 export const extractStyle = (input: ExtractStyleInput): ExtractStyleResult => {
   const paragraphs = paragraphTextsOf(input.corpus);
@@ -46,17 +47,17 @@ export const extractStyle = (input: ExtractStyleInput): ExtractStyleResult => {
   return { spec: parseStyleText(yaml, input.id), yaml, stats };
 };
 
-/** LLM 组合层的输入：语料与元信息同 `ExtractStyleInput`，多的只有传输层（实现归 CLI）。 */
+/** The LLM composition layer's input: corpus and meta same as `ExtractStyleInput`; only the transport is extra (implementation belongs to CLI). */
 export interface ExtractStyleLlmInput extends ExtractStyleInput {
   readonly llm: LlmPort;
 }
 
-/** `spec`/`yaml` 已含建议；`dropped` 是模型响应里没被采纳的逐条事实（`--json` 透出用）。 */
+/** `spec`/`yaml` already include suggestions; `dropped` is the per-item fact of unadopted model-response items (for `--json` pass-through). */
 export interface ExtractStyleLlmResult extends ExtractStyleResult {
   readonly dropped: readonly Dropped[];
 }
 
-/** 只取前 3 条：整份响应的丢弃项可能有几十条，全塞进 message 会把错误行撑成日志。 */
+/** Only the first 3: a whole response's dropped items can number in the dozens — stuffing them all into the message would grow the error line into a log. */
 const droppedSummaryOf = (dropped: readonly Dropped[]): string =>
   dropped.length === 0
     ? "响应里没有可用的字段"
@@ -66,9 +67,10 @@ const droppedSummaryOf = (dropped: readonly Dropped[]): string =>
         .join("；");
 
 /**
- * 纯统计 → 提示词 → 一次补全 → 建议 → 合并 → 重新序列化 → 回读校验。
- * 建议不可用就整份失败（R23）：半统计半模型的产物比一次明确的失败更难查。
- * `stats` 原样透传统计层的结果，LLM 不参与任何统计口径。
+ * Pure statistics → prompt → one completion → suggestions → merge → re-serialize → read-back verify.
+ * Unusable suggestions fail the whole thing (R23): a half-statistics half-model product is harder to
+ * debug than one clear failure. `stats` passes the statistics layer's result through verbatim — the LLM
+ * participates in no statistics accounting.
  */
 export const extractStyleWithLlm = async (
   input: ExtractStyleLlmInput,

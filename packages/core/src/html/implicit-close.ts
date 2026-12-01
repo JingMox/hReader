@@ -1,4 +1,4 @@
-// 这层管：补 parse5 在 quirks 文档里没做的 `<p>` 隐式结束（`<p>前<table>` → `<p>前</p><table>`）；不做校验、不碰 IO。
+// This layer: adds the implicit `<p>` closes that parse5 skipped in quirks documents (`<p>before<table>` → `<p>before</p><table>`); no validation, no IO.
 
 import {
   HR_ID_ATTRIBUTE,
@@ -12,16 +12,17 @@ import {
 import { attributeValue } from "./hr-ids";
 import { drainStack } from "./stack";
 
-/** 一段输出：`children` 是这一段的子节点（**未**处理过），复制后逐层填回。 */
+/** One piece of output: `children` holds this piece's child nodes (**not** yet processed), filled back level by level after copying. */
 interface Piece {
   readonly node: HtmlElementNode;
   readonly children: readonly HtmlNode[];
 }
 
 /**
- * 深度判据：quirks 下 parse5 会把 `<table>` 原样留在 `<p>` 里，中间隔一层 `<span>`/`<b>` 也不挪走
- * （no-quirks 与 `<div>`/`<ul>` 这类解析器自己就会关 `p`）。因此"这个子节点要不要挪出去"不能只看它自己的标签：
- * 只看直接子节点的写法会漏掉 `<p>a<span><table>`，那份树随后被内容模型判非法。
+ * Depth criterion: under quirks parse5 leaves `<table>` inside `<p>` as-is, even with a `<span>`/`<b>`
+ * in between (no-quirks, and `<div>`/`<ul>`-type cases, are closed by the parser itself). So "should this
+ * child move out" can't look at its own tag alone: checking only direct children misses `<p>a<span><table>`,
+ * and that tree is then judged invalid by the content model.
  */
 const hasBlockInside = (element: HtmlElementNode): boolean => {
   const stack: HtmlNode[] = [...element.children];
@@ -33,18 +34,19 @@ const hasBlockInside = (element: HtmlElementNode): boolean => {
   return false;
 };
 
-/** `<p>` 只能装行内内容，碰上这些（或**内含**这些）就断成兄弟。 */
+/** `<p>` can only hold inline content; hitting these (or **containing** these) splits it into siblings. */
 const splitsParagraph = (node: HtmlNode): boolean =>
   node.kind === "element" && (P_CLOSING_TAGS.has(node.tag) || hasBlockInside(node));
 
-/** 去掉 `data-hr-id`：分裂出来的后续分段由注入阶段重新分配 id（`html/inject.ts` 在解析之后跑）。 */
+/** Strip `data-hr-id`: the split-off trailing pieces get fresh ids from the injection stage (`html/inject.ts` runs after parsing). */
 const withoutHrId = (attrs: readonly HtmlAttribute[]): readonly HtmlAttribute[] =>
   attrs.filter(([name]) => name !== HR_ID_ATTRIBUTE);
 
 /**
- * 一个 `<p>` 分段的骨架：只保留它自己那段内容的区间。
- * 首个分段带原开始标签（`start` 从 `<p` 算起、`innerStart` 用它），后续分段在源码里没有自己的标签，
- * 区间退化成"内容区间"。`end` 取最后保留子节点的结束处：p 之后的空白与 `</p>` 不归它。
+ * The skeleton of one `<p>` piece: keeps only the span of its own content.
+ * The first piece carries the original start tag (`start` counts from `<p`, `innerStart` uses it); later
+ * pieces have no tag of their own in the source, so the span degrades to a "content span". `end` takes the
+ * end of the last kept child: whitespace after p and `</p>` don't belong to it.
  */
 const paragraphPiece = (
   paragraph: HtmlElementNode,
@@ -67,7 +69,7 @@ const paragraphPiece = (
   };
 };
 
-/** 片段里一个还在积累的行内段。 */
+/** One still-accumulating inline piece of the fragment. */
 interface Run {
   readonly pieces: Piece[];
   children: HtmlNode[];
@@ -76,11 +78,14 @@ interface Run {
 }
 
 /**
- * 行内段收尾：区间只到 `end` 为止；空段不产出（`<p>前<table>` 后面没有行内内容）。
+ * Closing an inline piece: the span only reaches `end`; empty pieces produce nothing (`<p>before<table>`
+ * has no inline content after it).
  *
- * 例外是**首段**：`<p data-hr-id="p-1"><table>` 的块前面没有行内内容，但那个 `<p>` 是作者写的元素，
- * `data-hr-id` 只长在它身上。整段丢弃会让 id 无处承接、静默消失（读 `#p-1` 直接 `node_not_found`），
- * 因此把首段补成零长 span 的空 `<p>` 留住原 attrs。后续空段没有自己的 id，仍丢弃——不能凭空多出无 id 的空块。
+ * The exception is the **first** piece: `<p data-hr-id="p-1"><table>` has no inline content before the block,
+ * but that `<p>` is an author-written element and `data-hr-id` lives only on it. Dropping the whole piece
+ * would leave the id nowhere to land and silently lose it (reading `#p-1` gives `node_not_found` outright),
+ * so the first piece is kept as an empty `<p>` with a zero-length span retaining the original attrs. Later
+ * empty pieces have no id of their own and are still dropped — we can't conjure id-less empty blocks.
  */
 const flushRun = (run: Run, paragraph: HtmlElementNode, end: number): void => {
   if (run.children.length === 0) {
@@ -108,10 +113,12 @@ const startOffset = (span: SourceSpan | undefined): number => span?.start ?? 0;
 const endOffset = (span: SourceSpan | undefined): number => span?.end ?? 0;
 
 /**
- * 把 `<p>` 的块级子节点挪成它的兄弟：块前面的行内内容留在原 `<p>`，块后面若还有行内内容再开一个。
+ * Move the block-level children of `<p>` out to be its siblings: inline content before a block stays in the
+ * original `<p>`; if inline content follows the block, a new `<p>` opens.
  *
- * 每段的区间各自算：行内段只到**下一个块开始处**为止，因此 `hr patch <行内段 id> --action delete`
- * 不会连带切掉挪出去的块（块保留自己原有的区间与 id）。
+ * Each piece's span is computed separately: an inline piece only reaches the **start of the next block**, so
+ * `hr patch <inline-piece id> --action delete` doesn't also cut the moved-out block (blocks keep their
+ * original spans and ids).
  */
 const piecesOf = (paragraph: HtmlElementNode): readonly Piece[] => {
   if (!paragraph.children.some(splitsParagraph)) {
@@ -127,7 +134,7 @@ const piecesOf = (paragraph: HtmlElementNode): readonly Piece[] => {
   for (const child of paragraph.children) {
     if (splitsParagraph(child) && child.kind === "element") {
       flushRun(run, paragraph, startOffset(child.span));
-      // 被挪出的块保留它**自己的**区间与 id：它本来就有独立节点，不能跟着 `<p>` 一起被切掉。
+      // A moved-out block keeps **its own** span and id: it was already an independent node and must not be cut along with `<p>`.
       run.pieces.push({ node: child, children: child.children });
       run.start = endOffset(child.span);
       continue;
@@ -145,8 +152,8 @@ interface Frame {
 }
 
 /**
- * 元素先建骨、后填子（`out` 数组在复制时就交给上层），因此深文档也不会递归爆栈。
- * 只有 `<p>` 会分裂；其余元素原样复制一层。
+ * Elements are skeletonized first and children filled later (the `out` array is handed to the parent when
+ * copying), so deep documents don't blow the recursion stack. Only `<p>` splits; other elements copy as-is.
  */
 const rebuild = (children: readonly HtmlNode[]): readonly HtmlNode[] => {
   const root: HtmlNode[] = [];
@@ -171,10 +178,12 @@ const rebuild = (children: readonly HtmlNode[]): readonly HtmlNode[] => {
 };
 
 /**
- * 幂等：产出里每个 `<p>` 都不再含块级子节点，因此再跑一次什么都不变（`normalize` 的第二次 `unchanged` 靠它）。
- * 只在解析后补树，不改用 parse5 的模式：quirks 判定是解析器内部状态，从外面改不了。
- * 必须跑在 `injectNodeIds` **之前**：后续分段不带 `data-hr-id`，靠注入阶段分配，否则同一篇文档里
- * 两个元素共用原 `<p>` 的 id，加载侧会自己造出 `duplicate_id`。
+ * Idempotent: in the output no `<p>` contains block-level children anymore, so a second run changes nothing
+ * (the second `unchanged` of `normalize` relies on this). Only patches the tree after parsing; doesn't change
+ * parse5's mode: quirks determination is parser-internal state and can't be changed from outside.
+ * Must run **before** `injectNodeIds`: trailing pieces carry no `data-hr-id` and rely on the injection stage
+ * for assignment, otherwise two elements in the same document share the original `<p>`'s id and the loading
+ * side manufactures a `duplicate_id` itself.
  */
 export const closeImplicitParagraphs = (parsed: ParsedHtml): ParsedHtml => {
   if (parsed.root.kind !== "document") return parsed;

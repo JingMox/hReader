@@ -1,8 +1,8 @@
-// 这层管：成帧上限与三档超时的取值；计时本身交给 Node（`headersTimeout`/`requestTimeout`/`keepAliveTimeout`）。
+// This layer: framing caps and the three timeout values; timing itself is left to Node (`headersTimeout`/`requestTimeout`/`keepAliveTimeout`).
 
 import type { ServerOptions, Timeouts } from "./contracts";
 
-/** 头块上限 16 KiB；体上限在 `body.ts`（1 MiB），总体由 `requestTimeout` 兜住。 */
+/** Header-block cap 16 KiB; the body cap is in `body.ts` (1 MiB); the whole is backstopped by `requestTimeout`. */
 export const MAX_HEADER_BYTES = 16 * 1024;
 
 const DEFAULT_TIMEOUTS: Timeouts = { headersMs: 10_000, bodyMs: 10_000, idleMs: 30_000 };

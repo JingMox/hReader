@@ -1,17 +1,17 @@
-// 这层管：统计量 → `StyleSpec`（纯统计版的确定性模板）；不做统计、不序列化 YAML。
+// This layer: statistics → `StyleSpec` (the deterministic template of the pure-statistics version); doesn't compute statistics, doesn't serialize YAML.
 
 import type { StyleSpec } from "../contracts";
 import type { ExtractStats, ExtractStyleInput } from "./contracts";
 
-/** 模板里最多点三个常用词：再多就会撑破 `persona` 的 200 字上限。 */
+/** At most three common words are named in the template: more would break `persona`'s 200-char cap. */
 const TOP_WORDS = 3;
 
-/** `narrative_rules` 里最多点五个禁用词：单条规则要留在 120 字以内。 */
+/** At most five forbidden words named in `narrative_rules`: a single rule must stay within 120 chars. */
 const RULE_WORDS = 5;
 
 const wordsOf = (words: readonly string[]): string => words.slice(0, TOP_WORDS).join("、");
 
-/** 各分段都是定长模板，最长不超过 100 字（200 字上限由此结构性成立，无需截断）。 */
+/** Every section is a fixed-length template, at most 100 chars (the 200-char cap holds structurally — no truncation needed). */
 const personaOf = (stats: ExtractStats, recommended: readonly string[]): string => {
   const head = `以 ${String(stats.averageSentenceChars)} 字左右的句子写作，每段不超过 ${String(stats.maxParagraphSentences)} 句`;
   const tail = recommended.length === 0 ? "" : `，常用词：${wordsOf(recommended)}`;
@@ -29,7 +29,7 @@ const descriptionOf = (input: ExtractStyleInput, stats: ExtractStats): string =>
   `由 ${String(input.corpus.length)} 篇语料统计生成：${String(stats.paragraphs)} 个段落、` +
   `${String(stats.sentences)} 句，平均句长 ${String(stats.averageSentenceChars)} 字。`;
 
-/** @internal 只给 extract 自身与组装边界测试用；对外入口是 `extractStyle`。 */
+/** @internal Only for extract itself and compose-boundary tests; the public entry is `extractStyle`. */
 export const styleSpecOf = (
   input: ExtractStyleInput,
   stats: ExtractStats,
@@ -48,7 +48,7 @@ export const styleSpecOf = (
       style: `平均句长约 ${String(stats.averageSentenceChars)} 字`,
     },
     vocabulary: { forbidden, recommended },
-    // 纯统计版给不出正反例：LLM 路径才填 `examples`。
+    // The pure-statistics version can't produce positive/negative examples: the LLM path fills `examples`.
     examples: [],
   },
 });

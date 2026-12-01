@@ -1,5 +1,5 @@
-// 这层管：外来 HTML → 托管文档的纯转换（主干选择 → import 剥离 → 语义投影 → 分节 → 骨架 + 注入 id）；
-// 不碰 IO、不读时钟——同一输入必须产出同一串字节（patch/undo 依赖可重复的锚点）。
+// This layer: the pure foreign-HTML → hosted-document conversion (trunk selection → import stripping → semantic projection → sectioning → skeleton + id injection);
+// no IO, no clock reads — the same input must produce the same bytes (patch/undo depend on repeatable anchors).
 
 import {
   type HtmlAttribute,
@@ -24,7 +24,7 @@ export interface ImportOptions {
   readonly title?: string;
 }
 
-/** 丢弃内容的聚合条目：`what` 是标签（`script`）或属性类别（`on*`、`data-hr-*`），按首见顺序聚合。 */
+/** Aggregation entry for dropped content: `what` is a tag (`script`) or an attribute class (`on*`, `data-hr-*`), aggregated in first-seen order. */
 export interface ImportDiscard {
   readonly what: string;
   readonly reason: string;
@@ -34,17 +34,17 @@ export interface ImportDiscard {
 export interface ImportReport {
   readonly kind: DocKind;
   readonly title: string;
-  /** 标题出处：显式参数 → `<title>` → 首个 `<h1>` → 兜底文案。 */
+  /** Title provenance: explicit arg → `<title>` → first `<h1>` → fallback copy. */
   readonly titleSource: "option" | "title" | "h1" | "fallback";
-  /** 主干判定：`main` 命中 `<main>`；`largest` 命中 body 下文本量占多数的子树；`body` 兜底。 */
+  /** Trunk judgment: `main` hits `<main>`; `largest` hits the body subtree holding the majority of text; `body` is the fallback. */
   readonly trunk: "main" | "largest" | "body";
-  /** `trunk === "largest"` 时选中的 body 子树标签；其余恒为 `undefined`。 */
+  /** The body-subtree tag selected when `trunk === "largest"`; invariably `undefined` otherwise. */
   readonly trunkTag: string | undefined;
-  /** 生成的顶层 `<section>` 数（slides 形态即页数）。 */
+  /** Number of generated top-level `<section>`s (page count in slides form). */
   readonly sections: number;
-  /** 整棵删除的元素数（脚本/控件/装饰/页面框架等合计）。 */
+  /** Count of wholesale-dropped elements (scripts/controls/decorations/page furniture combined). */
   readonly removedElements: number;
-  /** 剥掉的属性数（事件、内联 style、`data-hr-*`、交互残留等合计）。 */
+  /** Count of stripped attributes (events, inline styles, `data-hr-*`, interaction residue combined). */
   readonly strippedAttributes: number;
   readonly discarded: readonly ImportDiscard[];
 }
@@ -54,9 +54,9 @@ export interface ImportResult {
   readonly report: ImportReport;
 }
 
-/* ---------------------------- 主干选择 ---------------------------- */
+/* ---------------------------- Trunk selection ---------------------------- */
 
-/** 页面框架：既不是主干候选，也不进产物（`nav` 菜单链不是正文）。 */
+/** Page furniture: neither a trunk candidate nor part of the product (a `nav` menu chain isn't content). */
 const CHROME_TAGS: ReadonlySet<string> = new Set(["nav", "header", "footer", "aside"]);
 
 const childrenOf = (node: HtmlNode): readonly HtmlNode[] =>
@@ -78,9 +78,10 @@ interface Trunk {
 }
 
 /**
- * "文本量最大的子树"只在一家独大时成立：候选必须比其他候选的文本量总和还多。
- * 没有支配者时回退 body——多页演示稿的兄弟 `<section class="slide">` 体量相近，
- * 取 argmax 会只留下一页，那种"最大"不是主干、只是碰巧字多。
+ * "The subtree with the most text" only holds with a single dominant winner: the candidate must have more
+ * text than all other candidates combined. Without a dominator it falls back to body — a multi-page slide
+ * deck's sibling `<section class="slide">`s are similar in size, and argmax would keep just one page; that
+ * "largest" isn't a trunk, just happens to have more text.
  */
 const largestOf = (body: HtmlElementNode): HtmlElementNode | undefined => {
   const candidates = body.children.flatMap((child) => {
@@ -114,11 +115,11 @@ const trunkOf = (root: HtmlNode): Trunk => {
 
 const QUIET_HEAD_TAGS: ReadonlySet<string> = new Set(["title", "meta"]);
 
-/** `<head>` 只剩 title/meta 时是解析伴生壳（标题另计、charset 由产物自带）；装了别的才算被丢。 */
+/** A `<head>` holding only title/meta is parse-side shell (title counted separately, charset comes with the product); holding anything else counts as dropped. */
 const isMeaningfulHead = (node: HtmlElementNode): boolean =>
   node.children.some((child) => child.kind === "element" && !QUIET_HEAD_TAGS.has(child.tag));
 
-/** 主干连同它的全部祖先（路径集合）：不在路径上的元素是"主干之外"，整棵只算一项丢弃。 */
+/** The trunk plus all its ancestors (the path set): elements off the path are "outside the trunk" — a whole subtree counts as one drop. */
 const trunkPathOf = (root: HtmlNode, trunk: HtmlElementNode): ReadonlySet<HtmlNode> => {
   const path = new Set<HtmlNode>([trunk]);
   const walk = (node: HtmlNode): boolean => {
@@ -137,8 +138,9 @@ const trunkPathOf = (root: HtmlNode, trunk: HtmlElementNode): ReadonlySet<HtmlNo
 };
 
 /**
- * 主干之外的元素整棵丢弃：按最外层计一次（`<main>` 的兄弟 nav、装资源的 `<head>` 等），
- * 让"剥掉了多少"把文档头与页面框架也纳入口径。路径上的节点只负责下钻，不计数。
+ * Elements outside the trunk are dropped wholesale: counted once at the outermost level (a `nav` sibling of
+ * `<main>`, a resource-carrying `<head>`, etc.), so "how much was stripped" includes document head and page
+ * furniture. Nodes on the path only descend — they aren't counted.
  */
 const recordOutsideTrunk = (
   node: HtmlNode,
@@ -146,7 +148,7 @@ const recordOutsideTrunk = (
   path: ReadonlySet<HtmlNode>,
   counters: Counters,
 ): void => {
-  // 主干本身直接停：它的子树归剥离/投影层管，不是"之外"。
+  // The trunk itself stops immediately: its subtree belongs to the strip/project layers, not "outside".
   if (node === trunk || (node.kind !== "element" && node.kind !== "document")) return;
   if (!path.has(node)) {
     if (node.kind === "element" && (node.tag !== "head" || isMeaningfulHead(node))) {
@@ -157,7 +159,7 @@ const recordOutsideTrunk = (
   for (const child of node.children) recordOutsideTrunk(child, trunk, path, counters);
 };
 
-/* ---------------------------- 剥离 ---------------------------- */
+/* ---------------------------- Stripping ---------------------------- */
 
 interface Counters {
   removedElements: number;
@@ -174,7 +176,7 @@ const discard = (counters: Counters, what: string, reason: string): void => {
   );
 };
 
-/** 整删元素：进聚合 + 计入 `removedElements`（注释/属性走 `discard`，不计元素数）。 */
+/** Wholesale-dropped element: joins the aggregate + counts into `removedElements` (comments/attributes go through `discard`, not counted as elements). */
 const dropElement = (counters: Counters, what: string, reason: string): void => {
   counters.removedElements += 1;
   discard(counters, what, reason);
@@ -185,7 +187,7 @@ const stripAttribute = (counters: Counters, what: string, reason: string): void 
   discard(counters, `属性 ${what}`, reason);
 };
 
-/** 整删原因按标签归类；`isDroppedNode` 的判定集合是单一事实源，这里只配文案。 */
+/** Wholesale-drop reasons grouped by tag; `isDroppedNode`'s judgment set is the single source of truth — this only pairs copy. */
 const dropReasonOf = (node: HtmlElementNode): string => {
   const tag = node.tag.toLowerCase();
   if (tag === "script") return "可执行脚本";
@@ -202,7 +204,7 @@ const dropReasonOf = (node: HtmlElementNode): string => {
     return "隐藏或原始文本壳";
   }
   if (["image", "use", "feimage"].includes(tag)) return "SVG 外部资源引用";
-  // 走到这里只剩 data-hr-ui / hr-* 类名命中的节点。
+  // Reaching here leaves only nodes hit by data-hr-ui / hr-* class names.
   return "hReader UI 残留";
 };
 
@@ -227,7 +229,7 @@ const stripAttributes = (node: HtmlElementNode, counters: Counters): readonly Ht
 
 const DATA_IMAGE_PREFIX = "data:image/";
 
-/** 相对路径（协议头与 `//` 外联都没有）或内联 `data:image/`。产物与源同目录落盘，相对路径仍然有效。 */
+/** Relative paths (neither scheme head nor `//` external link) or inline `data:image/`. The product lands in the same directory as the source — relative paths stay valid. */
 const isLocalUrl = (value: string): boolean => {
   const normalized = normalizedUrl(value);
   if (normalized.startsWith(DATA_IMAGE_PREFIX)) return true;
@@ -235,13 +237,14 @@ const isLocalUrl = (value: string): boolean => {
 };
 
 /**
- * `srcset` 的每个候选都要本地化，任一外联整条剥。候选整串（含 `1x`/`2x` 描述符）直接过
- * `isLocalUrl`：归一化会吃掉空白，描述符只剩粘回 URL 尾部的密度字符，不影响协议判定。
+ * Every `srcset` candidate must localize; one external candidate strips the whole attribute. A whole
+ * candidate string (incl. `1x`/`2x` descriptors) goes through `isLocalUrl` directly: normalization eats
+ * whitespace, leaving the density character glued to the URL tail — doesn't affect the scheme judgment.
  */
 const isLocalSrcset = (value: string): boolean =>
   value.split(",").every((candidate) => candidate.trim() !== "" && isLocalUrl(candidate));
 
-/** `<img>` 的去留看剥离后的 src：缺 src 是坏图；外链图整节点丢（属性剥法挡不住 `src` 整值）。 */
+/** An `<img>`'s keep/drop is decided by its post-strip src: a missing src is a broken image; an external image drops the whole node (attribute stripping can't cover `src`'s whole value). */
 const scrubImg = (
   node: HtmlElementNode,
   attrs: readonly HtmlAttribute[],
@@ -266,7 +269,7 @@ const scrubImg = (
   return { kind: "element", tag: node.tag, attrs: cleaned, children: [] };
 };
 
-/** import 预设的整删 + 属性剥离；注释不进托管正文（外来注释是源文档的编辑痕迹，不是内容）。 */
+/** The import preset's wholesale-drop + attribute strip; comments don't enter hosted content (foreign comments are the source document's editing residue, not content). */
 const scrubbedOf = (node: HtmlNode, counters: Counters): HtmlNode | undefined => {
   if (node.kind !== "element") {
     if (node.kind === "text") return node;
@@ -286,12 +289,12 @@ const scrubbedOf = (node: HtmlNode, counters: Counters): HtmlNode | undefined =>
   return { kind: "element", tag: node.tag, attrs, children };
 };
 
-/* ---------------------------- 语义投影 ---------------------------- */
+/* ---------------------------- Semantic projection ---------------------------- */
 
-/** 起新 section 的标题层。 */
+/** The heading level that opens a new section. */
 const SECTION_HEADING_TAGS: ReadonlySet<string> = new Set(["h1", "h2"]);
 
-/** 顶层块保留集：h3+ 留在节内当小节标题。 */
+/** Top-level block keep-set: h3+ stays inside a section as a subheading. */
 const KEPT_BLOCK_TAGS: ReadonlySet<string> = new Set([
   "h3",
   "h4",
@@ -309,7 +312,7 @@ const KEPT_BLOCK_TAGS: ReadonlySet<string> = new Set([
   "details",
 ]);
 
-/** 行内保留集：顶层出现时攒进 `<p>` 运行段。 */
+/** Inline keep-set: appearing at top level, accumulates into a `<p>` run. */
 const KEPT_INLINE_TAGS: ReadonlySet<string> = new Set([
   "a",
   "abbr",
@@ -343,7 +346,7 @@ const KEPT_INLINE_TAGS: ReadonlySet<string> = new Set([
   "wbr",
 ]);
 
-/** 结构标签：只在被保留的块里当骨架（ul>li、table>tr）；顶层裸奔时按普通容器拆开。 */
+/** Structure tags: serve as skeleton only inside kept blocks (ul>li, table>tr); bare at top level they unroll as ordinary containers. */
 const KEPT_STRUCT_TAGS: ReadonlySet<string> = new Set([
   "li",
   "dt",
@@ -369,7 +372,7 @@ const KEPT_TAGS: ReadonlySet<string> = new Set([
   "h2",
 ]);
 
-/** 绘图语义：子树整体丢，连文本都不当正文（装饰性 div 里的字要留，但 SVG 的坐标不是字）。 */
+/** Drawing semantics: the subtree drops whole, not even its text counts as content (text in decorative divs stays, but SVG coordinates aren't text). */
 const DROP_SUBTREE_TAGS: ReadonlySet<string> = new Set(["svg", "math", "canvas", "map"]);
 
 const elementOf = (
@@ -378,7 +381,7 @@ const elementOf = (
   children: readonly HtmlNode[],
 ): HtmlElementNode => ({ kind: "element", tag, attrs, children });
 
-/** 行内容器（含 `pre`）里的空白是内容；块容器里只有空白文本的节点是源文档的缩进噪声。 */
+/** Whitespace inside inline containers (incl. `pre`) is content; a whitespace-only text node inside a block container is source-document indentation noise. */
 const whitespaceContextOf = (tag: string): boolean => KEPT_INLINE_TAGS.has(tag) || tag === "pre";
 
 const projectInner = (
@@ -393,7 +396,7 @@ const projectInner = (
       if (keepWhitespace || normalizeWhitespace(child.value) !== "") out.push(child);
       continue;
     }
-    // 剥离层只留 element/text：注释与声明节点到不了这里，`child` 必为元素。
+    // The strip layer only leaves element/text: comment and doctype nodes can't reach here — `child` is always an element.
     /* v8 ignore next */
     if (child.kind !== "element") continue;
     const tag = child.tag;
@@ -405,18 +408,18 @@ const projectInner = (
       out.push(elementOf(tag, child.attrs, projectInner(tag, child.children, counters)));
       continue;
     }
-    // 不在保留集的容器（span/div/font/center…）：只留子树，壳本身没有语义。
+    // A container outside the keep-set (span/div/font/center…): keep only the subtree; the shell itself has no semantics.
     out.push(...projectInner(tag, child.children, counters));
   }
   return out;
 };
 
-/** 运行段攒成 `<p>`：splice 换新数组——run 还要继续攒，`<p>` 的 children 不能被同一个数组的清空带走。 */
+/** A run accumulates into `<p>`: splice in a new array — the run keeps accumulating, and `<p>`'s children can't be taken down by the same array being cleared. */
 const flushRun = (run: HtmlNode[], out: HtmlNode[]): void => {
   if (run.length > 0) out.push(elementOf("p", [], run.splice(0)));
 };
 
-/** 主干 → 块流：不在保留集的容器（div/section/article…）就地拆开，子节点上提到本层。 */
+/** Trunk → block flow: containers outside the keep-set (div/section/article…) unroll in place, their children promoting to this level. */
 const projectBlocks = (
   children: readonly HtmlNode[],
   out: HtmlNode[],
@@ -428,7 +431,7 @@ const projectBlocks = (
       if (normalizeWhitespace(child.value) !== "") run.push(child);
       continue;
     }
-    // 同上：剥离层只留 element/text。
+    // Same as above: the strip layer only leaves element/text.
     /* v8 ignore next */
     if (child.kind !== "element") continue;
     const tag = child.tag;
@@ -455,14 +458,14 @@ const projectBlocks = (
   flushRun(run, out);
 };
 
-/* ---------------------------- 分节与标题 ---------------------------- */
+/* ---------------------------- Sectioning & headings ---------------------------- */
 
 interface Draft {
   readonly heading: HtmlElementNode | undefined;
   readonly blocks: readonly HtmlNode[];
 }
 
-/** 节标题统一降级成 `<h2>`（文档级 `<h1>` 只有一个，就是标题）；文本归一后重建，嵌套标记不进标题。 */
+/** Section headings uniformly demote to `<h2>` (a document-level `<h1>` is unique — the title); text is normalized then rebuilt — nested markup doesn't enter headings. */
 const sectionHeadingOf = (node: HtmlElementNode): HtmlElementNode =>
   elementOf("h2", [], [{ kind: "text", value: normalizeWhitespace(textContentOf(node)) }]);
 
@@ -495,7 +498,7 @@ const titleFromTag = (root: HtmlNode): string | undefined => {
   return text === "" ? undefined : text;
 };
 
-/* ---------------------------- 装配 ---------------------------- */
+/* ---------------------------- Assembly ---------------------------- */
 
 const documentOf = (
   kind: DocKind,
@@ -540,9 +543,10 @@ const langOf = (root: HtmlNode): string => {
 };
 
 /**
- * 输入已是托管文档（`classifyDocument` 判 managed）时拒绝转换：再导一遍会重写全部 id、
- * 让既有批注锚点全部失效。`normalizable`（有 `<article>` 但缺合法 id）不在此列——
- * 外来网页恰好含一个 `<article>` 是常态，那种文档该走的就是 import。
+ * Refuse conversion when the input is already a hosted document (`classifyDocument` says managed):
+ * re-importing would rewrite all ids and kill every existing annotation anchor. `normalizable` (has
+ * `<article>` but lacks legal ids) is not in this class — a foreign web page happening to contain one
+ * `<article>` is normal; that document belongs to import.
  */
 export const importForeign = (html: string, options: ImportOptions = {}): ImportResult => {
   const parsed = parseHtml(html);
@@ -582,8 +586,8 @@ export const importForeign = (html: string, options: ImportOptions = {}): Import
     title = "未命名";
     titleSource = "fallback";
   }
-  // 首个 h1 与选定标题同文就把它从块流里吃掉（无论标题谁供的）：文档 h1 与首节 h2 是同一串文字，
-  // 重复出现不是信息。
+  // Eat the first h1 from the block flow when it matches the chosen title text (whoever supplied the title): the document h1 and first section h2 are the same text —
+  // a repeat isn't information.
   const flow =
     firstH1 !== undefined && normalizeWhitespace(textContentOf(firstH1)) === title
       ? blocks.filter((block) => block !== firstH1)
@@ -610,9 +614,9 @@ export const importForeign = (html: string, options: ImportOptions = {}): Import
   );
   const injected = injectNodeIds(documentOf(kind, langOf(parsed.root), title, article));
 
-  // 产物自证：必须是 managed、且零 error 级诊断。过不了是 import 自己的 bug，不落盘也不回半成品。
-  // 结构由本文件手工装配（单个带合法 id 的 article、无重复 id），失败分支只能靠代码缺陷到达——
-  // 但它宁可误杀也不该把带病产物交出去，故保留。
+  // Product self-verification: must be managed with zero error-level diagnostics. Failing it is import's own bug — don't land and don't return a half-product.
+  // The structure is hand-assembled by this file (a single article with a legal id, no duplicate ids), so the failure branch is only reachable through a code defect —
+  // but it would rather kill by mistake than hand out a defective product, so it stays.
   const classification = classifyDocument(injected.parsed);
   const errors = [
     ...validateDocument(injected.parsed),

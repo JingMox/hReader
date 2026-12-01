@@ -1,4 +1,4 @@
-// 这层管：SSE 客户端表 + 心跳 + `Last-Event-ID` 补齐编排；事件环与帧格式在 `event-ring.ts`。
+// This layer: the SSE client table + heartbeat + `Last-Event-ID` catch-up orchestration; the event ring and frame format live in `event-ring.ts`.
 
 import type { ServerResponse } from "node:http";
 
@@ -14,9 +14,9 @@ import {
 } from "./event-ring";
 
 const HEARTBEAT_MS = 30_000;
-/** 首帧先发注释：代理/浏览器在第一个字节就能确认"流已建立"，不必等到第一个事件。 */
+/** First frame is a comment: a proxy/browser can confirm "stream established" on the first byte — no waiting for the first event. */
 export const CONNECT_COMMENT = ": ready\n\n";
-/** 客户端表满时告诉对方多久再试：只关连接不带重试间隔会让客户端立刻重连，把表打得更满。 */
+/** Tell the client how long to retry when the table is full: closing the connection without a retry interval makes clients reconnect instantly and fill the table worse. */
 export const RETRY_AFTER_MS = 2_000;
 export const MAX_CLIENTS = 64;
 
@@ -32,7 +32,7 @@ export interface Hub {
 interface HubInput {
   readonly ring: EventRing;
   readonly heartbeatMs?: number;
-  /** 帧头被替换/裁剪时的诊断出口；默认丢弃。 */
+  /** Diagnostic outlet for replaced/truncated frame heads; dropped by default. */
   readonly diagnose?: (message: string) => void;
 }
 
@@ -44,7 +44,7 @@ const lastIdOf = (raw: string): number => {
   return value;
 };
 
-/** 先写头再 flush：不 flush 的话代理会攒着直到第一个事件，客户端看不到 `ready`。 */
+/** Write the header then flush: without flush a proxy buffers until the first event and the client never sees `ready`. */
 const openStream = (res: ServerResponse): void => {
   res.writeHead(200, {
     "content-type": "text/event-stream; charset=utf-8",
@@ -57,8 +57,8 @@ const openStream = (res: ServerResponse): void => {
   res.write(READY_FRAME);
 };
 
-/** 断线期间被裁掉时先发 `reset`，再按环里的全部事件补（少了就是"客户端要整页刷新"）。 */
-/** 只有显式带 `Last-Event-ID` 才补发：新连接回放整环会把进程启动期的旧事件当成"刚发生"。 */
+/** When events were trimmed during a disconnect, send `reset` first, then replay everything in the ring (missing means "client must full-page refresh"). */
+/** Catch-up only with an explicit `Last-Event-ID`: replaying the whole ring to a new connection would present startup-time old events as "just happened". */
 const backfill = (
   res: ServerResponse,
   ring: EventRing,
@@ -80,7 +80,7 @@ const addClientOf =
   (input: HubInput, table: ClientTable): Hub["addClient"] =>
   (res, lastEventId) => {
     if (table.map.size >= MAX_CLIENTS) {
-      // 429 必须自己关连接：交给上层 `res.end()` 时 body 可能还没刷出去（客户端看到的是空 429）。
+      // A 429 must close the connection itself: handing it to the upper layer's `res.end()` may leave the body unflushed (client sees an empty 429).
       res.writeHead(429, {
         "content-type": "application/json; charset=utf-8",
         "cache-control": "no-store",

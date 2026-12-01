@@ -1,12 +1,12 @@
-// 这层管：IO 端口的裸结构类型（fs / clock / sleep）；不含实现、不碰真实系统。
+// This layer: bare structural types for the IO ports (fs / clock / sleep); no implementations, doesn't touch the real system.
 
 export interface FileStat {
   readonly isFile: () => boolean;
   readonly isSymbolicLink: () => boolean;
   readonly mtimeMs: number;
-  /** 逻辑大小（字节）；容量预检用——读到的真实长度仍以 readFile 返回值为准。 */
+  /** Logical size (bytes); for capacity pre-check — the real length read is whatever readFile returns. */
   readonly size: number;
-  /** 完整 `st_mode`（含文件类型位）；缺省 = 该 fs 不提供，调用方不得因此改权。 */
+  /** The full `st_mode` (including file-type bits); absent = this fs doesn't provide it, callers must not chmod accordingly. */
   readonly mode?: number;
   /** Owner uid (POSIX stat); absent = the fs doesn't report ownership — callers must not invent it. */
   readonly uid?: number;
@@ -17,7 +17,7 @@ export interface OpenFile {
   readonly sync: () => Promise<void>;
 }
 
-/** 一个端口，不拆 Reader/Writer：本卡用到的 fs 方法全部落在这里。 */
+/** A single port, not split into Reader/Writer: every fs method this card needs lands here. */
 export interface FileSystem {
   readonly readFile: (path: string) => Promise<Uint8Array>;
   readonly writeFile: (path: string, data: Uint8Array) => Promise<void>;
@@ -34,12 +34,13 @@ export interface FileSystem {
   readonly lstat: (path: string) => Promise<FileStat>;
   readonly readdir: (path: string) => Promise<readonly string[]>;
   readonly realpath: (path: string) => Promise<string>;
-  /** 独占创建：文件已存在即 `EEXIST`——锁文件就靠这条语义互斥。 */
+  /** Exclusive creation: `EEXIST` if the file already exists — the lock file's mutual exclusion relies on exactly this semantic. */
   readonly open: (path: string) => Promise<OpenFile>;
   readonly close: (file: OpenFile) => Promise<void>;
   /**
-   * 同目录 tmp → fsync → 沿用原文件权限位/属主 → rename 的整段原子写。
-   * 真实实现委托 write-file-atomic；workspace 安全复核在调用方（atomic.ts）。
+   * The whole atomic write: same-directory tmp → fsync → reuse the original file's permission bits/owner →
+   * rename. The real implementation delegates to write-file-atomic; workspace-safety re-checks live in the
+   * caller (atomic.ts).
    */
   readonly writeFileAtomic: (path: string, data: Uint8Array) => Promise<void>;
   /**

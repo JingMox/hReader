@@ -1,4 +1,4 @@
-// 这层管：内置预设 `deck-noir` 的语言维度（演示稿口径）；不含逻辑、不碰 IO。
+// This layer: the language dimension of builtin preset `deck-noir` (slide-deck accounting); no logic, no IO.
 
 import type { StyleSpec } from "../contracts";
 

@@ -1,5 +1,5 @@
-// 这层管：批注的落盘编排（读 → 改 meta → 快照 → 原子写 → 裁剪）；不解析 HTML、不做校验。
-// 所有写路径与 patch 共用同一条 undo 快照链，只有一处 `writeAtomic`。
+// This layer: annotation-landing orchestration (read → modify meta → snapshot → atomic write → prune); doesn't parse HTML, no validation.
+// All write paths share patch's same undo snapshot chain, with a single `writeAtomic` site.
 
 import {
   readAnnotations,
@@ -46,9 +46,9 @@ const newAnnotationOf = (
   const anchor = normalized.anchor;
   if (input.nodeId === "") fail("nodeId 不能为空");
   if (anchor.exact === "") fail("anchor.exact 不能为空");
-  // 长度上限由 `normalizeAnchor` 截断（`clipped`），此处不再重复判定。
+  // The length cap is truncated by `normalizeAnchor` (`clipped`); not re-judged here.
   if (input.note.length > NOTE_LIMIT) fail(`note 超过 ${String(NOTE_LIMIT)} 字符`);
-  // 种子 = note + 该块已有批注数 + 全篇条数（均为纯输入）：同毫秒同句的两条批注也稳定得到两个 id。
+  // Seed = note + the block's existing annotation count + the document's total count (all pure inputs): two annotations in the same millisecond with the same text still reliably get two ids.
   const salt = [
     input.note,
     String(current.filter((item) => item.nodeId === input.nodeId).length),
@@ -67,7 +67,7 @@ const newAnnotationOf = (
 const rewriteOf = (html: string, next: readonly Annotation[]): string =>
   writeAnnotations(html, next);
 
-/** 读 → 改 → 写回的唯一模板；`mutate` 抛错即"未变化，不落盘"。 */
+/** The single read → modify → write-back template; a `mutate` throw means "unchanged, don't land". */
 const writeWith = async (
   target: ResolvedTarget,
   deps: PatchDeps,
@@ -91,7 +91,7 @@ const writeWith = async (
   };
 };
 
-/** 新增一条批注：一次原子写 + 一份快照。 */
+/** Add one annotation: one atomic write + one snapshot. */
 export const addAnnotation = async (
   input: AddAnnotationInput,
   deps: PatchDeps,

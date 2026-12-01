@@ -1,9 +1,9 @@
-// 这层管：把诊断折叠进 1024B 上限（同 code 折叠、按条数限流、只留一条截断报告）；不改报文内容。
+// This layer: folding diagnostics under the 1024B cap (fold by same code, rate-limit by count, keep one truncation report); doesn't change message content.
 
 import { type Diagnostic, DIAGNOSTIC_SEVERITY, type DiagnosticCode } from "../../html/constants";
 import { OUTLINE_DIAGNOSTIC_BYTE_LIMIT, OUTLINE_DIAGNOSTIC_PER_CODE } from "./constants";
 
-/** 同 `code` + 同 `message` 的诊断折叠成一条，`count` 保真实条数。 */
+/** Diagnostics with the same `code` + same `message` fold into one; `count` keeps the real number. */
 interface Entry {
   readonly code: DiagnosticCode;
   readonly message: string;
@@ -14,7 +14,7 @@ interface Entry {
 interface Selected {
   readonly list: readonly Diagnostic[];
   readonly omitted: number;
-  /** 省略的诊断按 `code` 计数：只报总数看不出"哪类诊断大面积不合规"。 */
+  /** Omitted diagnostics are counted per `code`: a bare total wouldn't show "which diagnostic class is broadly non-compliant". */
   readonly omittedByCode: ReadonlyMap<string, number>;
 }
 
@@ -72,7 +72,7 @@ const select = (entries: readonly Entry[], perCode: number): Selected => {
   return { list, omitted, omittedByCode };
 };
 
-/** 截断报告只有一条：同时报结构/文本上限、字节预算丢了多少、以及省略了多少条诊断。 */
+/** A single truncation report: covers the structure/text caps, how much the byte budget dropped, and how many diagnostics were omitted. */
 const truncationOf = (selected: Selected, parts: readonly string[]): Diagnostic => {
   const detail = [...selected.omittedByCode]
     .map(([code, count]) => `${code} ${String(count)} 条`)
@@ -100,8 +100,9 @@ const build = (
 ): readonly Diagnostic[] => withTruncation(select(entries, perCode), parts);
 
 /**
- * 三级收敛：先按 `3 条/code` 出全量；超限退到 `1 条/code`；再超限就只留截断报告。
- * 每级都会重新统计"被省略的诊断条数"，所以报文里的规模是真实值。
+ * Three-level convergence: first emit everything at `3 per code`; over cap, drop to `1 per code`; still over
+ * cap, keep only the truncation report. Each level recounts "omitted diagnostics", so the reported size is
+ * real.
  */
 export const fitDiagnostics = (
   base: readonly Diagnostic[],

@@ -1,4 +1,4 @@
-// 这层管：从 meta 批注里挑出待处理（`pending_ai` / `pending`）的批注并校验 targetId 是否存在；不改文档、不写回。
+// This layer: picking pending annotations (`pending_ai` / `pending`) out of meta annotations and verifying their targetIds exist; doesn't modify the document, doesn't write back.
 
 import {
   type Diagnostic,
@@ -17,7 +17,7 @@ interface PendingResult {
   readonly diagnostics: readonly Diagnostic[];
 }
 
-/** 文档里出现过的全部 `data-hr-id` 值（不校验合法性：引用存在即算存在）。 */
+/** All `data-hr-id` values appearing in the document (legality not checked: a reference that exists counts as existing). */
 const idsOf = (root: HtmlNode): ReadonlySet<string> => {
   const ids = new Set<string>();
   const stack: HtmlNode[] = [root];

@@ -1,4 +1,4 @@
-// 这层管：运行期状态（当前文档 / 分发到 handler / SSE 广播）；不监听端口、不写 daemon.json。
+// This layer: runtime state (current document / dispatch to handlers / SSE broadcast); doesn't listen on ports, doesn't write daemon.json.
 
 import type { IncomingMessage } from "node:http";
 import { basename, dirname, join, relative, sep } from "node:path";
@@ -68,7 +68,7 @@ export interface Runtime {
 
 interface Watched {
   active: ResolvedTarget | undefined;
-  /** 缓存整份加载结果（含分档）：每次文件变更直接换，不为外来文档反复走 derive-抛错-吞掉的老路。 */
+  /** Cache the whole load result (incl. classification): swap it wholesale on each file change — don't re-walk the derive-throw-swallow path per foreign document. */
   load: DocumentLoad | undefined;
   revision: string | undefined;
   /**
@@ -93,8 +93,8 @@ interface PublishInput {
   readonly bytes: Uint8Array;
 }
 
-/** `revision` 只有一个口径：文件字节的 sha256 前 16 位（与 REST 响应、`patch` 回执同源）。
- *  前后两侧都托管才 diff；外来文档没有模型，`changedNodes` 恒空，事件照发让阅读器刷新。 */
+/** `revision` has exactly one accounting: first 16 of the file bytes' sha256 (same source as REST responses and `patch` receipts).
+ *  Diff only when both sides are managed; a foreign document has no model, `changedNodes` stays empty, and the event still fires so the reader refreshes. */
 const publishChanged = (input: PublishInput): void => {
   const previous = input.state.load;
   const changedNodes =
@@ -103,7 +103,7 @@ const publishChanged = (input: PublishInput): void => {
       : [];
   input.state.load = input.load;
   const revision = revisionOf(input.bytes);
-  // 字节没变（mtime 抖动/格式化）才不发事件；"模型没差异"不等于"文件没变"（属性、无 id 的新节点）。
+  // Only unchanged bytes (mtime flicker/formatting) skip the event; "no model difference" ≠ "file unchanged" (attributes, new nodes without ids).
   if (revision === input.state.revision) return;
   input.state.revision = revision;
   input.state.announced = { realPath: input.target.realPath, revision };
@@ -114,18 +114,18 @@ const publishChanged = (input: PublishInput): void => {
   });
 };
 
-/** 整库递归挂载一次覆盖所有子目录（书库是文档级规模，内部目录由 `ignored` 整棵剪掉）；
- *  被服务文档另挂文件级监听——挂载盲窗的 reconcile 心跳只跑在文件级挂载上。 */
+/** One recursive whole-library mount covers all subdirectories (a library is document-scale; internal dirs get pruned wholesale by `ignored`);
+ *  the served document additionally gets a file-level watch — the mount blind-window reconcile heartbeat only runs on file-level mounts. */
 const watchOf = (
   deps: RuntimeDeps,
   hub: Hub,
   state: Watched,
   workspace: string,
 ): { readonly watcher: Watcher; readonly stores: StoreWatch } => {
-  // 事件路径必须与 realPath 同口径：workspace 含符号链接时（macOS /var→/private/var、
-  // 软链的家目录），未解析的目录前缀拼出的事件路径永远 ≠ active.realPath——活跃文档的
-  // 改动被错报成 library.changed（浏览器不认），MCP/CLI 的写就此丢刷新。整目录监听因此
-  // 挂在解析后的真实路径上；realpath 失败退回词法路径（保持旧行为，仍比不报强）。
+  // Event paths must share realPath's accounting: when the workspace contains symlinks (macOS /var→/private/var,
+  // a symlinked home dir), an event path joined on the unresolved prefix never equals active.realPath — the active document's
+  // changes would be misreported as library.changed (which the browser ignores), and MCP/CLI writes lose their refresh. The whole-dir watch therefore
+  // mounts on the resolved real path; on realpath failure it falls back to the lexical path (keeps old behavior — still better than not reporting).
   let root = workspace;
   const stores = createStoreWatch({ deps: deps.patch, hub, root: () => root });
   const onFileChange = (path: string, probe?: boolean): void => {
@@ -140,21 +140,21 @@ const watchOf = (
       return;
     }
     const active = state.active;
-    // 盲窗对账只对活跃文档有意义：未活跃路径的探针不能放大成 library.changed 刷屏
-    // （心跳每个 tick 一条）。文档没开过的话首开本来就会全量读，盲窗丢它不可惜。
+    // Blind-window reconcile only makes sense for the active document: probes for inactive paths mustn't amplify into a library.changed flood
+    // (one per heartbeat tick). A never-opened document's first open reads it in full anyway — losing it to the blind window is no pity.
     if (path !== active?.realPath) {
-      // 内部口径只挡"是否广播 library.changed"：活跃文档落在 node_modules/ 之类的
-      // 内部目录里也照走上面的 realPath 比对拿 doc.changed。
+      // The internal accounting only gates "whether to broadcast library.changed": an active document inside node_modules/ or similar
+      // internal directories still takes the realPath comparison above for its doc.changed.
       if (probe !== true && isLibraryPath(root, path)) {
-        // 载荷只给 workspace 相对路径：绝对路径不进浏览器；分隔符与 docId 同用 "/"（doc.changed 同口径）。
+        // The payload only carries the workspace-relative path: absolute paths never reach the browser; the separator shares "/" with docId (same accounting as doc.changed).
         hub.publish("library.changed", { path: relative(root, path).split(sep).join("/") });
       }
       return;
     }
     const docPath = relative(root, path).split(sep).join("/");
-    // 先读字节对 sha：自写回声/mtime 抖动落在同一字节上直接短路，省掉整份模型重解析；
-    // 字节真变了才 load+diff+publish。别进程（MCP/CLI/编辑器）的写必然过这道闸——
-    // 旧的 200ms 回声窗会把窗口内的外部写整段吞掉（批注 resolve 后阅读器不刷新）。
+    // Read bytes and compare sha first: self-write echo/mtime flicker short-circuits on identical bytes, skipping a whole model re-parse;
+    // only truly changed bytes go through load+diff+publish. Writes from other processes (MCP/CLI/editors) must pass this gate —
+    // the old 200ms echo window would swallow external writes landing inside it (no reader refresh after annotation resolve).
     void deps.patch.fs.readFile(active.realPath).then(
       (bytes) => {
         if (revisionOf(bytes) === state.revision) return;
@@ -200,7 +200,7 @@ const watchOf = (
   return { watcher, stores };
 };
 
-/** `/`、`/assets/*`、`/api/theme[/<id>]` 都不碰文档状态，直接由静态层出 `Reply`。 */
+/** `/`, `/assets/*`, `/api/theme[/<id>]` don't touch document state — the static layer produces `Reply` directly. */
 interface StaticInput {
   readonly context: HandlerContext;
   readonly route: Route;
@@ -261,7 +261,7 @@ const readReplyOf = async (
   remember: Runtime["remember"],
 ): Promise<Reply> => {
   const target = await remember(docId);
-  // `/s/` 只发入口：页面本体与同目录资源都交给 `/f/`（cap 在这里登记）。
+  // `/s/` only serves the entry: the page itself and same-directory resources go to `/f/` (the cap is registered here).
   if (kind === "document") return documentRedirectOf(context, target);
   if (kind === "docInfo") return docInfoReply(context, docId);
   if (kind === "annotations") return annotationsReply(context, docId);
@@ -293,8 +293,8 @@ const dispatchOf =
     params: Readonly<Record<string, string>>,
     req: IncomingMessage,
   ): Promise<Reply> => {
-    // 全局权限模式不设 docId：不走 docIdOf 那套写队列（它是"所有外来文档"的设置，
-    // 不是某个文档的），广播走独立的 `permissions.changed` 事件。
+    // The global permission mode has no docId: it doesn't take docIdOf's write queue (it's the setting for "all foreign documents",
+    // not for one document); broadcasting takes the separate `permissions.changed` event.
     if (route.kind === "permissionsGet") return globalModesReply(context);
     if (route.kind === "permissionsSet") {
       const body = await bodyRecordOf(req, bodyMs);
@@ -302,7 +302,7 @@ const dispatchOf =
       runtime.hub.publish("permissions.changed", { modes });
       return reply;
     }
-    // `/f/` 与 docId 体系无关：cap 是唯一凭证，目录从能力簿里查。
+    // `/f/` is unrelated to the docId system: the cap is the sole credential — the directory is looked up in the capability book.
     if (route.kind === "docAsset") {
       // A missing `req.url` can only come from a hand-made request object: same verdict as the static routes, a testable 400.
       if (req.url === undefined) {
@@ -318,8 +318,8 @@ const dispatchOf =
       );
     }
     if (isStaticKind(route.kind)) {
-      // `req.url` 在 HTTP/1.1 的 origin-form 请求里恒有值；缺失只可能来自“手搓的请求对象”，
-      // 所以这里给一条能测的 400，而不是一个永远进不去的 `?? "/"` 默认值。
+      // `req.url` always has a value on HTTP/1.1 origin-form requests; missing can only come from a "hand-rolled request object",
+      // so here it gets a testable 400 rather than a never-reachable `?? "/"` default.
       if (req.url === undefined) {
         return jsonOf(400, { code: "invalid_request", message: "请求行缺少 URL" });
       }
@@ -375,7 +375,7 @@ const dispatchOf =
     return written.reply;
   };
 
-/** 自己的写直接广播（fs 事件照样走监听 → 下游 sha 去重），监听负责一切落盘改动。 */
+/** Our own writes broadcast directly (fs events still take watch → downstream sha dedup); the watch owns every on-disk change. */
 interface NoteContext {
   readonly deps: RuntimeDeps;
   readonly hub: Hub;
@@ -388,8 +388,8 @@ const noteWriterOf =
   (written, announcedBefore) => {
     const { deps, hub, state, watcher } = context;
     if (!written.changed) return;
-    // 写路由可能是这份文档的第一次接触：remember 没跑过就没有它的文件级挂载——
-    // 盲窗 reconcile 心跳只跑在文件级挂载上，不补挂会在挂载盲窗里丢一次外部编辑。
+    // A write route may be this document's first contact: without a remembered run there's no file-level mount for it —
+    // the blind-window reconcile heartbeat only runs on file-level mounts; without a mount, one external edit inside the mount blind window is lost.
     watcher.add(dirname(written.target.realPath), basename(written.target.realPath));
     // Between patchFile's disk write and this call sits an async window: a queued fs
     // event or the reconcile heartbeat can read the new bytes and let publishChanged
@@ -435,12 +435,12 @@ const rememberOf =
       ctx.deps.patch.fs,
     );
     if (ctx.state.active?.realPath === target.realPath) return target;
-    // 先加载再认领 active：二进制/坏 UTF-8 文档加载失败时不得改指，
-    // 否则前一个文档的外部编辑会漏成 library.changed。
+    // Load first, then claim active: a binary/bad-UTF-8 document failing to load must not repoint,
+    // otherwise the previous document's external edits would leak out as library.changed.
     const load = await loadOfPath(ctx.deps, target);
     const revision = revisionOf(await ctx.deps.patch.fs.readFile(target.realPath));
     ctx.state.active = target;
-    // 外来文档不拒：`remember` 只负责定位与缓存分档，托管与否由 `model`/`outline` 各自判（422/409 契约照旧）。
+    // Foreign documents aren't refused: `remember` only locates and caches the classification; managed-or-not is judged by `model`/`outline` individually (422/409 contract as usual).
     ctx.state.load = load;
     ctx.state.revision = revision;
     ctx.watcher.add(dirname(target.realPath), basename(target.realPath));
@@ -452,12 +452,12 @@ export const createRuntime = (
     readonly workspace: string;
     readonly docId: string;
     readonly bodyMs: number;
-    /** 构建产物根；缺省空串（只有 `/`、`/assets/*`、`/api/theme/*` 用得到）。 */
+    /** Build-artifact root; defaults to empty string (only `/`, `/assets/*`, `/api/theme/*` need it). */
     readonly appDir?: string;
     /**
-     * 用户级配置根（`~/.hreader` 的父目录）：全局权限模式写在 `<home>/.hreader/`。
-     * 缺省回 `workspace`——此时全局设置落在工作区 `.hreader/` 里，
-     * 测试只起 runtime 不起 server 时不碰真实 HOME。
+     * User-level config root (parent of `~/.hreader`): the global permission mode is written under `<home>/.hreader/`.
+     * Defaults back to `workspace` — the global setting then lands in the workspace `.hreader/`,
+     * so tests that start only runtime (not server) never touch the real HOME.
      */
     readonly home?: string;
     /** The thumbnail renderer (`ServerOptions.thumb` passed through verbatim): unset = the thumb route answers the no-Chrome error body. */
@@ -484,10 +484,10 @@ export const createRuntime = (
     annotateTokens: createAnnotateTokenBook(deps.patch.clock),
   };
   const { watcher, stores } = watchOf(deps, hub, state, options.workspace);
-  // 被服务的文档启动时就挂文件级监听，不等第一个 HTTP 触碰：挂载→ready 的盲窗里，
-  // 事件源看不见任何写（首轮扫描把窗口内容当存量），高负载下 ready 能拖到几十秒——
-  // 盲窗期间的写只有 reconcile 兜底，收敛太晚。启动挂载把盲窗收窄到"服务还没起来"的
-  // 那段时间，测试与真实客户端的写都在 ready 之后。文档不存在就不挂（后续 remember 照走）。
+  // The served document gets a file-level watch at startup, not at first HTTP touch: inside the mount→ready blind window,
+  // the event source sees no writes (the initial scan counts window contents as existing state), and under load ready can take tens of seconds —
+  // writes inside the blind window have only reconcile as backstop, converging too late. A startup mount narrows the blind window to the
+  // "server not up yet" period; test and real-client writes both land after ready. A nonexistent document isn't mounted (remember walks it later as usual).
   void resolveTarget({ workspace: options.workspace, file: options.docId }, deps.patch.fs).then(
     (target) => {
       watcher.add(dirname(target.realPath), basename(target.realPath));

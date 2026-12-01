@@ -1,13 +1,14 @@
-// 这层管：内容模型判定（块级片段能不能成为某个容器的子节点）；不定位、不解析、不碰 IO。
+// This layer: content-model judgment (can a block-level fragment become a child of a given container); no locating, no parsing, no IO.
 
 import type { HtmlElementNode, HtmlNode } from "../../html/constants";
 import { HrError } from "../../hr-error";
 
 /**
- * phrasing 内容白名单：**只判片段自身是不是行内内容**（能不能落进行内内容的容器），
- * 不表示容器语义——容器能不能装块级内容分别由 `INLINE_ONLY_CONTAINERS` / `RAW_TEXT_CONTAINERS` /
- * `FORBIDDEN_CHILDREN` 判。列表是 HTML 规范的 phrasing content（`select`/`textarea` 本身是行内内容，
- * 作为片段合法；它们作为**容器**的特殊语义另判）。
+ * phrasing-content whitelist: **only judges whether the fragment itself is inline content** (can it land in
+ * an inline-content container), not container semantics — whether a container can hold block content is
+ * judged separately by `INLINE_ONLY_CONTAINERS` / `RAW_TEXT_CONTAINERS` / `FORBIDDEN_CHILDREN`. Lists are
+ * phrasing content per the HTML spec (`select`/`textarea` are themselves inline content, legal as
+ * fragments; their special semantics as **containers** are judged elsewhere).
  */
 const PHRASING_TAGS: ReadonlySet<string> = new Set([
   "a",
@@ -62,9 +63,10 @@ const PHRASING_TAGS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * 内容模型是 phrasing 的容器：块级子节点要么被解析器拆树（`p`：遇块级先闭合，块级变成兄弟），
- * 要么只是内容模型不合规、树本身不变（`pre`：解析器不重排）。
- * `dt` 按规范能装 flow，`p`/`pre` 才是真的只装 phrasing。
+ * Containers whose content model is phrasing: a block-level child either gets the tree split by the parser
+ * (`p`: closes early on a block, the block becomes a sibling) or is merely content-model-noncompliant with
+ * the tree unchanged (`pre`: the parser doesn't rearrange). `dt` can hold flow per spec; `p`/`pre` are the
+ * truly phrasing-only ones.
  */
 const INLINE_ONLY_CONTAINERS: ReadonlySet<string> = new Set([
   "p",
@@ -78,19 +80,22 @@ const INLINE_ONLY_CONTAINERS: ReadonlySet<string> = new Set([
   "legend",
 ]);
 
-/** 子节点会被当**字面文本**处理的容器：写出去的 `<b>` 解析回来只是一段文本，写盘即失真，一律拒绝。 */
+/** Containers whose children are treated as **literal text**: a written-out `<b>` parses back as plain text — distortion on write, so always refuse. */
 const RAW_TEXT_CONTAINERS: ReadonlySet<string> = new Set(["script", "style", "textarea", "title"]);
 
 /**
- * 只装固定几类子节点的结构容器：换成别的标签，解析器会丢弃/重排，或把树改成别的形状。
- * - `select`：只装 `option`/`optgroup`；
- * - `table`：只装表格结构元素；其余内容（`p`/`div`/`ul`/`li`/`form`/`h1…`）在 in-table 模式会被
- *   foster-parent 移到表格之前，`<table>` 里就不再有它——默认拒绝，不靠事后解析比较补救；
- *   `tr`/`td`/`th` 留在本表里是为了让 `FORBIDDEN_CHILDREN` 的专项报文拒（直接挂 `<table>` 下会多插 `<tbody>`）；
- * - `tr`：只装单元格 `td`/`th`（放别的会被 foster-parent 移出表格）；
- * - `thead`/`tbody`/`tfoot`：只装 `tr`；
- * - `dl`：只装 `dt`/`dd`/`div`（HTML5 允许 `div` 分组，解析器不重排）。
- * `td`/`th`/`div`/`aside`/`nav`/`main`/`article`/`figcaption`/`caption` 装 flow，无单独条目。
+ * Structural containers holding only fixed child classes: swap in another tag and the parser discards/
+ * rearranges or reshapes the tree.
+ * - `select`: only `option`/`optgroup`;
+ * - `table`: only table-structure elements; anything else (`p`/`div`/`ul`/`li`/`form`/`h1…`) gets
+ *   foster-parented before the table in in-table mode and is no longer inside `<table>` — refuse by
+ *   default, no after-the-fact parse-and-compare rescue; `tr`/`td`/`th` stay in this table so
+ *   `FORBIDDEN_CHILDREN`'s dedicated message refuses them (hanging them directly under `<table>` would
+ *   insert an extra `<tbody>`);
+ * - `tr`: only cells `td`/`th` (anything else is foster-parented out of the table);
+ * - `thead`/`tbody`/`tfoot`: only `tr`;
+ * - `dl`: only `dt`/`dd`/`div` (HTML5 allows `div` grouping; the parser doesn't rearrange).
+ * `td`/`th`/`div`/`aside`/`nav`/`main`/`article`/`figcaption`/`caption` hold flow — no dedicated entries.
  */
 const ONLY_CHILDREN: Readonly<Record<string, ReadonlySet<string>>> = {
   select: new Set(["option", "optgroup"]),
@@ -103,19 +108,23 @@ const ONLY_CHILDREN: Readonly<Record<string, ReadonlySet<string>>> = {
 };
 
 /**
- * 会**把子节点挪走/拆成兄弟**的容器→子标签组合：这些才是写盘后解析器真的会改树的组合，命中即拒绝。
- * `<ul><p>`、`<dl><p>` 这类只是内容模型不合规、树不变的组合**不登记**。
- * `<table>` 里能放什么由 `ONLY_CHILDREN.table` 反面收（foster parenting 对任何非表格内容都生效，
- * 列“禁止项”永远列不全）；本表只留直接挂 `<table>` 下会多插 `<tbody>`/`<colgroup>` 的那几个。
- * 每个键为什么改树：
- * - `li`：`<li>` 遇新的 `<li>` 自动闭合，第二个变成**兄弟**而非子节点；
- * - `table`：表格结构元素只在表格上下文成立，错位的行/单元格会被自动包 `<tbody>` 或被 foster-parent 移出表格；
- * - `dd`/`dt`：定义列表里 `<dd>`/`<dt>` 互相自动闭合，后一个变成兄弟；
- * - `a`：嵌套 `<a>` 触发"收养代理算法"，内层被提到兄弟层；
- * - `button`：`<button>` 内再开 `<button>` 会先弹出外层，内层成兄弟；
- * - `form`：嵌套 `<form>` 被解析器忽略，内层表单直接消失；
- * - `label`：嵌套 `<label>` 属内容模型违规（解析器不拆树，按审计要求登记，避免无意义的自嵌套）；
- * - `option`：`<option>` 内再开 `<option>` 会先闭合外层，成兄弟。
+ * Container→child-tag combos that **move children out / split them into siblings**: these are the combos
+ * where the parser really does change the tree after writing; refuse on hit. Combos like `<ul><p>` or
+ * `<dl><p>` that are merely content-model-noncompliant with unchanged trees are **not registered**.
+ * What's allowed inside `<table>` is covered negatively by `ONLY_CHILDREN.table` (foster parenting applies
+ * to any non-table content — a "forbidden" list could never be complete); this table keeps only the few
+ * that insert an extra `<tbody>`/`<colgroup>` when hung directly under `<table>`. Why each key changes the
+ * tree:
+ * - `li`: `<li>` auto-closes on a new `<li>` — the second becomes a **sibling**, not a child;
+ * - `table`: table-structure elements only hold in table context; misplaced rows/cells get auto-wrapped in
+ *   `<tbody>` or foster-parented out of the table;
+ * - `dd`/`dt`: `<dd>`/`<dt>` auto-close each other in a definition list — the later one becomes a sibling;
+ * - `a`: nested `<a>` triggers the "adoption agency algorithm" — the inner one is promoted to sibling;
+ * - `button`: a `<button>` inside `<button>` pops the outer first — the inner becomes a sibling;
+ * - `form`: nested `<form>` is ignored by the parser — the inner form simply disappears;
+ * - `label`: nested `<label>` is a content-model violation (parser doesn't split the tree; registered per
+ *   audit requirements to avoid meaningless self-nesting);
+ * - `option`: an `<option>` inside `<option>` closes the outer first — becomes a sibling.
  */
 const FORBIDDEN_CHILDREN: Readonly<Record<string, ReadonlySet<string>>> = {
   li: new Set(["li"]),
@@ -130,8 +139,9 @@ const FORBIDDEN_CHILDREN: Readonly<Record<string, ReadonlySet<string>>> = {
 };
 
 /**
- * 表格结构元素只能在表格上下文里出现：写进别的容器，解析回来标签会被丢掉或 foster-parent 移走
- * （`<div><tr>` 写盘后 `<tr>` 不再是 div 的子节点）。允许的父容器就这几个，其余一律在写盘前拒绝。
+ * Table-structure elements may only appear in table context: written into another container, they parse
+ * back with the tag dropped or foster-parented away (`<div><tr>` after writing no longer has `<tr>` as a
+ * child of div). These are the only allowed parents; everything else is refused before writing.
  */
 const TABLE_STRUCTURE_TAGS: ReadonlySet<string> = new Set([
   "caption",
@@ -158,11 +168,11 @@ const CONTAINER_WORDS: Readonly<Record<string, string>> = {
   pre: "预排版块（只装行内内容）",
 };
 
-/** 兜底故意笼统：这里只回答"这是只装行内内容的容器"这一类，不承诺具体标签名（具体那几个见 `CONTAINER_WORDS`）。 */
+/** Deliberately vague fallback: here we only answer the class "this container holds inline content only", without committing to a concrete tag name (the specific ones are in `CONTAINER_WORDS`). */
 const containerWordOf = (tag: string): string =>
   CONTAINER_WORDS[tag] ?? (/^h[1-6]$/u.test(tag) ? "标题（只装行内内容）" : "行内内容容器");
 
-/** 候选容器名（`<a>/<b>` 这种）：报文本想把允许的子标签列给用户。 */
+/** Candidate container names (like `<a>/<b>`): for messages that want to list the allowed child tags to the user. */
 const tagListOf = (tags: ReadonlySet<string>): string =>
   [...tags].map((tag) => `<${tag}>`).join("/");
 
@@ -170,7 +180,7 @@ const conflict = (message: string): never => {
   throw new HrError("content_model_conflict", message);
 };
 
-/** ① 原始文本容器：子元素写出去解析回来只是字面文本。 */
+/** ① Raw-text containers: child elements write out and parse back as literal text only. */
 const assertNotRawText = (containerTag: string, tag: string): void => {
   if (!RAW_TEXT_CONTAINERS.has(containerTag)) return;
   conflict(
@@ -179,11 +189,11 @@ const assertNotRawText = (containerTag: string, tag: string): void => {
   );
 };
 
-/** ② 只装固定几类子节点的结构容器（`ONLY_CHILDREN`）。 */
+/** ② Structural containers holding only fixed child classes (`ONLY_CHILDREN`). */
 const assertOnlyChildren = (containerTag: string, tag: string): void => {
   const onlyChildren = ONLY_CHILDREN[containerTag];
   if (onlyChildren === undefined || onlyChildren.has(tag)) return;
-  // 表格是最容易被“静默重排”的那一类：非表格内容会被 foster-parent 移到 `<table>` 之前。
+  // Tables are the category most prone to "silent rearrangement": non-table content gets foster-parented before `<table>`.
   const why =
     containerTag === "table"
       ? "；<table> 里的非表格内容会被 foster-parent 移到表格之前，写出去解析回来不在同一位置"
@@ -191,7 +201,7 @@ const assertOnlyChildren = (containerTag: string, tag: string): void => {
   conflict(`目标 <${containerTag}> 只装 ${tagListOf(onlyChildren)}，装不下 <${tag}>${why}`);
 };
 
-/** ③ 表格结构元素只能在表格上下文里出现：写进别的容器，解析回来会换父节点。 */
+/** ③ Table-structure elements may only appear in table context: written into another container, they parse back with a different parent. */
 const assertTableStructureInsideTable = (containerTag: string, tag: string): void => {
   if (!TABLE_STRUCTURE_TAGS.has(tag) || TABLE_STRUCTURE_PARENTS.has(containerTag)) return;
   conflict(
@@ -200,7 +210,7 @@ const assertTableStructureInsideTable = (containerTag: string, tag: string): voi
   );
 };
 
-/** ④ 解析器会改树的组合（`FORBIDDEN_CHILDREN`）：兄弟化、foster-parent、被忽略。 */
+/** ④ Combos where the parser changes the tree (`FORBIDDEN_CHILDREN`): sibling-ization, foster-parenting, being ignored. */
 const assertNotRestructuring = (containerTag: string, tag: string): void => {
   if (FORBIDDEN_CHILDREN[containerTag]?.has(tag) !== true) return;
   conflict(
@@ -210,7 +220,7 @@ const assertNotRestructuring = (containerTag: string, tag: string): void => {
   );
 };
 
-/** ⑤ 只装行内内容的容器遇到块级片段。 */
+/** ⑤ An inline-content-only container meeting a block-level fragment. */
 const assertPhrasingOnly = (container: HtmlElementNode, tag: string): void => {
   if (!INLINE_ONLY_CONTAINERS.has(container.tag) || PHRASING_TAGS.has(tag)) return;
   conflict(
@@ -220,13 +230,15 @@ const assertPhrasingOnly = (container: HtmlElementNode, tag: string): void => {
 };
 
 /**
- * 写盘前就拒绝"写出去解析回来不是同一棵树"的组合，判定只看内容模型，不看目标叫什么、也不靠事后
- * "解析回来比较"补救。五类拒绝理由分开写，报文各自点明下一步：
- * ① 原始文本容器；② 只装固定几类子节点的结构容器（`ONLY_CHILDREN`）；③ 表格结构元素写到表格外；
- * ④ 解析器会改树（`FORBIDDEN_CHILDREN`）；⑤ 只装行内内容的容器遇到块级片段。
+ * Refuse before writing any combo where "written out and parsed back isn't the same tree"; the judgment
+ * looks only at the content model — not at the target's name, and no after-the-fact "parse back and
+ * compare" rescue. Five classes of refusal reasons, each message pointing at the next step:
+ * ① raw-text containers; ② structural containers holding only fixed child classes (`ONLY_CHILDREN`);
+ * ③ table-structure elements written outside a table; ④ the parser changes the tree
+ * (`FORBIDDEN_CHILDREN`); ⑤ an inline-content-only container meeting a block-level fragment.
  */
 export const assertFragmentFits = (container: HtmlElementNode, fragment: HtmlNode): void => {
-  // `parseFragment` 只回单元素；非元素在这里没有"内容模型"可言，跳过（片段合法性已由 `parseFragment` 拒绝过）。
+  // `parseFragment` returns a single element only; non-elements have no "content model" here — skipped (fragment legality was already refused by `parseFragment`).
   if (fragment.kind !== "element") return;
   assertNotRawText(container.tag, fragment.tag);
   assertOnlyChildren(container.tag, fragment.tag);

@@ -1,4 +1,4 @@
-// 这层管：按文档顺序找第一个匹配元素并数出总匹配数；不改树、不判外壳、不序列化。
+// This layer: finding the first matching element in document order and counting total matches; doesn't modify the tree, no shell judgment, no serialization.
 
 import type { HtmlElementNode, HtmlNode } from "../../html/constants";
 import { HrError } from "../../hr-error";
@@ -10,20 +10,20 @@ import type { Selector } from "./constants";
 
 interface Resolved {
   readonly node: HtmlElementNode;
-  /** 节点的定位串，与解析层诊断的 `path` 同一写法（`article[0]>section[1]`）。 */
+  /** A node's locator string, written the same way as the parse layer's diagnostic `path` (`article[0]>section[1]`). */
   readonly path: string;
   readonly matches: number;
-  /** 命中元素各自的 `data-hr-id`（没 id 的不收），文档序，最多 `CANDIDATE_LIMIT` 个。 */
+  /** Each matching element's own `data-hr-id` (ones without an id aren't collected), document order, at most `CANDIDATE_LIMIT`. */
   readonly ids: readonly string[];
-  /** 命中且有 `data-hr-id` 的元素总数（只能 patch 这些）。 */
+  /** Total count of matching elements that have `data-hr-id` (only these can be patched). */
   readonly addressable: number;
 }
 
 interface Entry {
   readonly node: HtmlElementNode;
-  /** 在父节点里同标签兄弟中的序号（从 0 起）：`:nth-of-type(n)` 只用它。 */
+  /** Ordinal among same-tag siblings in the parent (0-based): `:nth-of-type(n)` uses only this. */
   readonly tagIndex: number;
-  /** 父 `children` 里的原始下标：`path` 只用它（与解析层同一口径）。 */
+  /** Raw index in the parent's `children`: `path` uses only this (same accounting as the parse layer). */
   readonly childIndex: number;
   readonly parentTag: string | undefined;
 }
@@ -66,14 +66,14 @@ const seedChildren = (
   }
 };
 
-/** 根可能是 `document`（整页）或元素（片段），两者都只透传 `children`。 */
+/** The root may be a `document` (full page) or an element (fragment); both pass only `children` through. */
 const childNodesOf = (node: HtmlNode): readonly HtmlNode[] =>
   "children" in node ? node.children : [];
 
 const pathOf = (segments: readonly string[], segment: string): string =>
   joinPath(segments.join(">"), segment);
 
-/** 命中元素自己的 `data-hr-id`（没 id 的不收）；只收前 `CANDIDATE_LIMIT` 个，但 `addressable` 是全量。 */
+/** Matching elements' own `data-hr-id` (ones without an id aren't collected); only the first `CANDIDATE_LIMIT` are kept, but `addressable` is the full count. */
 interface Tally {
   readonly ids: string[];
   addressable: number;
@@ -88,7 +88,7 @@ const noteMatch = (node: HtmlElementNode, tally: Tally): void => {
   }
 };
 
-/** 单趟先序：`matches` 全量计数，节点/路径只给第一个匹配留；候选 id 只留前 `CANDIDATE_LIMIT` 个。 */
+/** One pre-order pass: `matches` counts everything; node/path are kept only for the first match; candidate ids keep only the first `CANDIDATE_LIMIT`. */
 export const resolveSelector = (root: HtmlNode, selector: Selector, source: string): Resolved => {
   const steps: Step[] = [];
   const segments: string[] = [];

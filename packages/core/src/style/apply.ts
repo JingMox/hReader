@@ -1,4 +1,4 @@
-// 这层管：只改 `<style id="hr-theme">` 的区间（源码区间拼接，块外字节原样）；不碰 IO。
+// This layer: rewrites only the `<style id="hr-theme">` span (source-span splicing, bytes outside the block verbatim); no IO.
 
 import { type HtmlElementNode, type HtmlNode, type SourceSpan } from "../html/constants";
 import { parseHtml } from "../html/parse";
@@ -7,16 +7,16 @@ import { drainStack } from "../html/stack";
 import { HrError } from "../hr-error";
 import { assertThemeSafe } from "./css";
 
-/** 与 `ops/read-node/constants.ts` 的 `THEME_ANCHOR_ID` 同值：外壳锚点是规范常量。 */
+/** Same value as `THEME_ANCHOR_ID` in `ops/read-node/constants.ts`: the shell anchor is a spec constant. */
 const THEME_ANCHOR_ID = "hr-theme";
 
-/** 没有 `<html>` 时唯一的落点：紧跟 prologue（doctype/注释/缩进），绝不插到它前面。 */
+/** The only landing point when there's no `<html>`: right after the prologue (doctype/comments/indentation) — never before it. */
 const PROLOGUE = /^(?:\s|<!--[\s\S]*?-->)*<!doctype[^>]*>/iu;
 
 export interface ReplaceThemeResult {
   readonly html: string;
   readonly changed: boolean;
-  /** 被删掉的重复主题块数量：锚点始终收敛到一个。 */
+  /** Count of removed duplicate theme blocks: the anchor always converges to one. */
   readonly removed: number;
 }
 
@@ -31,11 +31,11 @@ interface Anchor {
   readonly span: SourceSpan;
 }
 
-/** `locations: true` 下每个元素都有区间；`{ ...ZERO_SPAN, ...undefined }` 仍是零宽，无需分支。 */
-/** 与 `html/span.ts` 的 `spanOf` 不同：这里只取值——缺失（未开 locations）就补零宽，不回答"元素在不在"。 */
+/** Under `locations: true` every element has a span; `{ ...ZERO_SPAN, ...undefined }` is still zero-width — no branch needed. */
+/** Unlike `html/span.ts`'s `spanOf`: here we only read — missing (locations off) means zero-width fallback; "does the element exist" isn't answered. */
 const spanOrZero = (node: HtmlElementNode): SourceSpan => ({ ...ZERO_SPAN, ...node.span });
 
-/** 源码里真的有字节：parse5 合成的 `<html>`/`<head>` 拿到零宽区间，与"源码里没有该标签"同义。 */
+/** Bytes really exist in source: a parse5-synthesized `<html>`/`<head>` gets a zero-width span — synonymous with "tag absent from source". */
 const hasBytes = (span: SourceSpan): boolean => span.end > span.start;
 
 const attributeOf = (node: HtmlElementNode, wanted: string): string | undefined => {
@@ -45,15 +45,15 @@ const attributeOf = (node: HtmlElementNode, wanted: string): string | undefined 
   return undefined;
 };
 
-/** 锚点 `id` 大小写不敏感（`id="HR-THEME"` 还是同一个锚点）。 */
+/** The anchor `id` is case-insensitive (`id="HR-THEME"` is still the same anchor). */
 const isThemeBlock = (node: HtmlElementNode): boolean =>
   node.tag === "style" && attributeOf(node, "id")?.toLowerCase() === THEME_ANCHOR_ID;
 
-/** 非规范拼写（大写/带额外属性）整块重写成规范形态，重写后即可幂等。 */
+/** Non-canonical spellings (uppercase/extra attributes) rewrite the whole block to canonical form — idempotent afterwards. */
 const isCanonicalAnchor = (node: HtmlElementNode): boolean =>
   attributeOf(node, "id") === THEME_ANCHOR_ID;
 
-/** 文档序（先序）找元素：前序 push 子节点时倒序入栈，弹出顺序才是源码顺序。 */
+/** Document-order (pre-order) element search: children push in reverse so pop order is source order. */
 const pushReversed = (children: readonly HtmlNode[], stack: HtmlNode[]): void => {
   for (let index = children.length - 1; index >= 0; index -= 1) {
     const child = children[index];
@@ -75,7 +75,7 @@ const themesOf = (root: HtmlNode): readonly Anchor[] => {
   return anchors;
 };
 
-/** 首个出现位置（每个标签一份）：合成的 `<head>` 与"根本没有 head"都由零宽区间区分。 */
+/** First occurrence position (one per tag): a synthesized `<head>` vs "no head at all" are distinguished by the zero-width span. */
 const tagSpansOf = (root: HtmlNode): ReadonlyMap<string, SourceSpan> => {
   const spans = new Map<string, SourceSpan>();
   const stack: HtmlNode[] = [root];
@@ -101,7 +101,7 @@ const splice = (start: number, end: number, text: string): Splice => ({ start, e
 
 const prologueEnd = (html: string): number => PROLOGUE.exec(html)?.[0].length ?? 0;
 
-/** 替换首个锚点、整块删掉其余：留着旧块就等于让 CSS 级联里的后者赢。 */
+/** Replace the first anchor, remove the rest wholesale: keeping an old block lets the later one win in the CSS cascade. */
 const rewriteSplices = (
   anchors: readonly Anchor[],
   chosen: Anchor,
@@ -117,9 +117,10 @@ const rewriteSplices = (
 };
 
 /**
- * 没有锚点时的注入点：真实 `<head>` 走它的末尾；合成的 `<head>` 没有源码位置，
- * 就新建一个插在 `<html>` 开标签之后（无 `<html>` 时插在 doctype 之后）——否则会把
- * `<!doctype html>` 挤出字节 0，浏览器转进 quirks mode。
+ * Injection point when there's no anchor: a real `<head>` takes its own tail; a synthesized `<head>` has
+ * no source position, so a fresh one is inserted after the `<html>` open tag (after the doctype when
+ * there's no `<html>`) — otherwise `<!doctype html>` would be pushed off byte 0 and the browser would
+ * drop into quirks mode.
  */
 const insertSplices = (html: string, root: HtmlNode, css: string): readonly Splice[] => {
   const spans = tagSpansOf(root);
@@ -136,7 +137,7 @@ const insertSplices = (html: string, root: HtmlNode, css: string): readonly Spli
   return [splice(at, at, `<head>${styleBlock(css)}</head>`)];
 };
 
-/** 从后往前拼：所有偏移都取自同一份原文，倒序应用才不会互相错位。 */
+/** Splice back-to-front: all offsets come from the same original text — applying in reverse keeps them aligned. */
 const spliceAll = (html: string, splices: readonly Splice[]): string => {
   const ordered = [...splices].sort((left, right) => right.start - left.start);
   return ordered.reduce(
@@ -148,7 +149,7 @@ const spliceAll = (html: string, splices: readonly Splice[]): string => {
 const removedOf = (anchors: readonly Anchor[], chosen: Anchor | undefined): number =>
   anchors.filter((anchor) => anchor !== chosen && hasBytes(anchor.span)).length;
 
-/** 幂等：同 CSS 再应用一次返回 `changed: false` 且 `html` 与入参逐字节相同。 */
+/** Idempotent: re-applying the same CSS returns `changed: false` with `html` byte-identical to the input. */
 export const replaceTheme = (html: string, css: string): ReplaceThemeResult => {
   assertThemeSafe(css);
   const parsed = parseHtml(html, { locations: true });
@@ -163,8 +164,9 @@ export const replaceTheme = (html: string, css: string): ReplaceThemeResult => {
 };
 
 /**
- * 文档已应用主题的逆操作：取首个 `<style id="hr-theme">` 的字节区间作为 CSS。
- * 没有锚点（或锚点是零宽合成节点）返回 `undefined`；空白块返回原样文本，由调用方判空。
+ * Inverse of "document has theme applied": take the first `<style id="hr-theme">`'s byte span as CSS.
+ * No anchor (or a zero-width synthesized anchor) returns `undefined`; a blank block returns its text — the
+ * caller judges emptiness.
  */
 export const embeddedThemeCssOf = (html: string): string | undefined => {
   const parsed = parseHtml(html, { locations: true });

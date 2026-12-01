@@ -1,4 +1,4 @@
-// 这层管：把 HTTP 语义翻成 core 调用（校验 → 加锁 → 落盘），返回"状态码 + 头 + 体"；不碰 socket、不分发路由。
+// This layer: translating HTTP semantics into core calls (validate → lock → land), returning "status + headers + body"; doesn't touch sockets, doesn't dispatch routes.
 
 import { basename } from "node:path";
 
@@ -51,9 +51,9 @@ import { revisionOf } from "./revision";
 
 export interface HandlerContext {
   readonly workspace: string;
-  /** 构建产物目录（`index.html` + `assets/`），由 `ServerOptions.appDir` 传入。 */
+  /** Build-artifact directory (`index.html` + `assets/`), passed in via `ServerOptions.appDir`. */
   readonly appDir: string;
-  /** 用户级配置根（`~/.hreader` 的父目录）：全局权限模式写在它的 `.hreader/permissions.json`。 */
+  /** User-level config root (parent of `~/.hreader`): the global permission mode is written in its `.hreader/permissions.json`. */
   readonly home: string;
   readonly deps: PatchDeps;
   readonly styleDeps: StyleDeps;
@@ -103,7 +103,7 @@ export interface Written {
   readonly sidecarRevision?: string;
 }
 
-/** 写锁等不到就回 409：HTTP 请求不能跟着别的请求无限期排队。 */
+/** A write lock that can't be waited on answers 409: an HTTP request can't queue behind another indefinitely. */
 export const LOCK_WAIT_MS = 5_000;
 
 const SECURITY = { "x-content-type-options": "nosniff" } as const;
@@ -114,41 +114,44 @@ const HTML_HEADERS: Readonly<Record<string, string>> = {
   "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'",
   "referrer-policy": "no-referrer",
   "cache-control": "no-store",
-  // 预取提示不归 CSP 管：`<link rel=dns-prefetch>` 照发 DNS 探测，头层关掉浏览器自己的预取。
+  // Prefetch hints aren't governed by CSP: `<link rel=dns-prefetch>` still fires DNS probes — the header layer turns off the browser's own prefetch.
   "x-dns-prefetch-control": "off",
 };
 
 /**
- * 外来文档按生效权限（脚本 × 联网，2×2）下发的 CSP。`sandbox` 指令是关键防线：即使
- * 有人在浏览器标签页里直接打开 `/f/<cap>/<doc>`（顶层、不在 iframe 里），文档也被强制成
- * opaque origin——脚本读不到 cookie，也碰不到同源的写接口。**`sandbox` 后绝不能加
- * `allow-same-origin`**。
+ * The CSP served for a foreign document by effective permission (scripts × network, 2×2). The `sandbox`
+ * directive is the key line of defense: even if someone opens `/f/<cap>/<doc>` directly in a browser tab
+ * (top-level, not in an iframe), the document is forced into an opaque origin — scripts can't read cookies
+ * or reach same-origin write APIs. **Never add `allow-same-origin` after `sandbox`.**
  *
- * 「联网」是一个全包开关：网络资源加载（CDN 脚本/样式/图片/字体/媒体）与页面主动请求
- * （fetch/XHR/WebSocket/EventSource）共用同一组 `http: https:` 放宽 + `ws: wss:`。
- * 联网档访问不到 hReader 本机 API 的论证，三层独立兜底，缺一不可：
- *  1. 凭据兜底：页面带着 opaque origin，浏览器不给它发 `Cookie`（沙箱源的
- *     cookie 是隔离的，本地 API 要的会话 cookie 永远不在请求里）；
- *  2. 服务自身的 host/origin/CSRF 门槛：就算凭据泄露，`x-hr-csrf` 头不存在
- *     时写接口照旧拒绝，读接口被 `originAllowed` 与 host 白名单再挡一道——
- *     `Origin: null` 只在 `/f/` 被放行，其余路由一律 403；
- *  3. `/f/` 自身也只按 cap 服务一个目录：cap 不出目录，页面就碰不到
- *     别的文档（cap 只对携带它的调用方可见，且无法伪造）。
+ * "Network" is an all-covering switch: network resource loading (CDN scripts/styles/images/fonts/media)
+ * and page-initiated requests (fetch/XHR/WebSocket/EventSource) share the same `http: https:` relaxation
+ * plus `ws: wss:`. The argument that a networked document can't reach hReader's local API has three
+ * independent backstops, all required:
+ *  1. Credential backstop: the page carries an opaque origin — the browser doesn't send it `Cookie`
+ *     (a sandboxed origin's cookies are isolated; the session cookie the local API wants is never in
+ *     the request);
+ *  2. The service's own host/origin/CSRF gates: even with credentials leaked, write APIs still refuse
+ *     without the `x-hr-csrf` header, and read APIs are blocked again by `originAllowed` and the host
+ *     whitelist — `Origin: null` is only allowed on `/f/`; every other route gets 403;
+ *  3. `/f/` itself only serves one directory per cap: the cap doesn't leave its directory, so the page
+ *     can't reach other documents (a cap is visible only to its bearer and can't be forged).
  *
- * 本地资源（`/f/` 下的同目录文件）属于"本地"、不受联网开关约束，所以各档都带
- * `'self'`。sandbox 下的 `'self'` 论证：CSP 的 `'self'` 匹配的是**文档 URL 的源**
- * （`http://127.0.0.1:<port>`），不是 sandbox 产生的 opaque origin——后者只影响
- * DOM/cookie/storage 那一侧。因此 `img-src 'self'` 之类允许页面请求同源的
- * `/f/`、`/assets/`、`/api/theme` 与 `/healthz`（后三者本来就无需凭据，但页面的
- * `Origin: null` 在非 `/f/` 路由上仍被 origin 闸门 403），而绝不允许它读到
- * `/f/` 之外的东西：同源 HTTP 访问还需要 cookie（opaque 源拿不到）或 cap
- * （伪造不了）。`script-src` 与 `connect-src` 只在脚本开档加 `'self'`：脚本关时
- * 页面根本跑不了脚本与 fetch，给出这两个源只是徒增表面。
- * `form-action`、`base-uri`、`frame-src`、`frame-ancestors` 与联网无关，
- * 四种组合里都保持收紧（`<base>` 改写与 meta-CSP 覆写对 HTTP 头下发的 CSP 无效——
- * 后下发的更严策略只会叠加，不会替换）。
+ * Local resources (same-directory files under `/f/`) count as "local" and aren't governed by the network
+ * switch, so every tier keeps `'self'`. The `'self'` argument under sandbox: CSP's `'self'` matches the
+ * **document URL's origin** (`http://127.0.0.1:<port>`), not the opaque origin sandbox produces — the
+ * latter only affects the DOM/cookie/storage side. So `img-src 'self'` etc. let the page request
+ * same-origin `/f/`, `/assets/`, `/api/theme` and `/healthz` (the latter three never needed credentials
+ * anyway, and the page's `Origin: null` still gets 403'd by the origin gate on non-`/f/` routes), while
+ * never letting it read anything outside `/f/`: a same-origin HTTP access still needs a cookie
+ * (unavailable to an opaque origin) or a cap (unforgeable). `script-src` and `connect-src` only add
+ * `'self'` in the scripts-on tier: with scripts off the page can't run scripts or fetch anyway —
+ * supplying those two sources would only add surface. `form-action`, `base-uri`, `frame-src`,
+ * `frame-ancestors` are unrelated to network and stay tight in all four combinations (`<base>` rewriting
+ * and meta-CSP overrides don't apply to a header-served CSP — a later stricter policy only stacks, never
+ * replaces).
  */
-// 外键 = 脚本、内键 = 联网；两维都只有 on/off，查表完备——漏一档是编译期错误，不是运行期回落。
+// Outer key = scripts, inner key = network; both dimensions are on/off only, so the table is complete — a missing tier is a compile error, not a runtime fallback.
 const FOREIGN_CSP: Readonly<Record<"off" | "on", Readonly<Record<"off" | "on", string>>>> = {
   off: {
     off:
@@ -200,7 +203,7 @@ export const annotateCspOf = (effective: EffectivePermissions, nonce: string): s
     .replace("; sandbox", "; sandbox allow-scripts");
 };
 
-/** 单文档授权 + 全局模式一次读齐；`info`/`/s/`/三个写处理器共用同一个出口。 */
+/** Per-document grant + global mode read once; `info`/`/s/`/the three write handlers share this one outlet. */
 const permissionsOf = async (
   ctx: HandlerContext,
   target: ResolvedTarget,
@@ -224,7 +227,7 @@ const JSON_HEADERS: Readonly<Record<string, string>> = {
   "content-type": "application/json; charset=utf-8",
 };
 
-/** @internal 由 annotation-replies.ts 的处理器复用；不进公共导出面。 */
+/** @internal Reused by annotation-replies.ts handlers; not part of the public export surface. */
 export const jsonReply = (status: number, value: unknown): Reply => ({
   status,
   headers: JSON_HEADERS,
@@ -243,15 +246,15 @@ export const healthzReply = (uptimeMs: number): Reply =>
 const modelOf = (bytes: Uint8Array, label: string): DocumentModel =>
   toDocumentModel(parseHtml(decodeUtf8(bytes, label)));
 
-/** @internal 同上：批注处理器要按 docId 解析目标。 */
+/** @internal Same: the annotation handler resolves targets by docId. */
 export const targetOf = (ctx: HandlerContext, docId: string): Promise<ResolvedTarget> =>
   resolveTarget({ workspace: ctx.workspace, file: docId }, ctx.deps.fs);
 
 const bytesOf = (ctx: HandlerContext, target: ResolvedTarget): Promise<Uint8Array> =>
   ctx.deps.fs.readFile(target.realPath);
 
-/** `locked` 是"另一个写请求在跑"的正常状态，对 HTTP 应表达为 409 而非 500。 */
-/** @internal `locked` → 409 的翻译只该有一处。 */
+/** `locked` is the normal "another write request is running" state — expressed to HTTP as 409, not 500. */
+/** @internal The `locked` → 409 translation should exist in exactly one place. */
 export const busy = async <T>(work: () => Promise<T>): Promise<T> => {
   try {
     return await work();
@@ -284,9 +287,9 @@ export const modelReply = async (ctx: HandlerContext, docId: string): Promise<Re
 export const outlineReply = async (ctx: HandlerContext, docId: string): Promise<Reply> => {
   const doc = await loadDocument(ctx, docId);
   const parsed = parseHtml(decodeUtf8(doc.bytes, doc.target.realPath));
-  // 冻结契约：非托管文档的 422/409 口径只在 derive 里有一份——让它抛，不复制文案。
-  // （`remember` 不再为外来文档抛错，`buildOutline` 本身又不判 article。）
-  // Stryker disable next-line ConditionalExpression,StringLiteral: 让 toDocumentModel 自己抛——cls 条件无论怎么改，非托管文档都在那里炸，managed 多调一次无副作用。
+  // Frozen contract: the non-managed 422/409 accounting lives only inside derive — let it throw, don't copy the wording.
+  // (`remember` no longer throws for foreign documents, and `buildOutline` itself doesn't judge article.)
+  // Stryker disable next-line ConditionalExpression,StringLiteral: let toDocumentModel throw itself — however the cls condition changes, non-managed documents blow up there; calling once more for managed is side-effect-free.
   if (classifyDocument(parsed).cls !== "managed") toDocumentModel(parsed);
   const outline = buildOutline(parsed);
   return jsonReply(200, { revision: doc.revision, outline });
@@ -359,10 +362,10 @@ export const documentServeOf = async (
     };
   }
   const { effective } = await permissionsOf(ctx, doc.target, doc.bytes);
-  // 联网关时把 `<link rel=dns-prefetch|preconnect|prefetch|prerender|modulepreload>` 从下发
-  // 字节里摘掉：预取提示不受 CSP 约束，是绕过联网闸的残余通道。只改响应，不动文件。
+  // With network off, `<link rel=dns-prefetch|preconnect|prefetch|prerender|modulepreload>` is stripped from the served
+  // bytes: prefetch hints aren't bound by CSP and are a residual channel around the network gate. Response only — the file isn't touched.
   const body =
-    // Stryker disable next-line ConditionalExpression: 联网开时原文下发，strip 是纯字符串变换。
+    // Stryker disable next-line ConditionalExpression: with network on the bytes are served verbatim — strip is a pure string transform.
     effective.network ? text : stripPrefetchLinks(text);
   // Tokens burn on read: consuming here leaves exactly two response shapes — injected or plain — with no third distinguishable form.
   const granted =
@@ -410,47 +413,47 @@ export const documentRedirectOf = (ctx: HandlerContext, target: ResolvedTarget):
   body: "",
 });
 
-/** `kind` 只在恰好一个 `<article>` 时有意义：外来文档可能含多个 article，哪一个都不算"文档形态"。 */
+/** `kind` is only meaningful with exactly one `<article>`: a foreign document may contain several articles — none counts as "the document shape". */
 const docKindOf = (article: HtmlElementNode | undefined): DocKind | undefined => {
   if (article === undefined) return undefined;
   const value = attributeOf(article, KIND_ATTRIBUTE);
-  // Stryker disable next-line ConditionalExpression: isDocKind(undefined) 恒 false，短路与否同值。
+  // Stryker disable next-line ConditionalExpression: isDocKind(undefined) is invariably false — short-circuiting or not gives the same value.
   return value !== undefined && isDocKind(value) ? value : undefined;
 };
 
-/** 分档查询不判托管与否：外来文档也要能拿到 `cls`/`reason`，`model`/`outline` 的 422 契约不挪到这里。 */
+/** The classification query doesn't judge managed-or-not: a foreign document must also get `cls`/`reason` — the 422 contract of `model`/`outline` doesn't move here. */
 export const docInfoReply = async (ctx: HandlerContext, docId: string): Promise<Reply> => {
   const target = await targetOf(ctx, docId);
   const bytes = await bytesOf(ctx, target);
   const parsed = parseHtml(decodeUtf8(bytes, target.realPath));
   const classification = classifyDocument(parsed);
   const kind = docKindOf(classification.articles === 1 ? firstArticleOf(parsed.root) : undefined);
-  // 权限只对外来文档有意义：managed/normalizable 永不执行文档脚本，不读授权、不携
-  // `permissions` 字段，也免得"先当外来授权、后被改成托管"的陈旧记录漏出来。
+  // Permissions only make sense for foreign documents: managed/normalizable never execute document scripts, don't read grants, don't carry
+  // a `permissions` field — and this also keeps stale "first granted as foreign, later made managed" records from leaking out.
   const perms =
-    // Stryker disable next-line ConditionalExpression: 非外来文档不读授权库，字段缺失是契约的一部分。
+    // Stryker disable next-line ConditionalExpression: non-foreign documents don't read the grant store — the missing field is part of the contract.
     classification.cls === "foreign" ? await permissionsOf(ctx, target, bytes) : undefined;
   return jsonReply(200, {
     revision: revisionOf(bytes),
     cls: classification.cls,
-    // 冻结契约：`trust` 字段映射为"脚本是否生效"，老客户端语义不变。
-    // Stryker disable next-line ConditionalExpression: perms===undefined 时 trust 恒 "off"，与分支同义。
+    // Frozen contract: the `trust` field maps to "are scripts in effect"; old-client semantics unchanged.
+    // Stryker disable next-line ConditionalExpression: when perms===undefined, trust is invariably "off" — synonymous with the branch.
     ...(perms === undefined
       ? { trust: "off" as TrustLevel }
       : { trust: levelOfScripts(perms.effective.scripts) }),
     scripts: hasExecutableContent(parsed.root),
-    // Stryker disable next-line ConditionalExpression: { permissions: undefined } 被 JSON.stringify 丢键，与 {} 同输出。
+    // Stryker disable next-line ConditionalExpression: { permissions: undefined } is dropped by JSON.stringify — same output as {}.
     ...(perms === undefined ? {} : { permissions: permissionInfo(perms) }),
-    // Stryker disable next-line ConditionalExpression: { reason: undefined } 被 JSON.stringify 丢键，与 {} 同输出。
+    // Stryker disable next-line ConditionalExpression: { reason: undefined } is dropped by JSON.stringify — same output as {}.
     ...(classification.reason === undefined ? {} : { reason: classification.reason }),
-    // Stryker disable next-line ConditionalExpression: 同上，{ kind: undefined } 序列化后消失。
+    // Stryker disable next-line ConditionalExpression: same — { kind: undefined } disappears after serialization.
     ...(kind === undefined ? {} : { kind }),
-    // 阅读器 iframe 的直接入口（F1 多文件页面）：`/f/` 连页面带同目录资源一起服务。
+    // The reader iframe's direct entry (F1 multi-file pages): `/f/` serves the page plus its same-directory resources.
     frameUrl: ctx.caps.frameUrlOf(target),
   });
 };
 
-/** `info`/`permissions` 响应里共用的一坨：生效值 + 出处 + 当前全局模式。 */
+/** The shared blob in `info`/`permissions` responses: effective value + provenance + current global mode. */
 const permissionInfo = (perms: {
   readonly effective: EffectivePermissions;
   readonly modes: GlobalModes;
@@ -463,15 +466,17 @@ const permissionInfo = (perms: {
 });
 
 /**
- * 一切内容写先派生再放行：`modelOf(before)` 在写调用之前执行——外来/不可派生文档
- * 到不了 `writeAtomic`，不留"报失败却已改盘"的半成品（sha 键信任档会当场失效）。
- * undo/resolve 不挂这道闸：它们只恢复/改写服务端自产的快照与 hr-meta，不注入新内容，
- * 且 undo 是外部改坏文档后的唯一恢复路径。
+ * Every content write derives first, then proceeds: `modelOf(before)` runs before the write call —
+ * foreign/non-derivable documents never reach `writeAtomic`, leaving no "reported failure but disk
+ * already changed" half-product (a sha-keyed trust record would be invalidated on the spot).
+ * undo/resolve don't take this gate: they only restore/rewrite server-produced snapshots and hr-meta —
+ * no new content injected — and undo is the only recovery path after an external edit corrupts a
+ * document.
  */
 const diffOf = (beforeModel: DocumentModel, after: Uint8Array, label: string): readonly string[] =>
   diffNodes(beforeModel, modelOf(after, label));
 
-/** 标注成 `ZodType<PatchAction>`：枚举里混进 `PatchAction` 之外的值会在编译期报错。 */
+/** Annotated as `ZodType<PatchAction>`: a non-`PatchAction` value slipping into the enum errors at compile time. */
 const patchAction: z.ZodType<PatchAction, z.ZodTypeDef, unknown> = z.enum([
   "replace",
   "insert_before",
@@ -483,7 +488,7 @@ const patchAction: z.ZodType<PatchAction, z.ZodTypeDef, unknown> = z.enum([
 const patchBody = z.object({
   docId: requiredString,
   targetId: requiredString,
-  // 先判"给没给"再判"认不认识"：空串报缺字段，而不是"未知 action："。
+  // Judge "was it given" before "is it known": an empty string reports a missing field, not "unknown action:".
   action: requiredString.pipe(patchAction),
   fragment: optionalString,
 });
@@ -495,13 +500,13 @@ export const patchReply = async (
 ): Promise<Written> => {
   const { docId, targetId, action, fragment } = parseBody(patchBody, body);
   const request: PatchRequest =
-    // Stryker disable next-line ConditionalExpression: html:undefined 与不设字段同义，下游 patchFile 判 undefined。
+    // Stryker disable next-line ConditionalExpression: html:undefined is synonymous with the field unset — downstream patchFile judges undefined.
     fragment === undefined ? { targetId, action } : { targetId, action, html: fragment };
   const target = await targetOf(ctx, docId);
   const before = await bytesOf(ctx, target);
   const beforeModel = modelOf(before, target.realPath);
   const result = await busy(() =>
-    // Stryker disable next-line ObjectLiteral: 空 options 只落默认锁超时，行为同值。
+    // Stryker disable next-line ObjectLiteral: empty options only lands the default lock timeout — same behavior.
     patchFile({ workspace: ctx.workspace, file: docId, request }, ctx.deps, {
       lockTimeoutMs: lockMs,
     }),
@@ -534,20 +539,20 @@ export const styleReply = async (
   const target = await targetOf(ctx, docId);
   const before = await bytesOf(ctx, target);
   const parsed = parseHtml(decodeUtf8(before, target.realPath));
-  // 外来文档没有可派生模型，但换主题是确认的例外：`applyStyle` 只拼接
-  // `<style id="hr-theme">` 区间。跳过派生与 diff，才不会先写盘再 422；
-  // 内容写（patch/批注）依旧先派生再放行，零写盘拒绝。
+  // A foreign document has no derivable model, but a theme swap is the established exception: `applyStyle` only splices
+  // the `<style id="hr-theme">` span. Skipping derivation and diff is what prevents "write first, then 422";
+  // content writes (patch/annotation) still derive first — zero-write refusals.
   const foreign = classifyDocument(parsed).cls === "foreign";
   const beforeModel = foreign ? undefined : toDocumentModel(parsed);
   const result = await busy(() =>
-    // Stryker disable next-line ObjectLiteral: 空 options 只落默认锁超时，行为同值。
+    // Stryker disable next-line ObjectLiteral: empty options only lands the default lock timeout — same behavior.
     applyStyle({ workspace: ctx.workspace, file: docId, visualId }, ctx.styleDeps, {
       lockTimeoutMs: lockMs,
     }),
   );
   const after = await bytesOf(ctx, target);
   const changedNodes =
-    // Stryker disable next-line ConditionalExpression: 主题挂载点在 <head>、不在内容模型里，diff 恒为空——beforeModel 短路与否同输出。
+    // Stryker disable next-line ConditionalExpression: the theme mount point is in <head>, outside the content model — diff is invariably empty; beforeModel short-circuiting or not gives the same output.
     beforeModel !== undefined && result.changed ? diffOf(beforeModel, after, target.realPath) : [];
   return {
     reply: jsonReply(200, { changed: result.changed, revision: revisionOf(after), changedNodes }),
@@ -566,7 +571,7 @@ const annotationBody = z.object({
   note: optionalString,
 });
 
-/** 读-改-写必须整段在锁里：`appendAnnotation` 要读当前 `hr-meta` 再整篇重写，锁外读会丢并发写。 */
+/** Read-modify-write must run entirely inside the lock: `appendAnnotation` reads the current `hr-meta` then rewrites the whole — reading outside the lock loses concurrent writes. */
 const appendWithLock = async (
   ctx: HandlerContext,
   target: ResolvedTarget,
@@ -574,13 +579,13 @@ const appendWithLock = async (
   lockMs: number,
 ): Promise<AnnotationOutcome> =>
   busy(() =>
-    // Stryker disable next-line ObjectLiteral: 空 options 只落默认锁超时，行为同值。
+    // Stryker disable next-line ObjectLiteral: empty options only lands the default lock timeout — same behavior.
     runLocked(target, ctx.deps, { lockTimeoutMs: lockMs }, async () => {
       const html = decodeUtf8(await bytesOf(ctx, target), target.realPath);
-      // 时间戳只从注入的时钟来（`annotation-ops` 同源），否则同一次写入不可复现。
+      // Timestamps only come from the injected clock (same source as `annotation-ops`), otherwise the same write isn't reproducible.
       const createdAt = ctx.deps.clock.now().toISOString();
       const outcome = appendAnnotation(html, input, `an_${nonce().slice(0, 8)}`, createdAt);
-      // Stryker disable next-line ConditionalExpression: appendAnnotation 的 changed 恒真（追加必改字节）。
+      // Stryker disable next-line ConditionalExpression: appendAnnotation's changed is invariably true (appending necessarily changes bytes).
       if (outcome.changed) {
         await writeAtomic(
           { path: target.realPath, workspace: ctx.workspace, data: encodeUtf8(outcome.html) },
@@ -603,7 +608,7 @@ export const annotationReply = async (
   const written = await appendWithLock(
     ctx,
     target,
-    // Stryker disable next-line StringLiteral: 空 status 经 normalizeStatus 回落 "pending"，记录同值。
+    // Stryker disable next-line StringLiteral: an empty status falls back to "pending" via normalizeStatus — same record.
     { start, end, text, note, status: "pending" },
     lockMs,
   );
@@ -624,8 +629,9 @@ export const annotationReply = async (
 const trustBody = z.object({ level: z.enum(["off", "local"]) });
 
 /**
- * 对外来文档写授权都要先过同一道闸：托管/可归一文档不执行文档脚本，授权对它们没有
- * 适用对象；顺带把 target/bytes 读好给调用方。`trust` 与 `permissions` 两个写入口共用。
+ * Every foreign-document grant write goes through the same gate: managed/normalizable documents don't
+ * execute document scripts, so a grant has no object to apply to; it also reads target/bytes for the
+ * caller on the way. Shared by the `trust` and `permissions` write entries.
  */
 const foreignDocOf = async (
   ctx: HandlerContext,
@@ -636,8 +642,8 @@ const foreignDocOf = async (
   const bytes = await bytesOf(ctx, target);
   const classification = classifyDocument(parseHtml(decodeUtf8(bytes, target.realPath)));
   if (classification.cls !== "foreign") {
-    // 409 码表里没有"文档分档与操作不符"的专码：`needs_normalize` 是唯一
-    // "文档状态不适用此操作"的 409 语义（其余 409 全是锁/快照/端口类）。
+    // The 409 code table has no dedicated "document classification doesn't fit the operation" code: `needs_normalize` is the only
+    // "document state doesn't apply to this operation" 409 semantics (all other 409s are lock/snapshot/port types).
     throw new HrError(
       "needs_normalize",
       `${action}只对普通 HTML 页面开放：该文档归作 ${classification.cls}，不执行脚本`,
@@ -654,9 +660,9 @@ export const trustReply = async (
 ): Promise<Written> => {
   const { level } = parseBody(trustBody, body);
   const doc = await foreignDocOf(ctx, docId);
-  // 旧式档位只映脚本这一维：local = 脚本开、off = 脚本关，联网保持原值——
-  // 老客户端不知道联网维度，不能把已开的联网一并收回。合并必须在信任锁内做
-  // （patchDocGrant）：锁外读改写会被别名 docId 的并发写丢档。
+  // A legacy tier only maps the scripts dimension: local = scripts on, off = scripts off, network keeps its value —
+  // old clients don't know the network dimension, so an already-on network can't be clawed back. The merge must happen inside the trust lock
+  // (`patchDocGrant`): read-modify-write outside the lock would be lost to concurrent writes from an aliased docId.
   await busy(() =>
     patchDocGrant(
       { target: doc.target, patch: { scripts: level === "local" }, bytes: doc.bytes },
@@ -664,13 +670,13 @@ export const trustReply = async (
       { lockTimeoutMs: lockMs },
     ),
   );
-  // 响应里的 trust 报"脚本是否生效"：全局 deny 时就算单文档开了，生效的仍是关。
+  // `trust` in the response reports "are scripts in effect": under a global deny, even a per-doc on still comes out off.
   const { effective } = await permissionsOf(ctx, doc.target, doc.bytes);
   return {
     reply: jsonReply(200, { trust: levelOfScripts(effective.scripts) }),
     target: doc.target,
     revision: revisionOf(doc.bytes),
-    // 文档字节没变，但下发头变了：阅读器必须重载 iframe，`changed` 就是"推 doc.changed"的扳机。
+    // Document bytes unchanged but served headers changed: the reader must reload the iframe — `changed` is the trigger for "push doc.changed".
     changed: true,
     changedNodes: [],
   };
@@ -749,8 +755,9 @@ export const globalModesReply = async (ctx: HandlerContext): Promise<Reply> =>
   jsonReply(200, { modes: await readGlobalModes(ctx.home, ctx.deps) });
 
 /**
- * 全局模式写。只返回 `{reply, modes}`，让 runtime 决定怎么广播：`permissions.changed`
- * 事件不是文档写事件，不能走 doc.changed 的 changed/revision 契约。
+ * Global-mode write. Only returns `{reply, modes}`, letting runtime decide how to broadcast:
+ * `permissions.changed` isn't a document-write event and can't take doc.changed's changed/revision
+ * contract.
  */
 export const globalModesSetReply = async (
   ctx: HandlerContext,
@@ -777,25 +784,25 @@ export const normalizeReply = async (
     throw new HrError(
       "invalid_document",
       classification.articles === 0
-        ? // 与 ops/normalize-file.ts 同一份文案：`hr normalize` 与 HTTP 路由报同一句。
+        ? // Same wording as ops/normalize-file.ts: `hr normalize` and the HTTP route report the same sentence.
           "文档里没有 <article>：这不是可规范化的文档"
         : `文档里有 ${String(classification.articles)} 个 <article>：这不是可规范化的文档`,
     );
   }
-  // Stryker disable next-line ConditionalExpression,StringLiteral,BlockStatement: 拆掉这道早退也只让 normalizeFile 在托管文档上空跑一轮——无写无快照，回执同形。
+  // Stryker disable next-line ConditionalExpression,StringLiteral,BlockStatement: removing this early return only makes normalizeFile take one extra no-op lap on a managed document — no write, no snapshot, same-shaped receipt.
   if (classification.cls === "managed") {
-    // no-op：托管文档已带合法 id，不锁也不写，只回当前 revision。
+    // no-op: a managed document already carries legal ids — no lock, no write, just the current revision back.
     return {
       reply: jsonReply(200, { revision: revisionOf(before), cls: "managed" }),
       target,
       revision: revisionOf(before),
       changed: false,
-      // Stryker disable next-line ArrayDeclaration: changed 恒 false，不会推送 doc.changed——changedNodes 无出口。
+      // Stryker disable next-line ArrayDeclaration: changed is invariably false — no doc.changed push; changedNodes has no outlet.
       changedNodes: [],
     };
   }
   const result = await busy(() =>
-    // Stryker disable next-line ObjectLiteral: 空 options 只落默认锁超时，行为同值。
+    // Stryker disable next-line ObjectLiteral: empty options only lands the default lock timeout — same behavior.
     normalizeFile({ workspace: ctx.workspace, file: docId, write: true, history: true }, ctx.deps, {
       lockTimeoutMs: lockMs,
     }),
@@ -806,7 +813,7 @@ export const normalizeReply = async (
     target,
     revision: revisionOf(after),
     changed: result.changed,
-    // 写前是 normalizable（没有模型），写后是 managed：diff 无从算起，阅读器整页重拉即可。
+    // Before the write it's normalizable (no model), after it's managed: there's no diff to compute — the reader does a whole-page reload.
     changedNodes: [],
   };
 };

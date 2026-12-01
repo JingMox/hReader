@@ -1,4 +1,4 @@
-// 这层管：排版约束检查（组件结构规约 + 禁止内联 style）；只读树、只产出诊断，不改文档、不碰 IO。
+// This layer owns: layout-constraint checks (component structure spec + banned inline style); it only reads the tree and produces diagnostics — it does not modify the document or touch IO.
 
 import {
   COMPONENT_ATTRIBUTE,
@@ -14,10 +14,10 @@ import { drainStack } from "../html/stack";
 import { attributeOf } from "../model/attrs";
 import { componentRuleOf, type ComponentRule } from "./components";
 
-/** 诊断上限：一份满是内联样式的文档不该把回执撑到无界（与 `LINT_HIT_LIMIT` 同一思路）。 */
+/** Diagnostic cap: a document full of inline styles should not bloat the reply unboundedly (same idea as `LINT_HIT_LIMIT`). */
 export const LAYOUT_ISSUE_LIMIT = 100;
 
-/** 内联 SVG / MathML 的内部是绘图语义（`style`、`<g>` 嵌套都正常），不属于排版，不往里查。 */
+/** The inside of inline SVG / MathML is drawing semantics (`style` attributes and `<g>` nesting are normal there), not layout — don't descend into it. */
 const FOREIGN_TAGS: ReadonlySet<string> = new Set(["svg", "math"]);
 
 interface Task {
@@ -92,7 +92,7 @@ const missingIssuesOf = (
     );
 };
 
-/** 白名单外的取值由解析层报 `invalid_component`，这里不重复报。 */
+/** Values outside the whitelist are already reported as `invalid_component` by the parse layer; don't report them again here. */
 const componentIssuesOf = (node: HtmlElementNode, path: string): readonly Diagnostic[] => {
   const name = attributeOf(node, COMPONENT_ATTRIBUTE);
   const rule = name === undefined ? undefined : componentRuleOf(name);
@@ -120,7 +120,7 @@ const childrenOf = (node: HtmlNode): readonly HtmlNode[] => {
   return node.kind === "element" && !FOREIGN_TAGS.has(node.tag) ? node.children : [];
 };
 
-/** 倒序入栈，弹出顺序才是文档序；path 与解析层诊断同一口径（父 `children` 里的原始下标）。 */
+/** Push in reverse order so pops come out in document order; the path uses the same convention as parse-layer diagnostics (the raw index in the parent's `children`). */
 const pushChildren = (task: Task, stack: Task[]): void => {
   const children = childrenOf(task.node);
   for (let index = children.length - 1; index >= 0; index -= 1) {
@@ -132,8 +132,8 @@ const pushChildren = (task: Task, stack: Task[]): void => {
 };
 
 /**
- * 入参是整棵文档树或单个片段根都可以：片段根自己的 path 记作 `<tag>[0]`。
- * 结果按文档序，最多 `LAYOUT_ISSUE_LIMIT` 条。
+ * The input may be a whole document tree or a single fragment root: a fragment root's own
+ * path is recorded as `<tag>[0]`. Results come in document order, at most `LAYOUT_ISSUE_LIMIT` items.
  */
 export const checkLayout = (root: HtmlNode): readonly Diagnostic[] => {
   const issues: Diagnostic[] = [];

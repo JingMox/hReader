@@ -1,5 +1,5 @@
-// 这层管：`<script id="hr-meta">` 里 `annotations` 的读出/写回；
-// 纯函数：入字符串出字符串，不碰 IO、不读时钟。写回只做**源码区间拼接**，正文一个字节不动。
+// This layer owns: reading/writing the `annotations` payload inside `<script id="hr-meta">`;
+// pure functions: string in, string out, no IO, no clock. Writing back only **splices source ranges** — not one byte of the body moves.
 
 import { parseHtml } from "../html/parse";
 import { spanOf } from "../html/span";
@@ -12,7 +12,7 @@ import { parseAnnotationOf, unknownFieldsOf, type Annotation } from "./model";
 
 export interface ReadResult {
   readonly annotations: readonly Annotation[];
-  /** 每条都是**人话**诊断：调用方直接展示，不再自己拼。 */
+  /** Each item is a **human-readable** diagnostic: callers display them directly without assembling their own. */
   readonly diagnostics: readonly string[];
 }
 
@@ -23,10 +23,10 @@ const childrenOf = (node: HtmlNode): readonly HtmlNode[] =>
   node.kind === "element" || node.kind === "document" ? node.children : [];
 
 const metaScriptOf = (root: HtmlNode): HtmlElementNode | undefined => {
-  // 宽搜：script 只看 `id`（HTML 原生属性），与 `html/parse.ts` 同口径。
+  // Breadth-first: the script is identified by `id` alone (the native HTML attribute), same convention as `html/parse.ts`.
   const queue: HtmlNode[] = [root];
   while (queue.length > 0) {
-    // `splice` 整批取出（不用 `shift()` + `undefined` 检查）：入队的永远是真节点。
+    // `splice` takes the whole batch at once (no `shift()` + `undefined` checks): only real nodes ever get queued.
     for (const node of queue.splice(0)) {
       if (isMetaScript(node)) return node;
       queue.push(...childrenOf(node));
@@ -35,7 +35,7 @@ const metaScriptOf = (root: HtmlNode): HtmlElementNode | undefined => {
   return undefined;
 };
 
-/** 脏 meta 的三种容错都在这里：不是 JSON / 不是对象 / `annotations` 不是数组 → 空 + 1 条诊断。 */
+/** All three dirty-meta fallbacks live here: not JSON / not an object / `annotations` not an array → empty + one diagnostic. */
 export const readAnnotations = (html: string): ReadResult => {
   const parsed = parseHtml(html, { locations: true });
   const script = metaScriptOf(parsed.root);
@@ -65,7 +65,7 @@ export const readAnnotations = (html: string): ReadResult => {
     }
   });
   if (unknown.size > 0) {
-    // 只报一条：逐字段刷屏会把真正的错误淹掉。
+    // Report just one line: per-field spam would drown the real errors.
     diagnostics.push(`hr-meta 含未知字段：${[...unknown].join(", ")}（已忽略）`);
   }
   return { annotations, diagnostics };
@@ -92,7 +92,7 @@ const annotationJson = (annotation: Annotation): string =>
       : { resolutionNote: annotation.resolutionNote }),
   });
 
-/** 固定字段序 + 不转义中文：同一份批注在两次写入里产生同一串字节（便于 diff/审计）。 */
+/** Fixed field order + no CJK escaping: the same annotation produces the same bytes in two writes (easier diff/audit). */
 const payloadOf = (annotations: readonly Annotation[]): string =>
   `{"version":1,"annotations":[${annotations.map(annotationJson).join(",")}]}`;
 
@@ -100,8 +100,9 @@ const scriptOf = (body: string): string =>
   `<script id="${META_SCRIPT_ID}" type="application/json">${escapeJsonForScript(body)}</script>`;
 
 /**
- * 写回：有 meta 脚本就只替换它的**内容区间**，没有就交给 `insertMeta`（`</body>` 前的字面文本不算定位）。
- * 其余字节原样保留——"正文不动"就靠这一点。
+ * Write-back: when a meta script exists only its **content range** is replaced; otherwise it is handed
+ * to `insertMeta` (literal text before `</body>` doesn't count as an anchor). All other bytes are
+ * preserved — "the body doesn't move" rests entirely on this.
  */
 export const writeAnnotations = (html: string, annotations: readonly Annotation[]): string => {
   const parsed = parseHtml(html, { locations: true });

@@ -1,14 +1,14 @@
-// 这层管：把任意字符串映射成数值摘要/8 位十六进制 ID；不保证抗碰撞，只保证跨进程稳定。
+// This layer owns: mapping any string to a numeric digest / 8-hex-char ID; no collision guarantee, only cross-process stability.
 
 const FNV_OFFSET_BASIS = 0x811c9dc5;
 const FNV_PRIME = 0x01000193;
 
-/** 续算入口：`mixHex(片段, 上一段结果)` 把多段输入串成一条链（祖先路径摘要用）。 */
+/** Chaining entry point: `mixHex(piece, previousResult)` chains multiple input pieces together (used for ancestor-path digests). */
 export const HASH_SEED = FNV_OFFSET_BASIS;
 
 /**
- * FNV-1a 32 位，按 UTF-16 单元遍历、不按码点：代理对的两个单元都参与混合，
- * 否则 😀 / 😁 这类高位相同的字符会撞成同一个 ID。
+ * FNV-1a 32-bit, iterated over UTF-16 units rather than code points: both units of a surrogate
+ * pair take part in mixing, otherwise characters sharing the same high unit like 😀 / 😁 would collide into one ID.
  */
 export const mixHex = (input: string, seed: number): number => {
   let hash = seed;
@@ -19,6 +19,6 @@ export const mixHex = (input: string, seed: number): number => {
   return hash;
 };
 
-/** 自包含实现（不碰 `node:crypto`）：ID 必须能在浏览器端复算。 */
+/** Self-contained implementation (no `node:crypto`): the ID must be recomputable in the browser. */
 export const stableHex8 = (input: string): string =>
   mixHex(input, FNV_OFFSET_BASIS).toString(16).padStart(8, "0");

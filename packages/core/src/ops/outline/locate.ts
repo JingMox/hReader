@@ -1,4 +1,4 @@
-// 这层管：在 HTML 树里定位唯一的 `<article>`；不遍历子树内容、不改树。
+// This layer: locating the unique `<article>` in an HTML tree; doesn't traverse subtree content, doesn't modify the tree.
 
 import type { HtmlElementNode, HtmlNode } from "../../html/constants";
 import { drainStack } from "../../html/stack";

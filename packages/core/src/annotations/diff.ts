@@ -1,5 +1,5 @@
-// 这层管：两段文本的字符级 diff；纯函数、零依赖、零 IO。
-// **性能上限写在注释里，因为它决定主线程会不会被锁死**：一侧超过 20 000 字符就不做字符级 LCS。
+// This layer owns: character-level diff of two texts; pure functions, zero dependencies, zero IO.
+// **The performance limits are written in comments because they decide whether the main thread locks up**: beyond 20 000 chars per side there is no character-level LCS.
 
 export type ChunkKind = "same" | "ins" | "del";
 
@@ -8,11 +8,11 @@ export interface TextChunk {
   readonly text: string;
 }
 
-/** 字符级比对的**格子数**上限：`(n+1)*(m+1) <= 8_000_000`（每格 4 字节，≈32 MB）。
- * 为什么不按字符数：`20 000 × 20 000` 的表格是 1.5 GB（裁字 #10）；按格子数才能在分配之前就拦住。 */
+/** Cell-count cap for character-level comparison: `(n+1)*(m+1) <= 8_000_000` (4 bytes per cell, ≈32 MB).
+ * Why not a character count: a `20 000 × 20 000` table is 1.5 GB (audit item #10: text clipping); capping cells stops it before allocation. */
 const DIFF_CELL_LIMIT = 8_000_000;
 
-/** 字符上限：先于格子数闸门检查，单个块文本超过它直接退化。 */
+/** Character cap: checked before the cell-count gate; a single block longer than it degrades immediately. */
 export const DIFF_CHAR_LIMIT = 20_000;
 
 export interface DiffResult {
@@ -21,7 +21,7 @@ export interface DiffResult {
 }
 
 const pushChunk = (chunks: TextChunk[], kind: ChunkKind, text: string): void => {
-  if (text === "") return; // 零长度 chunk 永不外泄
+  if (text === "") return; // zero-length chunks never leak out
   const last = chunks[chunks.length - 1];
   if (last?.kind === kind) {
     chunks[chunks.length - 1] = { kind, text: last.text + text };
@@ -30,10 +30,10 @@ const pushChunk = (chunks: TextChunk[], kind: ChunkKind, text: string): void => 
   chunks.push({ kind, text });
 };
 
-/** 表读写的唯一入口：`getUint32` 的返回类型是确定的 `number`（没有"越界取默认"这种分支）。 */
+/** The only entry for table reads/writes: `getUint32` returns a definite `number` (no "out-of-bounds default" branch). */
 const cellAt = (view: DataView, index: number): number => view.getUint32(index * 4, true);
 
-/** 一行 LCS 表：`table[i][j] = 相同则左上+1，否则下方/右侧取大`。 */
+/** One row of the LCS table: `table[i][j] = diagonal+1 when equal, else max of below/right`. */
 const fillRow = (input: {
   readonly view: DataView;
   readonly before: string;
@@ -51,7 +51,7 @@ const fillRow = (input: {
   }
 };
 
-/** 经典 LCS 长度表 + 回填；只在格子数 ≤ 8 000 000 的输入上跑（由 `diffText` 把关）。 */
+/** Classic LCS length table + backtrack; only runs on inputs with ≤ 8 000 000 cells (enforced by `diffText`). */
 const lcsDiff = (before: string, after: string): TextChunk[] => {
   const rows = before.length + 1;
   const cols = after.length + 1;
@@ -81,11 +81,11 @@ const lcsDiff = (before: string, after: string): TextChunk[] => {
   return chunks;
 };
 
-/** 下标越界时取空串（`slice` 的语义），替代 `lines[index] ?? ""` 的默认值分支。 */
+/** Out-of-bounds index yields an empty string (`slice` semantics), replacing the `lines[index] ?? ""` default branch. */
 const textAt = (lines: readonly string[], index: number): string =>
   lines.slice(index, index + 1).join("");
 
-/** 退化路径：按**真实行边界**切（换行符粘在前一行尾），重拼必须逐字等于原文。 */
+/** Degraded path: split on **real line boundaries** (the newline sticks to the end of the previous line); rejoining must reproduce the input verbatim. */
 const paragraphDiff = (before: string, after: string): TextChunk[] => {
   const left = before.split(/(?<=\n)/u);
   const right = after.split(/(?<=\n)/u);
@@ -105,7 +105,7 @@ const paragraphDiff = (before: string, after: string): TextChunk[] => {
 };
 
 export const diffText = (before: string, after: string): DiffResult => {
-  // 第一道闸：按字符数（与导出常量/文案一致）；第二道闸：按 LCS 表格子数（防 20 000×20 000 的 1.5 GB）。
+  // First gate: character count (consistent with the exported constant/copy); second gate: LCS cell count (guards against the 1.5 GB of a 20 000×20 000 table).
   const tooLong = after.length > DIFF_CHAR_LIMIT || before.length > DIFF_CHAR_LIMIT;
   const cells = (before.length + 1) * (after.length + 1);
   const degraded = tooLong || cells > DIFF_CELL_LIMIT;

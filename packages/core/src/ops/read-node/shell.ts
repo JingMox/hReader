@@ -1,4 +1,4 @@
-// 这层管：判定/剔除页面外壳（html/body/head、hr-meta、hr-theme、script/style/template）；不改入参。
+// This layer: judging/stripping the page shell (html/body/head, hr-meta, hr-theme, script/style/template); doesn't mutate inputs.
 
 import type { HtmlElementNode, HtmlNode } from "../../html/constants";
 import { drainStack } from "../../html/stack";
@@ -6,30 +6,31 @@ import { BLOCKED_CONTENT_TAGS, META_ANCHOR_ID, SHELL_TAGS, THEME_ANCHOR_ID } fro
 
 interface Stripped {
   readonly root: HtmlElementNode;
-  /** 被剔除的外壳内容个数（`script`/`style`/`template`，含两个锚点）。 */
+  /** Count of stripped shell contents (`script`/`style`/`template`, plus the two anchors). */
   readonly stripped: number;
 }
 
-/** 目标本身就是外壳：`html`/`body`/`head` 与任何 `script`/`style`/`template`。 */
+/** The target itself is shell: `html`/`body`/`head` and any `script`/`style`/`template`. */
 export const isForbiddenTarget = (node: HtmlElementNode): boolean =>
   SHELL_TAGS.has(node.tag) || BLOCKED_CONTENT_TAGS.has(node.tag);
 
-/** 锚点 id 是保留字：`#hr-meta`/`#hr-theme` 指的就是外壳锚点，与 `data-hr-id` 空间无关。 */
+/** Anchor ids are reserved words: `#hr-meta`/`#hr-theme` point at shell anchors, unrelated to the `data-hr-id` space. */
 export const isReservedAnchorId = (id: string): boolean =>
   id === META_ANCHOR_ID || id === THEME_ANCHOR_ID;
 
-/** 目标本身禁读只挡了入口：子树里的可执行/模板内容必须整块剔除才算不泄漏。 */
+/** "Target itself is unreadable" only guards the entry: executable/template content in the subtree must be stripped wholesale to count as non-leaking. */
 const isShellContent = (node: HtmlElementNode): boolean => BLOCKED_CONTENT_TAGS.has(node.tag);
 
 interface Task {
   readonly node: HtmlNode;
-  /** 该节点要落进的兄弟数组（父元素的 `children`）。 */
+  /** The sibling array this node lands in (the parent element's `children`). */
   readonly sink: HtmlNode[];
 }
 
 /**
- * 迭代复制：深文档递归会炸栈。只有外壳锚点被丢掉，其余节点（含文本/注释）原样复用。
- * 新建元素时 `children` 与落点数组是同一个引用，所以不需要“回填父节点”的第二趟。
+ * Iterative copy: deep documents would blow the recursion stack. Only shell anchors are dropped; all other
+ * nodes (text/comments included) are reused as-is. A new element's `children` and the landing array share
+ * one reference, so no second "back-fill parents" pass is needed.
  */
 export const stripShell = (node: HtmlElementNode): Stripped => {
   const children: HtmlNode[] = [];

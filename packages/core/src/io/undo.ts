@@ -1,4 +1,4 @@
-// 这层管：undo 编排（取最近快照 → 校验内容哈希 → 原子还原 → 删快照）；不解释内容、不裁剪历史。
+// This layer: undo orchestration (take most recent snapshot → verify content hash → atomic restore → drop snapshot); doesn't interpret content or prune history.
 
 import { join } from "node:path";
 
@@ -22,7 +22,7 @@ const restore = async (target: ResolvedTarget, deps: PatchDeps): Promise<UndoRes
   const snapshotPath = join(historyDir, latest.name);
   const bytes = await readBytes(deps.fs, snapshotPath);
   const sha256 = sha256Hex(bytes);
-  // 哈希不符 = 快照被截断/改写：拒绝写回，且不消费这份快照（否则真历史也一起丢了）。
+  // Hash mismatch = the snapshot was truncated/rewritten: refuse to write back, and don't consume this snapshot (real history would be lost with it otherwise).
   if (!sha256.startsWith(latest.hash)) {
     throw new HrError("io_failure", `快照内容与文件名哈希不符，拒绝写回：${snapshotPath}`);
   }
@@ -31,7 +31,7 @@ const restore = async (target: ResolvedTarget, deps: PatchDeps): Promise<UndoRes
   return { path: target.realPath, bytes: bytes.length, restoredFrom: snapshotPath, sha256 };
 };
 
-/** 快照是"写前字节"，所以 undo 一步退回到上一次成功写入之前的状态。 */
+/** A snapshot is the "pre-write bytes", so one undo step returns to the state before the last successful write. */
 export const undoPatch = async (
   input: PatchTargetInput,
   deps: PatchDeps,

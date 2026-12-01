@@ -1,6 +1,6 @@
-// 这层管：目录级文件监听（chokidar 归一化 add/change/unlink + 去抖 100ms）；不读文件、不解析内容。
-// 自写回声不在这一层判：时间窗分不清"我们的回声"和"别进程的写"（MCP/CLI 落在窗内的
-// 改动会被整段吞掉）——字节 sha 去重在下游 `publishChanged`，那才是内容级判定。
+// This layer: directory-level file watching (chokidar-normalized add/change/unlink + 100ms debounce); doesn't read files, doesn't parse content.
+// Self-write echo isn't judged at this layer: a time window can't tell "our echo" from "another process's write" (MCP/CLI changes landing inside the window
+// would be swallowed whole) — byte-sha dedup happens downstream in `publishChanged`; that's the content-level judgment.
 
 import { basename, join, relative, sep } from "node:path";
 
@@ -10,30 +10,30 @@ import { isTmpFileName } from "../io/atomic";
 
 export const DEBOUNCE_MS = 100;
 
-/** 盲窗对账心跳：挂载→ready 之间事件源看不见任何写，对被盯文件按固定间隔 reconcile
- *  一次（sha 去重在下游）；真事件到手或 ready 即停。ready 在 CPU 打满时能拖几十秒，
- *  只等 reconcile-at-ready 等于把盲窗拉长到整个挂载期。 */
+/** Blind-window reconcile heartbeat: between mount and ready the event source sees no writes; reconcile watched files on a fixed interval
+ *  (sha dedup is downstream); stops on the first real event or on ready. Ready can take tens of seconds
+ *  under a saturated CPU — waiting only for reconcile-at-ready stretches the blind window across the whole mount. */
 export const RECONCILE_MS = 250;
 
 export interface Watcher {
-  /** `file` 为 `undefined` 时监听整个目录（书库目录），否则只关心该文件名。 */
+  /** `file` undefined watches the whole directory (the library dir); otherwise only that file name matters. */
   readonly add: (dir: string, file: string | undefined) => void;
   readonly close: () => void;
 }
 
 interface WatcherInput {
-  /** `probe` = 盲窗对账心跳（不是真事件）：下游只对活跃文档做内容比对，未活跃路径不得据此发布。 */
+  /** `probe` = blind-window reconcile heartbeat (not a real event): downstream only content-compares active documents — inactive paths mustn't publish on it. */
   readonly onFileChange: (path: string, probe?: boolean) => void;
 }
 
-/** 句柄只要求能关：chokidar 的 `close()` 返回 Promise，注入的 `fs.watch` 替身返回 void，都满足。
- *  `ready` 是可选上报：事件源就绪=挂载盲窗结束（chokidar 'ready' 在首轮扫描后触发）。 */
+/** The handle only needs to be closable: chokidar's `close()` returns a Promise, an injected `fs.watch` substitute returns void — both satisfy.
+ *  `ready` is optional reporting: source-ready = mount blind window ends (chokidar 'ready' fires after the initial scan). */
 interface WatchHandle {
   readonly close: () => void;
   readonly ready?: (handler: () => void) => void;
 }
 
-/** `recursive` 只有整目录挂载为 true；被盯文件的挂载保持浅层——它只按名字过滤一个文件。 */
+/** `recursive` is true only for whole-directory mounts; a watched-file mount stays shallow — it filters a single file by name. */
 export interface WatchOptions {
   readonly recursive: boolean;
 }
@@ -45,13 +45,14 @@ export type WatchFn = (
 ) => WatchHandle;
 
 /**
- * 文件事件白名单；目录事件（addDir/unlinkDir）不算"文件变了"。过滤放在 attach，注入源同样被归一化。
- * "rename" 要算进去：注入的 `fs.watch` 替身就用 rename 报"文件被换掉了"。
+ * File-event whitelist; directory events (addDir/unlinkDir) don't count as "file changed". Filtering lives
+ * in attach, so injected sources get normalized too. "rename" must count: the injected `fs.watch`
+ * substitute reports "file was swapped" via rename.
  */
 const FILE_EVENTS: ReadonlySet<string> = new Set(["add", "change", "unlink", "rename"]);
 
-/** 内部目录段名：命中任意一段即不算书库内容。`.hreader` 带 history/locks/trust，
- *  `.git`/`node_modules` 是同仓常见大目录——既防广播噪声，也让 `ignored` 整棵剪掉不进遍历。 */
+/** Internal directory segment names: hitting any segment disqualifies a path as library content. `.hreader` carries history/locks/trust;
+ *  `.git`/`node_modules` are common large sibling directories — both avoids broadcast noise and lets `ignored` prune whole subtrees from traversal. */
 const INTERNAL_SEGMENTS: ReadonlySet<string> = new Set([".hreader", ".git", "node_modules"]);
 
 /** The store root segment, the one table file and the one subdirectory that carry live
@@ -74,9 +75,9 @@ const inStoreScope = (segments: readonly string[]): boolean =>
     segments[1] === STORE_SIDECARS ||
     (segments.length === 2 && segments[1] === STORE_TABLE));
 
-/** "书库内容"路径的口径：在监听根内、不穿过内部目录段、叶子名不是原子写/编辑器临时名。
- *  tmp 规则只看叶子——`drafts.202410/`、`backup~/` 目录名形似，里面的文件仍是书库内容。
- *  `root` 本身恒真：chokidar 把 `ignored` 也套在监听根上，根被忽略等于整表静默。 */
+/** The "library content" path accounting: inside the watch root, not crossing an internal directory segment, leaf name not an atomic-write/editor temp name.
+ *  The tmp rule looks only at the leaf — `drafts.202410/`, `backup~/` directory names look alike but their contents are still library content.
+ *  `root` itself is always true: chokidar applies `ignored` to the watch root too — ignoring the root silences the whole table. */
 export const isLibraryPath = (root: string, path: string): boolean => {
   const rel = relative(root, path);
   if (rel === "") return true;
@@ -89,12 +90,16 @@ export const isLibraryPath = (root: string, path: string): boolean => {
 };
 
 /**
- * 默认事件源。chokidar 把平台差异（编辑器 rename 式原子保存、unlink→add 抖动）归一成
- * add/change/unlink；`ignoreInitial` 跳过存量扫描。整目录挂载放开 `depth` 递归，
- * 单文件挂载仍是 depth 0。`followSymlinks: false`：链接条目本身照常报，但绝不顺着
- * 链接把工作区外的目录挂进监听——逃逸与成环都不可能。`ignored` 与 isLibraryPath 同
- * 口径，唯一区别是目录（和挂载入口尚未 stat 的路径）只按内部段剪：tmp 形目录名下的内容仍是书库，叶子名规则只对 stats 证实是文件的路径生效。
- * `error` 事件没有上抛通道：监听失败只是"不再报变化"，挂个空处理器避免 EventEmitter 未监听 error 直接崩进程。
+ * The default event source. chokidar normalizes platform differences (editor rename-style atomic saves,
+ * unlink→add flicker) into add/change/unlink; `ignoreInitial` skips the existing-state scan. Whole-dir
+ * mounts open `depth` recursion; single-file mounts stay depth 0. `followSymlinks: false`: link entries
+ * themselves still report, but we never follow a link into watching an outside-workspace directory —
+ * escape and cycles are both impossible. `ignored` shares isLibraryPath's accounting, differing only in
+ * that directories (and mount entries not yet stat'd) prune by internal segments only: content under a
+ * tmp-looking directory name is still library; the leaf-name rule applies only to paths stats proved are
+ * files.
+ * The `error` event has no up-propagation channel: a watch failure just means "no more change reports" —
+ * an empty handler avoids EventEmitter crashing the process on an unlistened error.
  */
 const chokidarWatch: WatchFn = (dir, onEvent, options) => {
   const ignored: MatchFunction = (path, stats) => {
@@ -108,14 +113,14 @@ const chokidarWatch: WatchFn = (dir, onEvent, options) => {
     return !isLibraryPath(dir, path);
   };
   const watcher = watch(dir, {
-    // exactOptionalPropertyTypes 下 depth 只能"缺省或给数字"，不能显式 undefined。
+    // Under exactOptionalPropertyTypes, depth can only be "absent or a number" — never explicit undefined.
     ...(options.recursive ? {} : { depth: 0 }),
     ignoreInitial: true,
     followSymlinks: false,
     ignored,
   });
   watcher.on("all", (event, path) => {
-    // 事件名一律"相对监听根"：浅层挂载下它就是 basename，递归挂载下保住子目录前缀。
+    // Event names are uniformly "relative to watch root": basename under a shallow mount, subdirectory prefix preserved under recursion.
     onEvent(event, relative(dir, path));
   });
   watcher.on("raw", (_event, path, details) => {
@@ -202,20 +207,20 @@ export const createWatcher = (input: WatcherInput, watchFn: WatchFn = chokidarWa
         dir,
         (event, name) => {
           if (!FILE_EVENTS.has(event)) return;
-          // 空名是"根目录自身"这类无指事件：join(dir,"") 会把根当文件报，吞掉。
+          // An empty name is a referent-less event like "the root dir itself": join(dir,"") would report the root as a file — swallow it.
           if (name === undefined || name === "") return;
           if (file !== undefined && name !== file) return;
-          // 被盯文件的真事件到手 = 盲窗已结束，对账心跳停掉（去抖照常排队）。
+          // A real event for the watched file arriving = the blind window has ended — the reconcile heartbeat stops (debounce still queues).
           stopPoll();
           scheduler.schedule(join(dir, name));
         },
         { recursive: file === undefined },
       );
       watchers.set(key, { handle, stop: stopPoll });
-      // 挂载盲窗：watch() 到事件源就绪之间落下的写，事件源看不见（首轮扫描把它当存量）。
-      // 对被盯文件按固定心跳 reconcile（sha 去重下游做，同字节不发事件）：收敛期从
-      // "等 ready" 缩短到一个心跳间隔；真事件或 ready 任一先到即停。整目录监听没有
-      // 可重读的单文件，盲窗只能靠下一事件收敛。
+      // Mount blind window: writes landing between watch() and source-ready are invisible to the source (the initial scan counts them as existing state).
+      // Reconcile watched files on a fixed heartbeat (sha dedup downstream, same bytes → no event): the convergence period shrinks from
+      // "wait for ready" to one heartbeat interval; stops when either a real event or ready arrives first. A whole-directory watch has
+      // no single file to re-read — its blind window can only converge on the next event.
       const target = file === undefined ? undefined : join(dir, file);
       if (target !== undefined && handle.ready !== undefined) {
         poll = setInterval(() => {

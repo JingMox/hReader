@@ -1,4 +1,4 @@
-// 这层管：单趟先序遍历 `<article>`，产出 outline 草稿树与字数；不冻结、不裁字节、不读 meta。
+// This layer: one pre-order traversal of `<article>` producing the outline draft tree and word counts; no freezing, no byte trimming, no meta reading.
 
 import {
   type Diagnostic,
@@ -20,7 +20,7 @@ import {
 import { firstArticleOf } from "./locate";
 import { countWords, truncate } from "./text";
 
-/** 建树期间的草稿：`level` 用 -1 表示"待由首个标题决定"。 */
+/** Draft during tree-building: `level` -1 means "to be decided by the first heading". */
 export interface DraftNode {
   readonly id: string;
   readonly tag: string;
@@ -31,17 +31,17 @@ export interface DraftNode {
 }
 
 interface Frame {
-  /** 缺 id 或超深度时为空：仍要开一帧，好让子树字数计到祖先上。 */
+  /** Empty when the id is missing or depth exceeded: a frame still opens so the subtree's word count accrues to ancestors. */
   readonly node: DraftNode | undefined;
   readonly children: DraftNode[];
-  /** 容器内仍能容纳更深标题的链，按 level 递增。 */
+  /** The chain inside the container that can still hold deeper headings, increasing by level. */
   readonly headings: DraftNode[];
-  /** 容器节点自身深度；根容器（article）记 0。 */
+  /** The container node's own depth; the root container (article) records 0. */
   readonly depth: number;
   words: number;
   levelSet: boolean;
   textSet: boolean;
-  /** 子树里文档序第一个标题的 level/text（section/header 取"其所属标题层级/首个标题文本"）。 */
+  /** The document-order-first heading's level/text in the subtree (a section/header takes "its owning heading level / first heading text"). */
   firstHeadingLevel: number | undefined;
   firstHeadingText: string | undefined;
 }
@@ -56,7 +56,7 @@ interface WalkedArticle {
   readonly diagnostics: readonly Diagnostic[];
   readonly truncatedText: number;
   readonly truncatedDepth: number;
-  /** 真实建出的节点数（供预算算真实丢弃数）。 */
+  /** Number of nodes actually built (so the budget can compute the true drop count). */
   readonly builtNodes: number;
 }
 
@@ -107,7 +107,7 @@ const takeLevelAndText = (frame: Frame, level: number, text: string): void => {
   }
 };
 
-/** 标题按 level 缩进在同一容器内：弹掉所有 level 不小于自己的标题后挂到最后一个更浅的标题下。 */
+/** Headings indent by level inside one container: after popping all headings whose level is no smaller than its own, hang under the last shallower heading. */
 const attachHeading = (frame: Frame, draft: DraftNode): void => {
   for (let last = frame.headings.at(-1); last !== undefined && last.level >= draft.level;) {
     frame.headings.pop();
@@ -208,7 +208,7 @@ const enterNode = (node: HtmlNode, state: WalkState): void => {
   pushChildren(node, state);
 };
 
-/** 关闭容器帧：结算子树字数、补出 section/header 的继承层级，再把字数并回父帧。 */
+/** Closing a container frame: settle subtree word count, fill in section/header's inherited level, then merge the count back into the parent frame. */
 const closeFrame = (frame: Frame, previous: Frame, state: WalkState): void => {
   const { node } = frame;
   previous.firstHeadingLevel ??= frame.firstHeadingLevel;

@@ -1,4 +1,4 @@
-// 这层管：段落 → 统计量（句数 P75、句长均值、forbidden 候选、实词 top16）；不切分段落、不组装风格。
+// This layer: paragraphs → statistics (sentence-count P75, sentence-length mean, forbidden candidates, content-word top16); doesn't split paragraphs, doesn't assemble styles.
 
 import {
   MAX_FORBIDDEN,
@@ -14,9 +14,9 @@ const CJK_CHAR = /[\u3400-\u4dbf\u4e00-\u9fff]/u;
 
 const P75 = 0.75;
 
-/** 线性插值分位数（未取整）：调用方负责 floor 与夹取。
+/** Linearly interpolated quantile (not rounded): the caller floors and clamps.
  *
- * @internal 仅供统计层与边界测试使用（`[]` 与单元素两分支真实输入触不到）。
+ * @internal Only for the statistics layer and boundary tests (`[]` and single-element arms are unreachable by real input).
  */
 export const percentileOf = (sorted: readonly number[], fraction: number): number => {
   const position = (sorted.length - 1) * fraction;
@@ -31,8 +31,9 @@ const totalSentencesOf = (paragraphs: readonly string[]): number =>
   paragraphs.reduce((sum, paragraph) => sum + sentenceCountOf(paragraph), 0);
 
 /**
- * 取 P75 而不是 P25——"每段最多几句"是上限语义，下四分位会让生成文本比语料更碎。
- * 插值后 floor，再夹到 [2,5]（`spec.ts` 只要求正整数，区间是本卡的软约束）。
+ * P75 rather than P25 — "max sentences per paragraph" is an upper-bound semantics; the lower quartile
+ * would make generated text more fragmented than the corpus. floor after interpolation, then clamp to
+ * [2,5] (`spec.ts` only requires a positive integer; the interval is this card's soft constraint).
  */
 export const maxParagraphSentencesOf = (paragraphs: readonly string[]): number => {
   const sorted = paragraphs.map(sentenceCountOf).sort((left, right) => left - right);
@@ -54,13 +55,13 @@ export const statisticsOf = (paragraphs: readonly string[]): ExtractStats => ({
   maxParagraphSentences: maxParagraphSentencesOf(paragraphs),
 });
 
-/** 作者真用过的词不进 `forbidden`，否则等于要求作者别再写自己常写的字。 */
+/** A word the author really used doesn't enter `forbidden` — that would be asking the author to stop writing their own words. */
 export const forbiddenPhrasesOf = (corpusText: string): readonly string[] =>
   FILLER_PHRASES.filter((phrase) => !corpusText.includes(phrase)).slice(0, MAX_FORBIDDEN);
 
 const isCjk = (char: string): boolean => CJK_CHAR.test(char);
 
-/** 中文没有分词器：只取 CJK 二元组，跨标点/跨语种的组合自然被跳过。 */
+/** Chinese has no tokenizer: only CJK bigrams are taken; combinations crossing punctuation/scripts are naturally skipped. */
 const bigramsOf = (corpusText: string): readonly string[] => {
   const bigrams: string[] = [];
   for (let index = 0; index + 1 < corpusText.length; index += 1) {
@@ -71,10 +72,11 @@ const bigramsOf = (corpusText: string): readonly string[] => {
 };
 
 /**
- * 输出契约：频次降序、同频按 Unicode 码位升序。
+ * Output contract: frequency descending, ties by Unicode code point ascending.
  *
- * @internal 只给单测：`sort` 只会拿两个不同条目来问，`left === right` 那一支真实排序到不了，
- * 而"同键回 0"是契约的一部分，所以导出后直接断言。
+ * @internal Only for unit tests: `sort` only ever compares two different entries — the `left === right`
+ * arm is unreachable in real sorting, but "same key → 0" is part of the contract, so it's asserted
+ * directly after export.
  */
 export const byFrequencyThenCodepoint = (
   left: readonly [string, number],
@@ -85,7 +87,7 @@ export const byFrequencyThenCodepoint = (
   return left[0] < right[0] ? -1 : 1;
 };
 
-/** 频次降序、同频按 Unicode 码位升序——换台机器也必须是同一个 16 条。 */
+/** Frequency descending, ties by Unicode code point ascending — must produce the same 16 entries on any machine. */
 export const recommendedWordsOf = (corpusText: string): readonly string[] => {
   const counts = new Map<string, number>();
   for (const bigram of bigramsOf(corpusText)) {

@@ -1,4 +1,4 @@
-// 这层管：风格资源的位置与读取（`style.yaml`/`theme.css` 的探路 + 错误码映射）；不解析内容。
+// This layer: style-resource location and reading (`style.yaml`/`theme.css` probing + error-code mapping); doesn't parse content.
 
 import { join } from "node:path";
 
@@ -11,12 +11,12 @@ export const STYLE_FILE = "style.yaml";
 
 export const THEME_FILE = "theme.css";
 
-/** 与 `io/paths.ts` 的 `STORE_DIR` 同值：hreader 的存储根在两处都必须一致。 */
+/** Same value as `io/paths.ts`'s `STORE_DIR`: hreader's storage root must agree in both places. */
 const PROJECT_DIR = ".hreader";
 
 const USER_STYLES = "styles";
 
-/** 风格资源读不了 ≠ 文档读不了：给独立码，调用方才能提示"你的风格文件坏了"。 */
+/** An unreadable style resource ≠ an unreadable document: a dedicated code lets callers say "your style file is broken". */
 export const styleIo = (action: string, path: string, error: unknown): HrError =>
   new HrError("style_io_failure", `${action}失败：${path}`, { cause: error });
 
@@ -34,7 +34,7 @@ export const userThemePath = (id: string, deps: StyleDeps): string =>
 
 export const builtinThemeDir = (id: string, deps: StyleDeps): string => join(deps.stylesRoot, id);
 
-/** 缺文件返回 `undefined`（"这一级没有"是正常路径），其余一律 `style_io_failure`。 */
+/** Missing file returns `undefined` ("absent at this level" is a normal path); everything else is `style_io_failure`. */
 export const readOptionalText = async (
   path: string,
   deps: StyleDeps,
@@ -47,7 +47,7 @@ export const readOptionalText = async (
   }
 };
 
-/** 缺文件 = `false`（"这一级没有"是正常路径）；其余异常一律 `style_io_failure`。 */
+/** Missing file = `false` ("absent at this level" is normal); all other errors are `style_io_failure`. */
 export const existsOf = async (path: string, deps: StyleDeps): Promise<boolean> => {
   try {
     await deps.fs.lstat(path);
@@ -58,7 +58,7 @@ export const existsOf = async (path: string, deps: StyleDeps): Promise<boolean> 
   }
 };
 
-/** 目录不存在 = 空集合；`readdir` 的真故障仍要冒泡成 `style_io_failure`。 */
+/** Missing directory = empty set; a real `readdir` failure still bubbles into `style_io_failure`. */
 export const listDirsOrEmpty = async (dir: string, deps: StyleDeps): Promise<readonly string[]> => {
   try {
     return await deps.fs.readdir(dir);

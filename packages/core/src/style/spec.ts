@@ -1,4 +1,4 @@
-// 这层管：`style.yaml` → `StyleSpec`（严格模式：任何层级未知键都报，报文按层列合法键）；不碰 IO。
+// This layer: `style.yaml` → `StyleSpec` (strict mode: unknown keys at any level are reported, messages list legal keys per level); no IO.
 
 import { parseDocument } from "yaml";
 import { z } from "zod";
@@ -7,7 +7,7 @@ import { HrError } from "../hr-error";
 import type { LanguageSpec, StyleSpec } from "./contracts";
 import { foldWord } from "./words";
 
-/** `sentence_rhythm` 缺省时按"三段一视觉法则"取 3，"不约束"用空串表示。 */
+/** `sentence_rhythm` absent defaults to 3 per the "three-sentence visual rule"; "unconstrained" is an empty string. */
 const DEFAULT_MAX_SENTENCES = 3;
 
 const DEFAULT_VISUAL = "atelier-editorial";
@@ -19,20 +19,20 @@ const POSITIVE_INT = "必须是正整数";
 const MAPPING = "必须是映射（YAML 的 key: value 结构）";
 
 /**
- * 严格映射：多余的键由 zod 的 `unrecognized_keys` 报出。issue 的 `message` 借来携带这一层的合法键集，
- * 报文才能提示"它那一层"而不是顶层。
+ * Strict mapping: extra keys are reported by zod's `unrecognized_keys`. The issue's `message` is borrowed
+ * to carry this level's legal key set — so the message names "that level" rather than the top.
  */
 const mapping = <Shape extends z.ZodRawShape>(shape: Shape) =>
   z
     .object(shape, {
-      // 对象自己只会报这两种 issue：类型不对，或多出未知键。
+      // An object itself only produces these two issue types: wrong type, or extra unknown keys.
       errorMap: (issue) => ({
         message: issue.code === "unrecognized_keys" ? Object.keys(shape).join("、") : MAPPING,
       }),
     })
     .strict();
 
-/** 整块可省略）：`sentence_rhythm:`（空值）与不写它等价，都走内置缺省。 */
+/** The whole block may be omitted: `sentence_rhythm:` (empty value) equals not writing it — both take the builtin default. */
 const optionalMapping = <Schema extends z.ZodTypeAny>(schema: Schema) =>
   z.preprocess((value) => value ?? {}, schema);
 
@@ -40,18 +40,18 @@ const nonEmptyText = z
   .string({ invalid_type_error: NON_EMPTY, required_error: NON_EMPTY })
   .refine((value) => value.trim().length > 0, NON_EMPTY);
 
-/** id 会拼进磁盘路径，所以只放行 kebab-case：禁止 `/` 与 `..` 逃出风格目录。 */
+/** ids join disk paths, so only kebab-case is allowed: `/` and `..` mustn't escape the style directory. */
 const styleId = nonEmptyText.pipe(
   z.string().regex(STYLE_ID, `id 必须匹配 ${STYLE_ID.source}（禁止 / 与 ..：会逃出风格目录）`),
 );
 
-/** `{单值 | 列表}` 都收；缺省与 `[]` 合法（空列表 = 不约束）。 */
+/** `{single | list}` both accepted; absent and `[]` are legal (empty list = unconstrained). */
 const stringList = z.preprocess(
   (value) => (value === undefined ? [] : typeof value === "string" ? [value] : value),
   z.array(nonEmptyText, { invalid_type_error: "必须是字符串或字符串列表" }),
 );
 
-/** 叙事规则是编译产物的骨架，空表只能得到"没有规则"的空壳：这里要求至少一条。 */
+/** Narrative rules are the compiled product's skeleton — an empty list yields a "no rules" husk: at least one is required here. */
 const requiredList = stringList.pipe(z.array(z.string()).min(1, "必须至少给一条叙事规则"));
 
 const rhythmSchema = optionalMapping(
@@ -61,14 +61,15 @@ const rhythmSchema = optionalMapping(
       .int(POSITIVE_INT)
       .positive(POSITIVE_INT)
       .default(DEFAULT_MAX_SENTENCES),
-    // `style: ''` 是"不约束句式"的哨兵：显式空串合法，只拒非字符串。
+    // `style: ''` is the "don't constrain sentence form" sentinel: an explicit empty string is legal — only non-strings are refused.
     style: z.string({ invalid_type_error: "必须是字符串" }).default(""),
   }),
 );
 
 /**
- * 同一禁词写两遍会让 lint 对每处命中报两遍（用户看到的是重复项，不是加强警告）。
- * 与匹配同口径：折叠后去重保序，落盘值取 NFC——`e` + 组合重音与 `é` 是同一个词。
+ * Writing the same forbidden word twice makes lint report every hit twice (the user sees a duplicate, not
+ * a stronger warning). Same accounting as matching: dedupe after folding, preserve order, persist values
+ * in NFC — `e` + combining accent and `é` are the same word.
  */
 const uniqueWordsOf = (words: readonly string[]): readonly string[] => {
   const seen = new Set<string>();
@@ -119,13 +120,13 @@ const styleSchema = mapping({
   language: spec.language_style,
 }));
 
-/** 路径写法与 YAML 一致：键用 `.`，列表项用 `[i]`。 */
+/** Path spelling matches YAML: `.` between keys, `[i]` for list items. */
 const pathText = (path: readonly (string | number)[]): string =>
   path
     .map((segment) => (typeof segment === "number" ? `[${String(segment)}]` : `.${segment}`))
     .join("");
 
-/** 一次列全所有层级的未知键：用户改键名时不该被"修一个报一个"来回折腾；其余错误只报第一条。 */
+/** List all levels' unknown keys at once: a user renaming a key shouldn't be bounced through fix-one-report-one; other errors report only the first. */
 const failureOf = (error: z.ZodError, at: string): HrError => {
   const messageOf = (issue: z.ZodIssue): string => `${at}${pathText(issue.path)}：${issue.message}`;
   const unknown = error.issues.flatMap((issue) =>
@@ -146,11 +147,11 @@ interface Positioned {
   readonly pos?: readonly number[];
 }
 
-/** `pos` 是码元偏移：自己数换行比开 `prettyErrors` 干净（后者会把片段拼进 message）。 */
+/** `pos` is a code-unit offset: counting newlines ourselves is cleaner than `prettyErrors` (which splices fragments into the message). */
 const lineAt = (text: string, offset: number): number =>
   (text.slice(0, offset).match(/\n/gu)?.length ?? 0) + 1;
 
-/** 内部导出仅供边界测试（不进公共面）：yaml 的 `pos` 是可选的，无 `pos` 分支无法由真实输入触发。
+/** Internal export for boundary tests only (not public face): yaml's `pos` is optional — the no-`pos` arm can't be triggered by real input.
  *
  * @internal
  */
@@ -162,7 +163,7 @@ export const syntaxErrorOf = (error: Positioned, at: string, text: string): HrEr
   });
 };
 
-/** `parseDocument` 对任意字符串只回填 `errors`、不抛异常：错误路径只有一条。 */
+/** `parseDocument` only back-fills `errors` for any string, never throws: there's exactly one error path. */
 const parseYamlOf = (text: string, at: string): unknown => {
   const document = parseDocument(text, { prettyErrors: false });
   const [first] = document.errors;

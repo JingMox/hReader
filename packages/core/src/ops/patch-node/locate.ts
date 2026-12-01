@@ -1,4 +1,4 @@
-// 这层管：在树里找第一个命中元素（文档序）；不改树、不校验、不碰 IO。
+// This layer: finding the first matching element in the tree (document order); doesn't modify the tree, no validation, no IO.
 
 import type { HtmlElementNode, HtmlNode } from "../../html/constants";
 import { drainStack } from "../../html/stack";
@@ -13,7 +13,7 @@ const pushChildrenReversed = (
   }
 };
 
-/** 子节点倒序压栈，`drainStack` 弹出即文档序（pre-order）；命中第一个就返回。 */
+/** Children push onto the stack in reverse; `drainStack` pops them in document order (pre-order); returns on first hit. */
 export const findElement = (
   root: HtmlNode,
   matches: (node: HtmlElementNode) => boolean,
@@ -26,7 +26,7 @@ export const findElement = (
   return undefined;
 };
 
-/** 直接父元素：`replace`/`insert_*` 把片段放进目标原来的位置，内容模型判定看的是父容器。 */
+/** The direct parent element: `replace`/`insert_*` place the fragment at the target's original position; content-model judgment looks at the parent container. */
 export const parentElementOf = (root: HtmlNode, child: HtmlNode): HtmlElementNode | undefined => {
   const stack: HtmlNode[] = [root];
   for (const node of drainStack(stack)) {

@@ -1,4 +1,4 @@
-// 这层管：视觉维度的主题定位与读取（内置 `themes/` 为主，用户目录可覆盖）；不做 HTML 变换。
+// This layer: theme locating and reading for the visual dimension (builtin `themes/` primary, user directory may override); no HTML transformation.
 
 import { join } from "node:path";
 
@@ -15,7 +15,7 @@ import {
   userThemePath,
 } from "./resource";
 
-/** 用户目录优先、仓库内置兜底：与语言维度的"就近覆盖"同一口径。 */
+/** User directory first, repo builtin as fallback: same "nearest override" accounting as the language dimension. */
 const themeCandidates = (visualId: string, deps: StyleDeps): readonly string[] => [
   userThemePath(visualId, deps),
   join(builtinThemeDir(visualId, deps), THEME_FILE),
@@ -32,7 +32,7 @@ export const resolveThemePath = async (visualId: string, deps: StyleDeps): Promi
   );
 };
 
-/** 注入前先过静态防线：主题只能离线自足。 */
+/** Pass the static defense line before injection: a theme can only be self-contained offline. */
 export const readThemeCss = async (path: string, deps: StyleDeps): Promise<string> => {
   const css = await readOptionalText(path, deps);
   if (css === undefined) throw styleIo("读取主题", path, undefined);
@@ -40,6 +40,6 @@ export const readThemeCss = async (path: string, deps: StyleDeps): Promise<strin
   return css;
 };
 
-/** 主题 id → CSS：`applyStyle` 不走这条（它拿 `resolveStyle` 定下的 `themePath`）。 */
+/** Theme id → CSS: `applyStyle` doesn't take this path (it uses the `themePath` decided by `resolveStyle`). */
 export const loadThemeCss = async (visualId: string, deps: StyleDeps): Promise<string> =>
   readThemeCss(await resolveThemePath(visualId, deps), deps);

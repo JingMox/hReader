@@ -1,11 +1,11 @@
-// 这层管：outline 的类型形状与各类上限；不遍历 DOM、不算字数、不裁字节。
+// This layer: outline's type shapes and various caps; doesn't traverse the DOM, doesn't count words, doesn't trim bytes.
 
 import type { Diagnostic } from "../../html/constants";
 
-/** 进 outline 的容器标签；`p`/`div`/列表/表格一律不进。 */
+/** Container tags that enter the outline; `p`/`div`/lists/tables never do. */
 export const OUTLINE_TAGS: ReadonlySet<string> = new Set(["section", "header"]);
 
-/** 这些容器的文本不可见：字数不计、子树不展开（`noscript` 是兜底可见内容，仍计）。 */
+/** These containers' text is invisible: word count doesn't include it, subtrees don't expand (`noscript` is fallback-visible content and still counts). */
 export const NON_VISIBLE_TEXT_TAGS: ReadonlySet<string> = new Set([
   "style",
   "script",
@@ -13,40 +13,40 @@ export const NON_VISIBLE_TEXT_TAGS: ReadonlySet<string> = new Set([
   "template",
 ]);
 
-/** 单节点标题文本上限（按码点计）：超出以 `…` 结尾。 */
+/** Per-node heading-text cap (in code points): overflow ends with `…`. */
 export const OUTLINE_TEXT_LIMIT = 120;
 
-/** 批注 `comment` 上限（按码点计）。 */
+/** Annotation `comment` cap (in code points). */
 export const OUTLINE_ANNOTATION_LIMIT = 200;
 
-/** 结构深度上限：article(0) → 顶层节点(1) → … → 第 4 层，再深的不再展开。 */
+/** Structural depth cap: article(0) → top-level nodes(1) → … → level 4; deeper levels don't expand. */
 export const OUTLINE_DEPTH_LIMIT = 4;
 
-/** 1MB 文档 `JSON.stringify(outline)` 的预算。 */
+/** Budget for `JSON.stringify(outline)` of a 1MB document. */
 export const OUTLINE_BYTE_LIMIT = 8192;
 
-/** 批注先占的份额（约 3/10 预算）：批注是 `hr_outline` 的主要交付物之一，不能被长树全挤掉。 */
+/** The share annotations claim first (~3/10 of budget): annotations are one of `hr_outline`'s primary deliverables and mustn't be squeezed out entirely by a long tree. */
 export const OUTLINE_ANNOTATION_BYTE_LIMIT = 2304;
 
-/** 诊断段的字节上限：与节点/批注同属 8KB 预算，超出就按 code 折叠。 */
+/** Byte cap of the diagnostics section: shares the same 8KB budget as nodes/annotations; overflow folds by code. */
 export const OUTLINE_DIAGNOSTIC_BYTE_LIMIT = 1024;
 
-/** 同一 `code` 最多保留几条（同 code 且同 message 的先折叠成一条计数）。 */
+/** Max entries kept per `code` (same code + same message fold into one counted entry first). */
 export const OUTLINE_DIAGNOSTIC_PER_CODE = 3;
 
-/** 长度给截断诊断预留的字节数：诊断段上限 + 报文里的计数位。 */
+/** Bytes reserved for the truncation diagnostic: diagnostics-section cap + count fields in the message. */
 export const OUTLINE_RESERVE_BYTES = OUTLINE_DIAGNOSTIC_BYTE_LIMIT + 512;
 
-/** 预算搜索前先按节点数粗裁，避免在万级树上反复序列化。 */
+/** Rough-trim by node count before budget search, avoiding repeated serialization on ten-thousand-node trees. */
 export const OUTLINE_NODE_SCAN_LIMIT = 1024;
 
 export interface OutlineNode {
   readonly id: string;
   readonly tag: string;
-  /** 标题取 1–4；section/header 取其首个标题的层级，无标题则继承父级、顶层记 0。 */
+  /** Headings take 1–4; section/header take their first heading's level, inherit the parent's if none, top level records 0. */
   readonly level: number;
   readonly text: string;
-  /** 该节点子树字数（与 `Outline.wordCount` 同一规则）。 */
+  /** Word count of this node's subtree (same rule as `Outline.wordCount`). */
   readonly wordCount: number;
   readonly children: readonly OutlineNode[];
 }

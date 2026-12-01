@@ -1,4 +1,4 @@
-// 这层管：`data-hr-id` 的收集与剥离；片段里的 ID 一律不可信，必须先整棵剥掉再重新注入。
+// This layer: collecting and stripping `data-hr-id`; IDs inside a fragment are never trusted — strip the whole tree first, then re-inject.
 
 import type { HtmlAttribute, HtmlElementNode, HtmlNode } from "../../html/constants";
 import { HR_ID_ATTRIBUTE } from "../../html/constants";
@@ -7,7 +7,7 @@ import { walkElements } from "./walk";
 
 const isHrId = (attribute: HtmlAttribute): boolean => attribute[0] === HR_ID_ATTRIBUTE;
 
-/** 文档里已占用的 ID（含非法值）：给片段注入时当保留集，避免撞车产生重复 ID。 */
+/** IDs already taken in the document (illegal values included): used as the reserved set when injecting a fragment, avoiding collisions that produce duplicate IDs. */
 export const collectHrIds = (root: HtmlNode): readonly string[] => {
   const ids: string[] = [];
   walkElements(root, (node) => {
@@ -54,7 +54,7 @@ const openElement = (task: EnterTask, element: HtmlElementNode, stack: StripTask
   }
 };
 
-/** 重建而非就地改：调用的 `parsed.root` 可能还被别处引用，patch 不许改入参。 */
+/** Rebuild rather than mutate in place: the passed `parsed.root` may still be referenced elsewhere; patch must not mutate its inputs. */
 export const stripHrIds = (root: HtmlNode): HtmlNode => {
   let result: HtmlNode = root;
   const stack: StripTask[] = [

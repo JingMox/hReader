@@ -1,4 +1,4 @@
-// 这层管：反 DNS-rebinding/CSRF 与 token/cookie 的纯判定（Host/Origin/CSRF/cookie 解析）；不读请求。
+// This layer: anti-DNS-rebinding/CSRF and pure token/cookie judgments (Host/Origin/CSRF/cookie parsing); doesn't read the request.
 
 import { timingSafeEqual } from "node:crypto";
 
@@ -14,9 +14,9 @@ const loopbackHosts = (port: number): readonly string[] => [
 ];
 
 /**
- * 原文比较，不做 `split(":")` 猜测：Host 必须**恰好**等于允许集合里的一项（含端口），
- * 因此 `localhost`（无端口）、`127.0.0.1`（无端口）、`a.127.0.0.1:6379` 全部拒绝。
- * 允许集合默认是回环两种写法；`--allow-host` 可以整体替换它。
+ * Verbatim comparison, no `split(":")` guessing: Host must **exactly** equal one entry of the allowed set
+ * (incl. port), so `localhost` (no port), `127.0.0.1` (no port), `a.127.0.0.1:6379` are all refused.
+ * The allowed set defaults to the two loopback spellings; `--allow-host` replaces it wholesale.
  */
 export const hostAllowed = (
   host: string | undefined,
@@ -31,8 +31,8 @@ export const hostAllowed = (
 
 export const defaultHostsOf = (port: number): readonly string[] => loopbackHosts(port);
 
-/** 没有 `Origin` 的请求（`curl`、同源导航）放行；有就必须是允许集合里的源。
- *  `allowHosts` 与 Host 校验同源：`--allow-host` 放行了 Host 却把同源 Origin 拦在 403 是不一致的。 */
+/** Requests without `Origin` pass (`curl`, same-origin navigations); with one it must be an allowed origin.
+ *  `allowHosts` shares its source with Host validation: letting a Host through with `--allow-host` while 403-ing its same-origin Origin is inconsistent. */
 export const originAllowed = (
   origin: string | undefined,
   port: number,
@@ -41,14 +41,14 @@ export const originAllowed = (
   if (origin === undefined) return true;
   const lowered = origin.trim().toLowerCase();
   if (allowHosts === undefined || allowHosts.length === 0) {
-    // 回环只有 http 一种合法形态：https://127.0.0.1 的 Origin 不可能来自本服务。
+    // Loopback's only legal form is http: an Origin of https://127.0.0.1 can't come from this service.
     return loopbackHosts(port).some((host) => `http://${host}` === lowered);
   }
-  // 自定义 host 可能躲在 TLS 终结代理后面：operator 点名信任的源，http/https 都收。
+  // A custom host may sit behind a TLS-terminating proxy: origins the operator names as trusted are accepted in both http and https.
   return allowHosts.some((host) => `http://${host}` === lowered || `https://${host}` === lowered);
 };
 
-/** `Cookie` 头里第一个 `hr=` 值；同名的第二个不覆盖（服务端只发一个）。 */
+/** The first `hr=` value in the `Cookie` header; a same-named second doesn't override (the server only issues one). */
 export const cookieOf = (header: string | undefined, name: string): string | undefined => {
   if (header === undefined) return undefined;
   const prefix = `${name}=`;
@@ -60,8 +60,9 @@ export const cookieOf = (header: string | undefined, name: string): string | und
 };
 
 /**
- * 定长比较：长度不同也要走一次 `timingSafeEqual`，否则"长度对不对"会从耗时里漏出去；
- * 长度不等时比较自身与自身，返回值恒为真，由下面的分支决定结果。
+ * Constant-time comparison: even differing lengths go through one `timingSafeEqual`, otherwise "is the
+ * length right" leaks via timing; on length mismatch it compares against itself (returning true
+ * invariably) and the branch below decides the result.
  */
 export const tokenMatches = (given: string | undefined, expected: string): boolean => {
   if (given === undefined) return false;
@@ -74,5 +75,5 @@ export const tokenMatches = (given: string | undefined, expected: string): boole
   return timingSafeEqual(left, right);
 };
 
-/** 自定义头带一个固定值就够了：跨站"简单请求"不允许加自定义头，值本身不是秘密。 */
+/** A custom header carrying a fixed value suffices: cross-site "simple requests" can't set custom headers — the value itself isn't a secret. */
 export const csrfAllowed = (value: string | undefined): boolean => value === "1";

@@ -1,4 +1,4 @@
-// 这层管：patch 落盘编排（路径校验 → 锁 → 备份 → 原子写 → 裁剪）；不做 HTML 变换。
+// This layer: patch-landing orchestration (path validation → lock → backup → atomic write → prune); no HTML transformation.
 
 import { applyPatch, type PatchOutcome } from "../ops/patch-node";
 import { writeAtomic } from "./atomic";
@@ -22,14 +22,15 @@ const readAndApply = async <O extends PatchOutcome>(
   deps: PatchDeps,
 ): Promise<{ original: Uint8Array; outcome: O }> => {
   const original = await readBytes(deps.fs, target.realPath);
-  // 只解码、不做 BOM 归一：BOM 由源码区间原样带过去，写回时不会再额外拼一份。
+  // Decode only, no BOM normalization: the BOM travels verbatim inside the source span, and isn't re-assembled on write-back.
   const html = decodeUtf8(original, target.realPath);
   return { original, outcome: outcomeOf(html) };
 };
 
 /**
- * 写前先备份、写后再裁剪：中途失败时"多一份历史"是可接受的，少一份则 undo 丢数据。
- * 全部校验（含片段）都在写之前完成——校验失败时原文件字节不变。
+ * Back up before writing, prune after: on mid-way failure "one extra history entry" is acceptable; one
+ * fewer means undo loses data. All validation (fragments included) completes before the write — when
+ * validation fails the original file bytes are unchanged.
  */
 const applyToFile = async <O extends PatchOutcome>(
   target: ResolvedTarget,

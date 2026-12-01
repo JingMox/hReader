@@ -1,6 +1,6 @@
-// 这层管：定位/诊断 path 的唯一拼装口径（父 `children` 里的原始下标）；不做匹配、不判错。
+// This layer owns: the single construction convention for locate/diagnostic paths (the raw index in the parent's `children`); it does not match or judge errors.
 
-/** 段 = `标签[原始下标]`：下标与解析器的 `childNodes` 对齐（文本、注释、doctype 也占位）。 */
+/** A segment = `tag[rawIndex]`: the index aligns with the parser's `childNodes` (text, comments and doctype take slots too). */
 export const pathSegment = (tag: string, index: number): string => `${tag}[${String(index)}]`;
 
 export const joinPath = (parentPath: string, segment: string): string =>

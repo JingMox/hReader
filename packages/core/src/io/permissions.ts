@@ -1,8 +1,8 @@
-// 这层管：外来 HTML 的两个权限维度（脚本 / 联网）的存取与合成——
-// 单文档授权存工作区 `.hreader/trust.json`（键 = 工作区相对路径，内容改动不失效），
-// 全局默认模式存用户级 `<home>/.hreader/permissions.json`（home 由调用方注入，绝不读真实 HOME）。
-// 旧版"内容 sha256 → off/local"记录在读取时按当前字节惰性迁移成路径键。
-// 不判 CSP、不改文档本身。
+// This layer: storage and synthesis of foreign HTML's two permission dimensions (scripts / network) —
+// per-document grants live in workspace `.hreader/trust.json` (key = workspace-relative path, content edits don't invalidate),
+// the global default mode lives in user-level `<home>/.hreader/permissions.json` (home is injected by the caller, never reads the real HOME).
+// Legacy "content sha256 → off/local" records lazily migrate to path keys on read, judged by current bytes.
+// Doesn't judge CSP, doesn't modify the document itself.
 
 import { dirname, join } from "node:path";
 
@@ -15,22 +15,22 @@ import { runLocked } from "./lock";
 import type { ResolvedTarget } from "./paths";
 import type { PatchDeps } from "./ports";
 
-/** 全局默认的三选一档位：`per-doc` = 逐文档开关（两项的缺省值）。 */
+/** The global default's three-way level: `per-doc` = per-document switch (the default for both dimensions). */
 export type PermissionMode = "allow" | "deny" | "per-doc";
 
-/** 全局默认设置：脚本与联网各一个模式，独立不联动。 */
+/** Global default setting: one mode each for scripts and network, independent, not linked. */
 export interface GlobalModes {
   readonly scripts: PermissionMode;
   readonly network: PermissionMode;
 }
 
-/** 单文档授权的两维开关；按路径记，文件改名/移动即失效（相当于新地址）。 */
+/** A per-document grant's two switches; recorded by path, invalidated on rename/move (equivalent to a new address). */
 export interface DocGrant {
   readonly scripts: boolean;
   readonly network: boolean;
 }
 
-/** 全局模式 + 单文档授权算出的生效值与出处（`per-doc` 维度的值才来自单文档记录）。 */
+/** The effective value and its provenance computed from global mode + per-document grant (only `per-doc`-mode dimensions take values from per-document records). */
 export interface EffectivePermissions {
   readonly scripts: boolean;
   readonly network: boolean;
@@ -38,12 +38,13 @@ export interface EffectivePermissions {
   readonly networkSource: "doc" | "global";
 }
 
-/** 旧式信任档的对外兼容面：`local` = 脚本可跑且无网络，现在等价于 grant {scripts:true, network:false}。 */
+/** The outward compatibility face of legacy trust entries: `local` = scripts may run without network, now equivalent to grant {scripts:true, network:false}. */
 export type TrustLevel = "off" | "local";
 
 /**
- * 全局模式的部分更新体：字段可缺省，缺省维度沿用现值。
- * `| undefined` 是 `exactOptionalPropertyTypes` 下的显式可缺——zod 的可选字段输出同形。
+ * Partial-update body for the global mode: fields optional; omitted dimensions keep current values.
+ * `| undefined` is explicit-optional under `exactOptionalPropertyTypes` — zod's optional-field output has
+ * the same shape.
  */
 export interface GlobalModesPatch {
   readonly scripts?: PermissionMode | undefined;
@@ -59,7 +60,7 @@ export interface DocGrantPatch {
   readonly network?: boolean | undefined;
 }
 
-/** `per-doc` 维度取授权值，全局档维度取模式值；出处只用来向 UI 解释"开关归谁管"。 */
+/** `per-doc`-mode dimensions take grant values, global-mode dimensions take mode values; provenance only explains to the UI "who owns the switch". */
 export const effectiveOf = (modes: GlobalModes, grant: DocGrant): EffectivePermissions => ({
   scripts: modes.scripts === "allow" ? true : modes.scripts === "deny" ? false : grant.scripts,
   network: modes.network === "allow" ? true : modes.network === "deny" ? false : grant.network,
@@ -69,21 +70,21 @@ export const effectiveOf = (modes: GlobalModes, grant: DocGrant): EffectivePermi
 
 export const levelOfScripts = (scripts: boolean): TrustLevel => (scripts ? "local" : "off");
 
-// ---- 单文档授权：`<workspace>/.hreader/trust.json`，键 = `ResolvedTarget.relative` ----
+// ---- Per-document grants: `<workspace>/.hreader/trust.json`, key = `ResolvedTarget.relative` ----
 
 const STORE_FILE = "trust.json";
-/** 跨文档共享表的专用锁：文件名不带 docId 派生值，与按文件的 `<sha1>.lock` 互不干扰。 */
+/** A dedicated lock for the cross-document shared table: the file name carries no docId-derived value, so it doesn't interfere with per-file `<sha1>.lock`. */
 const LOCK_FILE = "trust.lock";
 
 const trustPathOf = (storeDir: string): string => join(storeDir, STORE_FILE);
 const trustLockOf = (storeDir: string): string => join(storeDir, "locks", LOCK_FILE);
 
-/** 旧格式授权值；sha 键与新路径键靠值的形状区分（字符串 = 旧，对象 = 新）。 */
+/** Legacy-format grant value; sha keys vs new path keys are distinguished by value shape (string = legacy, object = new). */
 type LegacyLevel = "off" | "local";
 
 interface TrustTable {
   readonly grants: Record<string, DocGrant>;
-  /** 迁移后仍保留旧键：两份内容相同的文档共享同一 sha 授权，删掉会让第二篇丢档。 */
+  /** Old keys stay after migration: two identical-content documents share one sha grant; deleting it would strip the second document's grant. */
   readonly legacy: Record<string, LegacyLevel>;
 }
 
@@ -108,9 +109,10 @@ const emptyTable = (): TrustTable => ({
 });
 
 /**
- * 读取的任何失败与任何损坏形状都回落成"没有任何授权"：信任是显式授予物，
- * 文件丢了/坏了必须掉回最严的全关，而不是把整个服务拖死。
- * 回落必须给**新对象**——写侧会把 grant 塞进返回的表，共享空表会把授权漏进下个世界。
+ * Any read failure and any corrupt shape falls back to "no grants at all": trust is an explicit grant —
+ * a missing/corrupt file must fall back to strictest all-off, not drag the whole service down.
+ * The fallback must return a **new object** — the write side inserts grants into the returned table, and a
+ * shared empty table would leak grants into the next world.
  */
 const tableOf = async (deps: PatchDeps, path: string): Promise<TrustTable> => {
   let parsed: unknown;
@@ -132,10 +134,10 @@ const tableOf = async (deps: PatchDeps, path: string): Promise<TrustTable> => {
 export const DENIED: DocGrant = { scripts: false, network: false };
 
 const serializeTable = (table: TrustTable): string =>
-  // 旧键与新键落在同一份 JSON 里：旧键只可能被读成 legacy（值是字符串），不会被当 grant。
+  // Old and new keys live in the same JSON: an old key can only read as legacy (value is a string), never as a grant.
   JSON.stringify({ ...table.legacy, ...table.grants });
 
-/** 锁内重读再落盘：迁移期间授权可能被改/被别的迁移抢先，只迁"此刻仍待迁"的那条。 */
+/** Re-read inside the lock before landing: a grant may have been changed during migration or beaten by another migration — only migrate the row "still pending right now". */
 const persistMigration = async (
   input: { readonly target: ResolvedTarget; readonly bytes: Uint8Array },
   deps: PatchDeps,
@@ -159,8 +161,10 @@ const persistMigration = async (
 };
 
 /**
- * 路径键直查；落空再看"内容 sha == 旧键"（旧版信任档）：匹配就按 `{scripts:true, network:false}`
- * 迁移成本路径并落盘。迁移写不进不阻塞读——授权值已经算出，下次读到旧键还会重试（幂等）。
+ * Look up by path key first; on miss check "content sha == legacy key" (legacy trust file): on match,
+ * migrate to this path as `{scripts:true, network:false}` and persist. A migration write failure doesn't
+ * block the read — the grant value is already computed, and reading the legacy key next time retries
+ * (idempotent).
  */
 export const readDocGrant = async (
   input: { readonly target: ResolvedTarget; readonly bytes: Uint8Array },
@@ -174,7 +178,7 @@ export const readDocGrant = async (
   return { scripts: true, network: false };
 };
 
-/** 读-改-写必须整段在锁里：锁外合并会丢别的文档（或另一进程）刚写入的授权。 */
+/** Read-modify-write must run entirely inside the lock: merging outside the lock would lose grants just written by other documents (or another process). */
 export const writeDocGrant = async (
   input: { readonly target: ResolvedTarget; readonly grant: DocGrant },
   deps: PatchDeps,
@@ -244,7 +248,7 @@ export const patchDocGrant = async (
   );
 };
 
-// ---- 全局默认：`<home>/.hreader/permissions.json`，home 由调用方注入 ----
+// ---- Global defaults: `<home>/.hreader/permissions.json`, home injected by the caller ----
 
 const SETTINGS_DIR = ".hreader";
 const SETTINGS_FILE = "permissions.json";
@@ -258,7 +262,7 @@ const DEFAULT_MODES: GlobalModes = { scripts: "per-doc", network: "per-doc" };
 const isMode = (value: unknown): value is PermissionMode =>
   value === "allow" || value === "deny" || value === "per-doc";
 
-/** 字段各自独立回落：一个维度坏了不连坐另一个。 */
+/** Each field falls back independently: one broken dimension doesn't take the other down with it. */
 const modesOf = (parsed: unknown): GlobalModes => {
   if (typeof parsed !== "object" || parsed === null) return DEFAULT_MODES;
   const scripts: unknown = Reflect.get(parsed, "scripts");
@@ -269,7 +273,7 @@ const modesOf = (parsed: unknown): GlobalModes => {
   };
 };
 
-/** 缺失/损坏/读失败一律回落双 `per-doc`：全局档是便利设施，不是安全闸的根基。 */
+/** Missing/corrupt/read-failure all fall back to double `per-doc`: the global level is a convenience facility, not the foundation of the safety gate. */
 export const readGlobalModes = async (home: string, deps: PatchDeps): Promise<GlobalModes> => {
   const path = settingsPathOf(home);
   try {
@@ -280,9 +284,10 @@ export const readGlobalModes = async (home: string, deps: PatchDeps): Promise<Gl
 };
 
 /**
- * 部分更新：只给的维度覆盖，没给的沿用现值；写不进就抛（调用方把 500 翻译成可读错误，
- * 服务本身不受影响）。`workspace` 传真实化的 `home`——`.hreader` 在 home 之下，
- * 原子写的"父目录不得逃逸"复核照走。
+ * Partial update: given dimensions overwrite, ungiven ones keep current values; failure to write throws
+ * (the caller translates 500 into a readable error; the service itself is unaffected). `workspace` receives
+ * the real-ized `home` — `.hreader` sits under home, so the atomic write's "parent must not escape"
+ * re-check runs as usual.
  */
 export const writeGlobalModes = async (
   input: { readonly home: string; readonly modes: GlobalModesPatch },
