@@ -656,7 +656,8 @@ const keepsUriText = (text: string): boolean => {
     return false;
   }
   if (!["http:", "https:", "mailto:"].includes(url.protocol)) return false;
-  return url.hostname.toLowerCase() !== "hreader-export.invalid";
+  const host = url.hostname.toLowerCase();
+  return host !== "hreader-export.invalid" && host !== "hreader-export.invalid.";
 };
 
 interface ActionLit {
@@ -759,6 +760,7 @@ describe("sanitizePdfLinks · generated Link shapes", () => {
     "./r.png",
     "http://hreader-export.invalid/f/c",
     "https://HREADER-EXPORT.INVALID/f/c",
+    "http://hreader-export.invalid./f/c",
     "not a url",
     " file:///p",
   );

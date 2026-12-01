@@ -139,7 +139,10 @@ const keepsUriOf = (text: string): boolean => {
     return false;
   }
   if (!KEEP_SCHEMES.has(url.protocol)) return false;
-  return url.hostname.toLowerCase() !== EXPORT_HOST;
+  // A single trailing dot is the same host's FQDN spelling — the URL parser
+  // keeps it verbatim, so the export-host check must fold it back.
+  const host = url.hostname.toLowerCase();
+  return host !== EXPORT_HOST && host !== `${EXPORT_HOST}.`;
 };
 
 /**
