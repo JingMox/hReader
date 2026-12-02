@@ -21,6 +21,10 @@ const RECONCILE_MAX_ENTRIES = 50_000;
  *  (sha dedup is downstream); stops on the first real event or on ready. Ready can take tens of seconds
  *  under a saturated CPU — waiting only for reconcile-at-ready stretches the blind window across the whole mount. */
 export const RECONCILE_MS = 250;
+/** Post-ready sweep cadence for whole-directory mounts: the same silent fs.watch loss the ready
+ *  reconcile covers at mount time can drop a directory event at any later moment too, and a missed
+ *  `addDir` leaves the folder unwatched forever — so the reconcile re-runs on this interval. */
+const RECONCILE_SWEEP_MS = 1000;
 
 export interface Watcher {
   /** `file` undefined watches the whole directory (the library dir); otherwise only that file name matters. */
@@ -277,7 +281,8 @@ const schedulerOf = (input: WatcherInput): Scheduler => {
  * leaf written between its directory's scan and the watch arming is recorded as pre-existing — every
  * leaf stamped at/after `startedAt` is emitted once too, and the runtime's revision/sha dedupe drops
  * anything that did not really change. `seen` names what the source already delivered: no second
- * frame. Bounded by RECONCILE_MAX_ENTRIES, idempotent, never periodic.
+ * frame. Bounded by RECONCILE_MAX_ENTRIES, idempotent — and re-run by the post-ready sweep, since a
+ * dropped `addDir` can leave a folder unwatched at any point in the mount's life, not just at ready.
  */
 const reconcileMount = async (
   dir: string,
@@ -391,12 +396,19 @@ export const createWatcher = (input: WatcherInput, watchFn: WatchFn = chokidarWa
           poll = undefined;
         }
       };
-      // In-window delivery ledger: names the source reported between mount and
-      // ready. The ready reconcile must not re-emit them — for an inactive path
-      // the runtime publishes library.changed unconditionally, so a re-emit would
-      // surface as a duplicate frame. File mounts don't reconcile: no ledger kept.
+      let sweep: ReturnType<typeof setTimeout> | undefined;
+      const stopSweep = (): void => {
+        if (sweep !== undefined) {
+          clearTimeout(sweep);
+          sweep = undefined;
+        }
+      };
+      // Delivery ledger: names the source has reported so the reconcile sweeps
+      // never replay them — for an inactive path the runtime publishes
+      // library.changed unconditionally, so a re-emit would surface as a duplicate
+      // frame. "unlink" records absence, not content: it must not shield a later
+      // recreate whose own add was dropped. File mounts don't reconcile: no ledger.
       const seen = new Set<string>();
-      let collecting = file === undefined;
       const onEvent = (event: string, name: string | undefined): void => {
         if (!FILE_EVENTS.has(event)) return;
         // An empty name is a referent-less event like "the root dir itself": join(dir,"") would report the root as a file — swallow it.
@@ -404,14 +416,20 @@ export const createWatcher = (input: WatcherInput, watchFn: WatchFn = chokidarWa
         if (file !== undefined && name !== file) return;
         // A real event for the watched file arriving = the blind window has ended — the reconcile heartbeat stops (debounce still queues).
         stopPoll();
-        if (collecting) seen.add(name);
+        if (file === undefined && event !== "unlink") seen.add(name);
         scheduler.schedule(join(dir, name));
       };
       // Stamped BEFORE the source attaches: any leaf whose mtime is at/after this
       // instant landed inside the mount blind window and may have been swallowed.
       const startedAt = input.now?.() ?? Date.now();
       const handle = watchFn(dir, onEvent, { recursive: file === undefined });
-      watchers.set(key, { handle, stop: stopPoll });
+      watchers.set(key, {
+        handle,
+        stop: () => {
+          stopPoll();
+          stopSweep();
+        },
+      });
       // Mount blind window: writes landing between watch() and source-ready are invisible to the source (the initial scan counts them as existing state).
       // Reconcile watched files on a fixed heartbeat (sha dedup downstream, same bytes → no event): the convergence period shrinks from
       // "wait for ready" to one heartbeat interval; stops when either a real event or ready arrives first.
@@ -441,21 +459,30 @@ export const createWatcher = (input: WatcherInput, watchFn: WatchFn = chokidarWa
       ) {
         handle.ready(() => {
           if (closed || !watchers.has(key)) return;
-          // The window closes here: the ledger stops growing and freezes into the
-          // reconcile's "already delivered" set — post-ready events arrive on the
-          // armed watch and never need its verdict.
-          collecting = false;
-          void reconcileMount(
-            dir,
-            reconcile,
-            onEvent,
-            listDir,
-            () => watchers.has(key),
-            input.reconcileMaxEntries ?? RECONCILE_MAX_ENTRIES,
-            startedAt,
-            seen,
-            input.diagnose,
-          );
+          // fs.watch can drop a directory event under load at any moment, and a
+          // missed addDir leaves the folder unwatched forever — so the reconcile
+          // re-runs on a sweep. Each pass arms the next only after settling, so a
+          // slow walk never piles up overlapping sweeps. `seen` keeps growing past
+          // ready so delivered names are never replayed; the timer is unref'd —
+          // it never keeps the event loop alive on its own.
+          const pass = (): void => {
+            void reconcileMount(
+              dir,
+              reconcile,
+              onEvent,
+              listDir,
+              () => watchers.has(key),
+              input.reconcileMaxEntries ?? RECONCILE_MAX_ENTRIES,
+              startedAt,
+              seen,
+              input.diagnose,
+            ).finally(() => {
+              if (closed || !watchers.has(key)) return;
+              sweep = setTimeout(pass, RECONCILE_SWEEP_MS);
+              sweep.unref();
+            });
+          };
+          pass();
         });
       }
     },
