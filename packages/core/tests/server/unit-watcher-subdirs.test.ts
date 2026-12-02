@@ -1032,6 +1032,165 @@ describe("createWatcher · ready reconcile edges", () => {
     }
   });
 
+  it("should attach a directory the source never reported once the sweep re-runs", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, added, fire } = readySource();
+      const changes: string[] = [];
+      // Mutable listing: `fresh` only appears between the ready pass and the
+      // next sweep — the same shape as a parent-dir fs event the source dropped.
+      const tree: Record<string, readonly { name: string; dir: boolean; mtimeMs?: number }[]> = {
+        "/tmp/dir": [{ name: "a.html", dir: false, mtimeMs: 0 }],
+      };
+      const watcher = createWatcher(
+        {
+          onFileChange: (path) => changes.push(path),
+          listDir: entriesOf(tree),
+        },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        fire();
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        expect(added).toEqual([]);
+        expect(changes).toEqual([]);
+
+        tree["/tmp/dir"] = [
+          { name: "a.html", dir: false, mtimeMs: 0 },
+          { name: "fresh", dir: true },
+        ];
+        tree["/tmp/dir/fresh"] = [{ name: "x.html", dir: false, mtimeMs: 0 }];
+        vi.advanceTimersByTime(1_000);
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        expect(added).toEqual(["/tmp/dir/fresh"]);
+        expect(changes).toEqual([join("/tmp/dir", "fresh", "x.html")]);
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should not replay a name the source delivered after ready when the sweep re-runs", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, fires, fire } = readySource();
+      const changes: string[] = [];
+      const tree: Record<string, readonly { name: string; dir: boolean; mtimeMs?: number }[]> = {
+        "/tmp/dir": [],
+      };
+      const watcher = createWatcher(
+        {
+          onFileChange: (path) => changes.push(path),
+          listDir: entriesOf(tree),
+        },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        fire();
+        await drain();
+        // The write lands and its own event delivers normally after ready: the
+        // ledger must still record it, or the next sweep replays the frame.
+        tree["/tmp/dir"] = [{ name: "late.html", dir: false, mtimeMs: Number.MAX_SAFE_INTEGER }];
+        fires[0]?.("add", "late.html");
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        vi.advanceTimersByTime(1_000);
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        expect(changes).toEqual([join("/tmp/dir", "late.html")]);
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should still sweep-report a fresh leaf whose earlier unlink was delivered", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, fires, fire } = readySource();
+      const changes: string[] = [];
+      const tree: Record<string, readonly { name: string; dir: boolean; mtimeMs?: number }[]> = {
+        "/tmp/dir": [],
+      };
+      const watcher = createWatcher(
+        {
+          onFileChange: (path) => changes.push(path),
+          listDir: entriesOf(tree),
+        },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        fire();
+        await drain();
+        // A delivered unlink only records absence: a recreate whose own add is
+        // dropped must still surface through the sweep, so "unlink" cannot
+        // count toward the delivered-names ledger.
+        fires[0]?.("unlink", "back.html");
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        tree["/tmp/dir"] = [{ name: "back.html", dir: false, mtimeMs: Number.MAX_SAFE_INTEGER }];
+        changes.length = 0;
+        vi.advanceTimersByTime(1_000);
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        expect(changes).toEqual([join("/tmp/dir", "back.html")]);
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should stop reconciling once the watcher closes", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, added, fire } = readySource();
+      const changes: string[] = [];
+      const listings: string[] = [];
+      const tree: Record<string, readonly { name: string; dir: boolean; mtimeMs?: number }[]> = {
+        "/tmp/dir": [{ name: "fresh", dir: true }],
+        "/tmp/dir/fresh": [{ name: "x.html", dir: false, mtimeMs: 0 }],
+      };
+      const listDir = (dir: string) => {
+        listings.push(dir);
+        return entriesOf(tree)(dir);
+      };
+      const watcher = createWatcher(
+        {
+          onFileChange: (path) => changes.push(path),
+          listDir,
+        },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        fire();
+        await drain();
+        watcher.close();
+        added.length = 0;
+        listings.length = 0;
+        vi.advanceTimersByTime(5_000);
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        expect(added).toEqual([]);
+        expect(listings).toEqual([]);
+        expect(changes).toEqual([]);
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("should stamp leaves through the fs port when no listDir is injected", async () => {
     vi.useFakeTimers();
     try {
