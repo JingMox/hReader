@@ -179,7 +179,9 @@ describe.skipIf(skip !== undefined)("foreign-nav-guard", () => {
   };
 
   const srcWrites = async (): Promise<number> => {
-    const value = await page.eval(`typeof window.__srcWrites === 'number' ? window.__srcWrites : -1`);
+    const value = await page.eval(
+      `typeof window.__srcWrites === 'number' ? window.__srcWrites : -1`,
+    );
     return typeof value === "number" ? value : -1;
   };
 
@@ -367,10 +369,7 @@ describe.skipIf(skip !== undefined)("foreign-nav-guard", () => {
     // veto count tracks the mount count exactly — 3 vetoes inside the window
     // hold the mount, and src writes stop at mount + 2 re-mounts.
     const stormed = await page.wait(`window.__vetoes >= 3`, 20_000);
-    assert(
-      stormed === true,
-      `veto storm never ran (vetoes=${String(await vetoCount())})`,
-    );
+    assert(stormed === true, `veto storm never ran (vetoes=${String(await vetoCount())})`);
     await waitBlocked();
     assertEq(await srcWrites(), 3, "the veto re-mount loop was not bounded");
     const src = await frameSrc();

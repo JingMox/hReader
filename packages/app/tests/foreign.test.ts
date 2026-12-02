@@ -1096,7 +1096,11 @@ describe("foreign · frame-src veto re-mount window", () => {
   };
 
   /** Network-on rig: every veto wants a re-mount; the mount load cancels the mount credit first. */
-  const rigOf = (): { fake: FakeHost; clock: ManualClock; handle: ReturnType<typeof mountForeign> } => {
+  const rigOf = (): {
+    fake: FakeHost;
+    clock: ManualClock;
+    handle: ReturnType<typeof mountForeign>;
+  } => {
     const fake = createFakeHost();
     const clock = clockOf();
     const handle = mountForeign(
