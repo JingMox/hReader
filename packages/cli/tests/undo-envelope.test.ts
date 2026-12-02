@@ -4,11 +4,12 @@
 //   1. With history, undo really rolls the content back and `--json` gives `{path,bytes,restoredFrom,sha256}`;
 //   2. With no history it is a **readable empty state** (`nothing_to_undo`, exit 1) — not a crash, not a silent success.
 
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { assertNoHostPaths } from "../../../tests/adversarial/no-host-paths";
 import { checked } from "./cli-support";
 import { fieldOf, parseJsonLine, runCli, textOf, withTempDir, type CliResult } from "./harness";
 
@@ -99,6 +100,10 @@ describe("hr undo · human receipt", () => {
       expect(result.code).toBe(0);
       expect(result.stderr).toBe("");
       expect(result.stdout).toMatch(/^undone .*d\.html \(\d+ bytes, from .+\)\n$/u);
+      // `restoredFrom` is a program-discovered path inside the workspace: it prints workspace-relative,
+      // never the snapshot's absolute realpath.
+      expect(result.stdout).toContain("from .hreader/history/");
+      assertNoHostPaths(result.stdout, [dir, realpathSync(dir)]);
     });
   });
 });
