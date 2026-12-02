@@ -2,7 +2,16 @@
 // tests (in-repo artifact paths, temp workspaces, polling waits); no business
 // logic.
 
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -45,19 +54,76 @@ export interface TestHome {
 const live: string[] = [];
 
 const SANDBOX_PREFIX = "hr-it-";
+/** Marker every sandbox root carries: the creating worker's pid. The sweep only reaps dirs whose recorded owner is gone. */
+export const SANDBOX_OWNER = "owner.json";
+// Mirrors tests/setup/run-root.ts: a dead owner's dir is reaped only past this
+// grace (mid-recovery / slow-to-die owners, torn writes, pid-reuse windows);
+// a markerless dir — a pre-marker harness's, which could still be live — only
+// past a day.
+const DEAD_OWNER_GRACE_MS = 10 * 60 * 1000;
+const MARKERLESS_GRACE_MS = 24 * 60 * 60 * 1000;
+
+/** kill(pid, 0) throws ESRCH for a dead pid; EPERM means it exists but is not ours. */
+export const pidIsAlive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+};
+
+/** Injected dependencies so tests never touch real pids or the wall clock. */
+export interface SandboxSweepDeps {
+  readonly nowMs: number;
+  readonly pidAlive: (pid: number) => boolean;
+}
+
+const readOwnerPid = (root: string): number | undefined => {
+  try {
+    const owner: unknown = JSON.parse(readFileSync(join(root, SANDBOX_OWNER), "utf8"));
+    if (typeof owner === "object" && owner !== null) {
+      const pid = Reflect.get(owner, "pid");
+      if (typeof pid === "number") return pid;
+    }
+  } catch {
+    // Missing or unreadable marker → markerless handling below.
+  }
+  return undefined;
+};
+
+const removeSandbox = (root: string): void => {
+  try {
+    rmSync(root, { recursive: true, force: true });
+  } catch {
+    // The dir was reclaimed by another process between scan and delete: not a failure.
+  }
+};
 
 /**
- * Reclaim `hr-it-*` sandboxes left by interrupted runs: any dir whose mtime
- * predates `cutoffMs` is removed wholesale.
+ * Reclaim `hr-it-*` sandboxes left by interrupted runs — and ONLY orphans:
+ * parallel runs on this machine share the tmpdir, so a live-owner sandbox must
+ * never be touched (a cutoff on mtime cannot tell orphan from live — the G88
+ * flake wiped the annotate-nav-loop workspace mid-suite this way). lstat
+ * everywhere: symlinks are never followed and never removed.
  */
-export const sweepStaleSandboxes = (dir: string, cutoffMs: number): void => {
+export const sweepStaleSandboxes = (dir: string, deps: SandboxSweepDeps): void => {
   for (const name of readdirSync(dir)) {
     if (!name.startsWith(SANDBOX_PREFIX)) continue;
     const root = join(dir, name);
+    let stat;
     try {
-      if (statSync(root).mtimeMs < cutoffMs) rmSync(root, { recursive: true, force: true });
+      stat = lstatSync(root);
     } catch {
-      // The dir was reclaimed by another process between scan and delete: not a failure.
+      continue;
+    }
+    if (!stat.isDirectory()) continue;
+    const age = deps.nowMs - stat.mtimeMs;
+    const ownerPid = readOwnerPid(root);
+    if (ownerPid === undefined) {
+      if (age > MARKERLESS_GRACE_MS) removeSandbox(root);
+    } else if (!deps.pidAlive(ownerPid) && age > DEAD_OWNER_GRACE_MS) {
+      removeSandbox(root);
     }
   }
 };
@@ -70,6 +136,14 @@ export const sandbox = (name: string): TestHome => {
   live.push(root);
   mkdirSync(ws, { recursive: true });
   mkdirSync(home, { recursive: true });
+  // The creating worker owns the sandbox for its whole life (the daemon is
+  // spawned --exit-with-parent): a later run's teardown reaps the dir only
+  // once this pid is gone.
+  writeFileSync(
+    join(root, SANDBOX_OWNER),
+    JSON.stringify({ pid: process.pid, startedAt: Date.now() }),
+    "utf8",
+  );
   return {
     root,
     ws,
