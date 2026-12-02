@@ -31,9 +31,10 @@ type FrameMessage =
       readonly anchor: WireAnchor;
       readonly selector: string | undefined;
       readonly rect: WireRect;
+      readonly g: number | undefined;
     }
-  | { readonly kind: "cleared" }
-  | { readonly kind: "tooLong" }
+  | { readonly kind: "cleared"; readonly g: number | undefined }
+  | { readonly kind: "tooLong"; readonly g: number | undefined }
   | { readonly kind: "open"; readonly id: string };
 
 /** One reply inside a sidecar annotation thread (panel rendering only — bounded strings). */
@@ -112,6 +113,13 @@ const isRect = (value: unknown): value is WireRect =>
 const isSelector = (value: unknown): value is string =>
   typeof value === "string" && value.length <= SELECTOR_LIMIT;
 
+/** The gesture stamp: a counter bumped on each mousedown/keydown, optional so forged (unstamped) messages still parse. */
+const isGesture = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+
+const gestureOf = (data: Record<string, unknown>): number | undefined =>
+  isGesture(data["g"]) ? data["g"] : undefined;
+
 /** Strict frame→reader validation; undefined = drop silently (no network, no UI). */
 export const parseFrameMessage = (data: unknown): FrameMessage | undefined => {
   if (!isRecord(data)) return undefined;
@@ -123,22 +131,30 @@ export const parseFrameMessage = (data: unknown): FrameMessage | undefined => {
   }
   if (type === "hr-annotator/selection") {
     if (data["version"] !== 1) return undefined;
-    if (!hasOnlyKeys(data, ["type", "version", "anchor", "selector", "rect"])) return undefined;
+    if (!hasOnlyKeys(data, ["type", "version", "anchor", "selector", "rect", "g"])) {
+      return undefined;
+    }
     if (!isAnchor(data["anchor"])) return undefined;
     if ("selector" in data && !isSelector(data["selector"])) return undefined;
+    if ("g" in data && !isGesture(data["g"])) return undefined;
     if (!isRect(data["rect"])) return undefined;
     return {
       kind: "selection",
       anchor: data["anchor"],
       selector: "selector" in data ? (data["selector"] as string) : undefined,
       rect: data["rect"],
+      g: gestureOf(data),
     };
   }
   if (type === "hr-annotator/selection-cleared") {
-    return hasOnlyKeys(data, ["type"]) ? { kind: "cleared" } : undefined;
+    return hasOnlyKeys(data, ["type", "g"]) && ("g" in data ? isGesture(data["g"]) : true)
+      ? { kind: "cleared", g: gestureOf(data) }
+      : undefined;
   }
   if (type === "hr-annotator/selection-too-long") {
-    return hasOnlyKeys(data, ["type"]) ? { kind: "tooLong" } : undefined;
+    return hasOnlyKeys(data, ["type", "g"]) && ("g" in data ? isGesture(data["g"]) : true)
+      ? { kind: "tooLong", g: gestureOf(data) }
+      : undefined;
   }
   if (type === "hr-annotator/open") {
     return hasOnlyKeys(data, ["type", "id"]) && isId(data["id"])

@@ -129,6 +129,14 @@ export const mountAnnotate = (deps: AnnotateDeps): AnnotateHandle => {
   let mode: Mode = "edit";
   let draft = "";
   let draftFocused = false;
+  // Selection-family emits carry a gesture stamp: postMessage delivery is
+  // asynchronous, so a message emitted during the dismissed gesture can land
+  // after the dismiss — including the drag's own final emit when an earlier
+  // partial already passed the wait. Anything stamped at or under the
+  // watermark is a straggler — a fresh gesture always carries a higher stamp.
+  // Unstamped (forged) messages pass.
+  let seenGesture = -1;
+  let staleGesture = -1;
   let lastCls: "foreign" | "normalizable" = "foreign";
   let pendingSelection: { readonly anchor: WireAnchor; readonly selector?: string } | undefined;
   /** A `focusAnnotation` request waiting for the next list render (mint in flight / just entered). */
@@ -186,6 +194,7 @@ export const mountAnnotate = (deps: AnnotateDeps): AnnotateHandle => {
         });
 
   const hidePop = (): void => {
+    staleGesture = seenGesture;
     host.attr(POP, "hidden", "");
     // A hidden popover must not keep the draft's focus (#54 rule): the next Esc
     // would otherwise target a display:none element and be swallowed.
@@ -347,8 +356,19 @@ export const mountAnnotate = (deps: AnnotateDeps): AnnotateHandle => {
     const message = parseFrameMessage(raw.data);
     if (message === undefined) return;
     if (message.kind === "hello") {
+      // A new mount restarts the gesture counter — the hello re-arms tracking.
+      seenGesture = -1;
+      staleGesture = -1;
       refreshHighlights();
       return;
+    }
+    const gesture =
+      message.kind === "selection" || message.kind === "cleared" || message.kind === "tooLong"
+        ? message.g
+        : undefined;
+    if (gesture !== undefined) {
+      if (gesture <= staleGesture) return;
+      if (gesture > seenGesture) seenGesture = gesture;
     }
     if (message.kind === "selection") {
       pendingSelection =

@@ -106,20 +106,14 @@ const snapshotOf = (
   };
 };
 
-const emitSelection = (env: AnnotatorEnv, postOnce: (message: Record<string, unknown>) => void): void => {
+const selectionMessageOf = (env: AnnotatorEnv): Record<string, unknown> | null => {
   try {
-    if (env.body === null) return;
+    if (env.body === null) return null;
     const map = domBodyMapOf(env.body);
     const snapshot = snapshotOf(env, map);
-    if (snapshot === "empty") {
-      postOnce({ type: "hr-annotator/selection-cleared" });
-      return;
-    }
-    if (snapshot === undefined) return;
-    if (snapshot.tooLong) {
-      postOnce({ type: "hr-annotator/selection-too-long" });
-      return;
-    }
+    if (snapshot === "empty") return { type: "hr-annotator/selection-cleared" };
+    if (snapshot === undefined) return null;
+    if (snapshot.tooLong) return { type: "hr-annotator/selection-too-long" };
     const message: Record<string, unknown> = {
       type: "hr-annotator/selection",
       version: 1,
@@ -127,9 +121,10 @@ const emitSelection = (env: AnnotatorEnv, postOnce: (message: Record<string, unk
       rect: rectPayload(snapshot.rect),
     };
     if (snapshot.selector !== undefined) message["selector"] = snapshot.selector;
-    postOnce(message);
+    return message;
   } catch {
     // A poisoned capture must degrade silently — never throw through the page's stack.
+    return null;
   }
 };
 
@@ -240,11 +235,30 @@ export const runAnnotator = (env: AnnotatorEnv): void => {
   // re-show a cancelled popover or wipe a note mid-typing. Any different
   // message in between — cleared, too-long, another anchor — re-arms it.
   let lastEmit = "";
+  // `g` stamps each post with the current gesture: postMessage delivery is
+  // asynchronous, so the reader tells a straggler from the dismissed gesture
+  // from a genuinely new selection by the stamp — it never joins the dedupe key.
+  let gesture = 0;
+  // The emit the selection would produce at the gesture's start: Chrome can keep
+  // reporting the previous range until the collapse lands, so an emit identical
+  // to it is a stale read, not a new intent — a click on an annotated highlight
+  // must not reopen the popover the save just closed. Any different emit clears
+  // the marker: the selection moved off its start, so a later identical emit is
+  // a genuine re-select.
+  let gestureStart = "";
   const postOnce = (message: Record<string, unknown>): void => {
     const key = JSON.stringify(message);
     if (key === lastEmit) return;
     lastEmit = key;
+    message["g"] = gesture;
     env.post(message);
+  };
+  const emitCurrentSelection = (): void => {
+    const message = selectionMessageOf(env);
+    if (message === null) return;
+    if (JSON.stringify(message) === gestureStart) return;
+    gestureStart = "";
+    postOnce(message);
   };
 
   let scheduled = false;
@@ -255,7 +269,7 @@ export const runAnnotator = (env: AnnotatorEnv): void => {
     const mine = ++ticket;
     const flush = (): void => {
       scheduled = false;
-      if (mine === ticket) emitSelection(env, postOnce);
+      if (mine === ticket) emitCurrentSelection();
     };
     if (env.raf === undefined) flush();
     else env.raf(flush);
@@ -272,8 +286,23 @@ export const runAnnotator = (env: AnnotatorEnv): void => {
   env.onDocument("mouseup", () => {
     ticket += 1;
     scheduled = false;
-    emitSelection(env, postOnce);
+    emitCurrentSelection();
   });
+  // A press starts a new gesture: bump the stamp and supersede a flush still
+  // queued by the previous gesture's tail, and remember the emit the selection
+  // would produce right now — the collapse Chrome is about to apply means the
+  // first emit of the gesture must come from a selection made inside it. A
+  // keydown does the same so a keyboard-made selection in an already-focused
+  // frame also opens the popover.
+  const newGesture = (): void => {
+    gesture += 1;
+    ticket += 1;
+    scheduled = false;
+    const start = selectionMessageOf(env);
+    gestureStart = start === null ? "" : JSON.stringify(start);
+  };
+  env.onDocument("mousedown", newGesture);
+  env.onDocument("keydown", newGesture);
   env.onDocument("click", (event) => {
     if (typeof event.clientX !== "number" || typeof event.clientY !== "number") return;
     openAt(env, applied, event.clientX, event.clientY);
