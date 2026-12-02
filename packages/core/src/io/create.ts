@@ -10,9 +10,22 @@ import { assertParentInside } from "./atomic";
 import { isExists, unlinkQuiet } from "./errors";
 import type { OpenFile, PatchDeps } from "./ports";
 
+/** Exclusive bound of the tmp nonce; its widest spelling (999_999_999) sets the first staging suffix's width. */
+const TMP_NONCE_MAX = 1_000_000_000;
+
 /** `<target>.<digits>` shares the shape of atomic.ts's `RESIDUE_SUFFIX`: crash residue is reclaimed by the next writeAtomic. */
 const tmpNameOf = (target: string): string =>
-  `${target}.${String(randomInt(100_000, 1_000_000_000))}`;
+  `${target}.${String(randomInt(100_000, TMP_NONCE_MAX))}`;
+
+/**
+ * The longest tail a `createNewFile` landing can append to a target's file
+ * name: `.<nonce>` staged here (widest `TMP_NONCE_MAX - 1`), which the port's
+ * writeFileAtomic then re-stages under `.<uint32 hash>` (widest `0xffffffff`
+ * in decimal). Callers bounded by NAME_MAX must reserve the whole tail —
+ * ".999999999.4294967295" — or an accepted name can still die `io_failure`
+ * mid-write.
+ */
+export const TMP_SUFFIX_MAX = `.${String(TMP_NONCE_MAX - 1)}.${String(0xffffffff)}`.length;
 
 const existsFailure = (path: string, cause: unknown): HrError =>
   new HrError("file_exists", `目标已存在：${path}`, { cause, paths: [path] });
