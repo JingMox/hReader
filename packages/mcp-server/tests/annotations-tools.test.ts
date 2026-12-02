@@ -9,6 +9,7 @@ import { join } from "node:path";
 
 import {
   buildOutline,
+  docRelocatorOf,
   nodePatchDeps,
   outlineBlocksOf,
   parseHtml,
@@ -247,6 +248,56 @@ describe("hr_list_annotations · single file", () => {
 
     const pending = payloadOf(await listOf({ filePath: "doc.html", status: "pending" }));
     expect(entriesOf(pending).map((entry) => entry["id"])).toEqual(["ann-01"]);
+  });
+
+  it("should report the relocator's own verdict — whitespace spellings of one quote both relocate (D93)", async () => {
+    // `hr_list_annotations` and HTTP `lost` share the single collapsed-domain
+    // matcher the relocator uses: the normalized and the raw-spaced spelling of
+    // "甲  乙" are the same quote, and the wire relocation is byte-identical to
+    // what `docRelocatorOf` computes on the same document.
+    const doc =
+      '<html><body><article data-hr-id="hr-a"><p data-hr-id="p-1">甲  乙</p>' +
+      '<script id="hr-meta" type="application/json">{"version":"1.0","annotations":[' +
+      '{"id":"ann-01","nodeId":"p-1","anchor":{"exact":"甲 乙","prefix":"","suffix":"","start":0},"note":"n","status":"pending","createdAt":"2026-11-12T14:30:00Z"}' +
+      "]}</script></article></body></html>";
+    await writeRaw("doc.html", doc);
+    await seedStore("doc.html", [
+      sidecarRecord({
+        id: "an-side",
+        nodeId: "p-1",
+        anchor: { exact: "甲  乙", prefix: "", suffix: "", start: 0 },
+      }),
+    ]);
+
+    const payload = payloadOf(await listOf({ filePath: "doc.html" }));
+    const byId = new Map(entriesOf(payload).map((entry) => [entry["id"], entry]));
+    const relocate = docRelocatorOf(doc);
+
+    for (const [id, source] of [
+      ["ann-01", "meta"],
+      ["an-side", "sidecar"],
+    ] as const) {
+      const entry = byId.get(id);
+      expect(entry?.["source"]).toBe(source);
+      const annotation = sidecarRecord({
+        id,
+        nodeId: "p-1",
+        anchor: {
+          exact: id === "ann-01" ? "甲 乙" : "甲  乙",
+          prefix: "",
+          suffix: "",
+          start: 0,
+        },
+      });
+      const expected = relocate(annotation);
+      expect(entry?.["relocation"]).toEqual(
+        expected.ok
+          ? { ok: true, start: expected.start, end: expected.end, via: expected.via }
+          : { ok: false, reason: expected.reason },
+      );
+      // And the verdict itself: both spellings land on the same raw span.
+      expect(entry?.["relocation"]).toEqual({ ok: true, start: 0, end: 4, via: "node" });
+    }
   });
 
   it("should report a corrupt store in diagnostics, not as a crash", async () => {
