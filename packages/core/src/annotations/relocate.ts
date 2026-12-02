@@ -11,13 +11,13 @@ import { classifyDocument } from "../model/classify";
 import type { DocumentModel } from "../model/constants";
 import { toDocumentModel } from "../model/derive";
 import {
-  matchAnchorInRegions,
-  matchAnchorInText,
+  matchAnchorInCollapsed,
   type AnchorFailure,
   type AnchorRegion,
   type AnchorResult,
 } from "./anchor";
 import { bodyMapOf, type BodyTextMap } from "./body-text";
+import { collapsedTextOf, type CollapsedText } from "./collapsed-text";
 import { elementsOf } from "./meta-insert";
 import type { SidecarAnnotation } from "./sidecar-model";
 
@@ -220,6 +220,8 @@ interface DocView {
   readonly elements: readonly HtmlElementNode[];
   readonly model: DocumentModel | undefined;
   readonly body: BodyTextMap;
+  /** `body.text` in the collapsed domain, built once: every relocation shares it. */
+  readonly collapsed: CollapsedText;
 }
 
 /** One fallback level: the body-text slices an `exact` occurrence must lie fully inside. */
@@ -278,10 +280,10 @@ const relocate = (view: DocView, annotation: SidecarAnnotation): RelocateResult 
   }
   if (levels.length === 0) return failed("orphaned", "none");
   for (const level of levels) {
-    const result = matchAnchorInRegions(view.body.text, annotation.anchor, level.regions);
+    const result = matchAnchorInCollapsed(view.collapsed, annotation.anchor, level.regions);
     if (result.ok) return { ok: true, start: result.start, end: result.end, via: level.via };
   }
-  return matched(matchAnchorInText(view.body.text, annotation.anchor), "body");
+  return matched(matchAnchorInCollapsed(view.collapsed, annotation.anchor), "body");
 };
 
 /**
@@ -290,13 +292,15 @@ const relocate = (view: DocView, annotation: SidecarAnnotation): RelocateResult 
  * then the selector path, then the body text. `body` is always implied by the parser;
  * an empty document's fallback text is the empty string.
  *
- * Text domain: matching reads `body.text` — the raw concatenation of text nodes
- * under `<body>` (no whitespace normalization, script/style/template/noscript
- * subtrees skipped). The old lost view (`lostOf` in server/annotation-replies.ts)
- * matches against the model's whitespace-normalized `node.text` instead: the same
- * `exact` can relocate here and read lost there (or the reverse) whenever the
- * recorded spacing differs from the source's. The divergence is documented, not
- * unified.
+ * Text domain (D93): matching runs in the whitespace-collapsed projection of
+ * `body.text` — the raw concatenation of text nodes under `<body>`
+ * (script/style/template/noscript subtrees skipped). The lost view
+ * (`lostOf` in server/annotation-replies.ts) runs the very same matcher over
+ * the model's `node.text`: one rule in both views — every run of the model's
+ * `\s` counts as a single space, everything else compares exactly — while the
+ * lost view keeps its per-block scope. Returned `start`/`end` keep indexing the
+ * RAW body text (the collapsed match is mapped back through the index map), so
+ * highlights and offsets are unchanged.
  */
 export const docRelocatorOf = (
   html: string,
@@ -315,11 +319,13 @@ export const docRelocatorOf = (
   // article must not add a region the node level can hit on.
   const article = managed ? all.find((element) => element.tag === ARTICLE_TAG) : undefined;
   const elements = article === undefined ? all : elementsOf(article);
+  const body = bodyMapOf(parsed);
   const view: DocView = {
     root: parsed.root,
     elements,
     model,
-    body: bodyMapOf(parsed),
+    body,
+    collapsed: collapsedTextOf(body.text),
   };
   return (annotation) => relocate(view, annotation);
 };
