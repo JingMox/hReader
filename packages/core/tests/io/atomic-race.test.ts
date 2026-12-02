@@ -1,5 +1,5 @@
 // This layer: the race window between writeAtomic's two parent re-checks and the
-// concurrent writeDocGrant table merge; the retarget is injected through the fake fs
+// concurrent patchDocGrant table merge; the retarget is injected through the fake fs
 // lstat hook, and lock exclusivity trusts only real fs open(wx).
 
 import { readFile, writeFile } from "node:fs/promises";
@@ -11,7 +11,7 @@ import { TMP_PREFIX, writeAtomic } from "../../src/io/atomic";
 import { encodeUtf8 } from "../../src/io/bytes";
 import { nodePatchDeps } from "../../src/io/node-fs";
 import { resolveTarget } from "../../src/io/paths";
-import { readDocGrant, writeDocGrant } from "../../src/io/permissions";
+import { patchDocGrant, readDocGrant } from "../../src/io/permissions";
 import {
   codeOfAsync,
   depsOf,
@@ -79,8 +79,8 @@ describe("writeAtomic · retargeting between the two parent re-checks", () => {
   });
 });
 
-describe("writeDocGrant · concurrent table merge", () => {
-  it("should keep both grants when two writeDocGrant calls race on the shared table", async () => {
+describe("patchDocGrant · concurrent table merge", () => {
+  it("should keep both grants when two patchDocGrant calls race on the shared table", async () => {
     await withWorkspace(async (dir) => {
       const workspace = await realDirOf(dir);
       // resolveTarget requires the target to exist: land two foreign documents first —
@@ -94,8 +94,14 @@ describe("writeDocGrant · concurrent table merge", () => {
       // trust.lock serializes read-modify-write: both grants must land, instead of the
       // later one overwriting the whole table back to {}.
       await Promise.all([
-        writeDocGrant({ target: targetA, grant: { scripts: true, network: false } }, nodePatchDeps),
-        writeDocGrant({ target: targetB, grant: { scripts: false, network: true } }, nodePatchDeps),
+        patchDocGrant(
+          { target: targetA, patch: { scripts: true, network: false }, bytes },
+          nodePatchDeps,
+        ),
+        patchDocGrant(
+          { target: targetB, patch: { scripts: false, network: true }, bytes },
+          nodePatchDeps,
+        ),
       ]);
 
       expect(await readDocGrant({ target: targetA, bytes }, nodePatchDeps)).toEqual({

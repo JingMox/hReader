@@ -1,7 +1,7 @@
 // This layer owns: the minimal fake `document` `dom.ts` needs — element lookup by selector, recording attrs/text/listeners.
 // Not good enough to act as a browser; good enough to assert "which API was called how many times" (the "write only changes" sequence assertions live in fake-host).
 
-import type { ElementLike, TargetLike } from "../../src/dom.ts";
+import type { DocEventLike, ElementLike, TargetLike } from "../../src/dom.ts";
 
 /** Parameter type deliberately written as `ElementLike` (matching the interface), so this type is structurally `ElementLike`. */
 export interface FakeElement {
@@ -56,6 +56,10 @@ export interface FakeDocument {
   createElement: (tag: string) => FakeElement;
   readonly listenersOf: (selector: string) => readonly string[];
   readonly fire: (selector: string, type: string, target: TargetLike) => void;
+  /** Document-level listener registry (`Host.onDocument` — e.g. `securitypolicyviolation`, which the browser dispatches at `#document`, not at the iframe). */
+  readonly addEventListener: (type: string, handler: (event: DocEventLike) => void) => void;
+  readonly removeEventListener: (type: string, handler: (event: DocEventLike) => void) => void;
+  readonly fireDocument: (type: string, event: DocEventLike) => void;
 }
 
 const handleOf = (element: FakeElement, withHandles: boolean): void => {
@@ -188,6 +192,7 @@ export const createFakeDocument = (): FakeDocument => {
   // hands focus back to body while the element still holds it. Removing an element is
   // `isConnected = false`, which turns its focus() back into a no-op.
   const scope: { active: FakeElement | null } = { active: null };
+  const docHandlers = new Map<string, (event: DocEventLike) => void>();
   const bind = (element: FakeElement): FakeElement => {
     element.isConnected = true;
     element.focus = () => {
@@ -221,6 +226,15 @@ export const createFakeDocument = (): FakeDocument => {
     listenersOf: (selector) => bySelector.get(selector)?.listeners ?? [],
     fire: (selector, type, target) => {
       bySelector.get(selector)?.fire(type, target);
+    },
+    addEventListener: (type, handler) => {
+      docHandlers.set(type, handler);
+    },
+    removeEventListener: (type) => {
+      docHandlers.delete(type);
+    },
+    fireDocument: (type, event) => {
+      docHandlers.get(type)?.(event);
     },
   };
   return doc;

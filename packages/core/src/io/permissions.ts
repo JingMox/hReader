@@ -178,28 +178,6 @@ export const readDocGrant = async (
   return { scripts: true, network: false };
 };
 
-/** Read-modify-write must run entirely inside the lock: merging outside the lock would lose grants just written by other documents (or another process). */
-export const writeDocGrant = async (
-  input: { readonly target: ResolvedTarget; readonly grant: DocGrant },
-  deps: PatchDeps,
-  options: PatchOptions = {},
-): Promise<void> => {
-  const path = trustPathOf(input.target.storeDir);
-  await runLocked({ lockPath: trustLockOf(input.target.storeDir) }, deps, options, async () => {
-    const table = await tableOf(deps, path);
-    table.grants[input.target.relative] = input.grant;
-    await mkdirOrFail(deps, input.target.storeDir);
-    await writeAtomic(
-      {
-        path,
-        workspace: input.target.workspace,
-        data: encodeUtf8(serializeTable(table)),
-      },
-      deps,
-    );
-  });
-};
-
 /**
  * Partial grant write where the merge base is read inside the lock: a caller
  * merging outside could only see a stale record once a parallel write —

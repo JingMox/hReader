@@ -4,7 +4,7 @@
 // does not land in the reader DOM, so block diff, annotations, and present mode naturally cannot
 // reach it.
 
-import type { Host } from "../dom.ts";
+import type { DocEventLike, Host } from "../dom.ts";
 import type { Schedule } from "../flash.ts";
 import { releaseFocusInside } from "../focus.ts";
 import { mountAnnotate, type AnnPanelIo, type AnnotateEnv, type AnnotateIo } from "./annotate.ts";
@@ -93,7 +93,7 @@ export interface ForeignDeps {
         readonly panel?: { readonly io: AnnPanelIo } | undefined;
       }
     | undefined;
-  /** The timer the annotate nav guard runs on; defaults to the real `setTimeout` (tests inject a manual clock). */
+  /** The timer the annotate nav guard and the veto re-mount window run on; defaults to the real `setTimeout` (tests inject a manual clock). */
   readonly schedule?: Schedule | undefined;
 }
 
@@ -120,6 +120,10 @@ const defaultSchedule: Schedule = (ms, run) => {
   };
 };
 
+/** The sliding window the veto-driven re-mount runs on; the 3rd veto inside it stops re-mounting (same shape as annotate's pull-back guard). */
+const VETO_WINDOW_MS = 10_000;
+const VETO_LIMIT = 3;
+
 export const mountForeign = (deps: ForeignDeps): ForeignHandle => {
   const { host, parent } = deps;
   // Uppercase selector names: the static wiring test only recognizes literals/ALL-CAPS constants; lowercase locals get flagged as "no write point".
@@ -144,6 +148,16 @@ export const mountForeign = (deps: ForeignDeps): ForeignHandle => {
   let pending = false;
   /** Any write that lands after destroy is discarded: the banner has been returned, resurrecting it would pollute the next document's shell. */
   let dead = false;
+  /** Live veto-driven re-mounts inside the sliding window; each expires VETO_WINDOW_MS after it lands (the same sliding-window count as annotate's pull-backs). */
+  let vetoPulls = 0;
+  /** The cancel handle of each live re-mount's expiry timer (indexes follow the veto order). */
+  const vetoCancels: (() => void)[] = [];
+  const resetVetoState = (): void => {
+    vetoPulls = 0;
+    for (const cancel of vetoCancels.splice(0)) cancel();
+  };
+  /** The one timer source the annotate pull-back guard and the veto re-mount window share. */
+  const schedule = deps.schedule ?? defaultSchedule;
 
   const srcOf = (tag: string | undefined): string => {
     // Prefer the server's `/f/` entry (no 302 hop); `/s/` stays the fallback
@@ -208,7 +222,7 @@ export const mountForeign = (deps: ForeignDeps): ForeignHandle => {
           clearError: () => {
             setError("");
           },
-          schedule: deps.schedule ?? defaultSchedule,
+          schedule,
           panel: deps.annotate.panel,
         });
   /** In annotate mode sandbox is always allow-scripts: syncInfo/applyPerms repaints must not write it back to the permission value. */
@@ -280,6 +294,8 @@ export const mountForeign = (deps: ForeignDeps): ForeignHandle => {
     // again. Skipped when the slot is already empty: a plain reload must not
     // add a gratuitous clear-write the write-counting pins would see.
     if (errorText !== "") setError("");
+    // A fresh document load also starts the veto re-mount window over — the next storm gets its full budget again.
+    resetVetoState();
     // In annotate mode doc.changed is not a src swap: the token is single-use, so re-mint and reload with the new frameUrl.
     if (annotate?.isActive() === true) {
       annotate.refresh();
@@ -319,6 +335,39 @@ export const mountForeign = (deps: ForeignDeps): ForeignHandle => {
       annotate.pullBack();
       return;
     }
+    frameNavigate(srcOf(undefined));
+  };
+
+  /**
+   * A cross-origin self-navigation never reaches the wire: the shell's `frame-src 'self'` CSP vetoes it
+   * pre-commit, Chrome reports the veto on the document as `securitypolicyviolation` (never on the iframe),
+   * and the frame lands on an error page. With network off that error page's own load drives the reset as
+   * usual, so here only the notice is written; with network on nothing else notices, so the veto also
+   * re-mounts the doc — bounded by the same 3-in-10-s sliding window as the annotate pull-back guard: a
+   * page that self-navigates on every load would otherwise drive an unbounded re-mount storm, so the
+   * third veto inside the window leaves the notice shown and the frame on its last state, and a
+   * reader-driven reload resets the count. While annotate mode is active it owns the error slot and the
+   * minted frame — defer; once it has left with the loop notice held, the same hold applies as in
+   * `onFrameLoad` — the notice is not overwritten. A form submission without `allow-forms` never reaches
+   * this path: the sandbox blocks it before CSP, so no violation event fires and the page stays alive —
+   * accepted. No dead check is needed here: destroy unbinds this listener first, so it cannot be
+   * dispatched after teardown.
+   */
+  const onFrameViolation = (event: DocEventLike): void => {
+    if (event.effectiveDirective !== "frame-src") return;
+    if (annotate?.isActive() === true) return;
+    host.attr(BANNER, "hidden", undefined);
+    if (errorText !== COPY.annotateLoopExit) setError(COPY.foreignNavBlocked);
+    if (perms?.network !== true) return;
+    vetoPulls += 1;
+    vetoCancels.push(
+      schedule(VETO_WINDOW_MS, () => {
+        vetoPulls -= 1;
+      }),
+    );
+    // The third veto inside the window no longer re-mounts: the notice stays shown and the frame stays
+    // on its last (error-page) state until the reader reloads.
+    if (vetoPulls >= VETO_LIMIT) return;
     frameNavigate(srcOf(undefined));
   };
 
@@ -449,6 +498,7 @@ export const mountForeign = (deps: ForeignDeps): ForeignHandle => {
   frameNavigate(srcOf(undefined));
   host.attr(FRAME, "hidden", undefined);
   const offLoad = host.on(FRAME, "load", onFrameLoad);
+  const offViolation = host.onDocument?.("securitypolicyviolation", onFrameViolation);
   const offAction = host.on(ACTION, "click", runAction);
   const offScripts = host.on(PERM_SCRIPTS, "click", onToggle("scripts"));
   const offNetwork = host.on(PERM_NETWORK, "click", onToggle("network"));
@@ -481,7 +531,9 @@ export const mountForeign = (deps: ForeignDeps): ForeignHandle => {
     destroy: () => {
       dead = true;
       annotate?.destroy();
+      resetVetoState();
       offLoad();
+      offViolation?.();
       offAction();
       offScripts();
       offNetwork();

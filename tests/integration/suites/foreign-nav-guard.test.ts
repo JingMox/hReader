@@ -2,9 +2,11 @@
 // out of the reader via meta refresh, target=_self links, and location=.
 // Facts established against real Chrome and pinned here one by one:
 //   - Cross-origin self-navigation never leaves: the reader shell's own
-//     `frame-src 'self'` CSP vetoes it pre-commit. The iframe lands on
-//     chrome-error (no load event, zero external hits) — existing defense,
-//     not part of this fix.
+//     `frame-src 'self'` CSP vetoes it pre-commit (zero external hits). Chrome
+//     reports the veto on the document as `securitypolicyviolation`, and the
+//     frame lands on a chrome-error page — which does emit `load`. With network
+//     off that load drives the reset; with network on the veto event itself
+//     shows the blocked notice and re-mounts the doc.
 //   - Same-origin self-navigation commits, but the opaque-origin initiator
 //     gets no session cookie (SameSite=Strict), so it lands on a 401 dead
 //     page. With network off, the app's load-credit gate resets src and
@@ -126,20 +128,35 @@ describe.skipIf(skip !== undefined)("foreign-nav-guard", () => {
    * init script: it runs before any page or iframe script on every new
    * document, so parse-time postMessages and early load events can never
    * outrun the listeners (a post-navigate eval can, under load).
+   * `__loads` counts only loads committed under a doc URL — the iframe's
+   * initial about:blank load (src still null) is skipped, so the doc mount
+   * is always load 1 and every doc-driven navigation adds exactly one.
    */
   const COLLECTOR_SOURCE = `(() => {
     window.__pp = [];
     window.__loads = 0;
+    window.__vetoes = 0;
+    window.__srcWrites = 0;
     window.addEventListener('message', (e) => {
       if (e.data === 'landed' || (typeof e.data === 'string' && e.data.startsWith('probe:'))) {
         window.__pp.push(e.data);
       }
     });
+    // The frame-src veto lands on the document (never on the iframe): count
+    // them here — each mounted copy of a self-navving doc produces exactly one.
+    document.addEventListener('securitypolicyviolation', (e) => {
+      if (e.effectiveDirective === 'frame-src') window.__vetoes += 1;
+    });
     const attach = () => {
       const f = document.querySelector('#hr-foreign-frame');
       if (f && !f.__hrLc) {
         f.__hrLc = true;
-        f.addEventListener('load', () => { window.__loads += 1; });
+        f.addEventListener('load', () => { if (f.getAttribute('src')) window.__loads += 1; });
+        // src writes = mounts: the app re-mounts by writing the src attribute,
+        // and a MutationObserver sees every write (same-value writes included).
+        new MutationObserver((muts) => {
+          for (const m of muts) if (m.attributeName === 'src') window.__srcWrites += 1;
+        }).observe(f, { attributes: true });
       }
     };
     new MutationObserver(attach).observe(document, { childList: true, subtree: true });
@@ -153,6 +170,18 @@ describe.skipIf(skip !== undefined)("foreign-nav-guard", () => {
 
   const loadCount = async (): Promise<number> => {
     const value = await page.eval(`typeof window.__loads === 'number' ? window.__loads : -1`);
+    return typeof value === "number" ? value : -1;
+  };
+
+  const vetoCount = async (): Promise<number> => {
+    const value = await page.eval(`typeof window.__vetoes === 'number' ? window.__vetoes : -1`);
+    return typeof value === "number" ? value : -1;
+  };
+
+  const srcWrites = async (): Promise<number> => {
+    const value = await page.eval(
+      `typeof window.__srcWrites === 'number' ? window.__srcWrites : -1`,
+    );
     return typeof value === "number" ? value : -1;
   };
 
@@ -203,6 +232,19 @@ describe.skipIf(skip !== undefined)("foreign-nav-guard", () => {
       "nav-loc-early.html",
       `<!DOCTYPE html><html><body><script>parent.postMessage('probe:ran','*'); location.href = '/s/nav-target.html'; parent.postMessage('probe:assigned','*');</script></body></html>`,
     );
+    // Cross-origin self-nav via location= with network granted: frame-src vetoes
+    // it pre-commit, and the shell must surface the blocked notice itself.
+    await writeDoc(
+      "nav-loc-xo.html",
+      `<!DOCTYPE html><html><body><script>addEventListener('load', () => setTimeout(() => { location.href = '{{EXT}}/loc-xo'; }, 50));</script></body></html>`,
+    );
+    // The storm doc: every mounted copy self-navigates cross-origin on load,
+    // so an unbounded veto-driven re-mount loops ~17 writes/s; the window must
+    // hold after the 3rd veto inside 10 s.
+    await writeDoc(
+      "nav-loop-xo.html",
+      `<!DOCTYPE html><html><body><script>addEventListener('load', () => { location.href = '{{EXT}}/loop-xo'; });</script></body></html>`,
+    );
     daemon = await startServe({ file: "nav-meta.html", workspace: home.ws, home: home.home });
     api = await connect(daemon.port, daemon.token);
     browser = await launchBrowser();
@@ -216,6 +258,8 @@ describe.skipIf(skip !== undefined)("foreign-nav-guard", () => {
     await grant("nav-self.html", { scripts: true });
     await grant("nav-loc.html", { scripts: true });
     await grant("nav-loc-early.html", { scripts: true });
+    await grant("nav-loc-xo.html", { scripts: true });
+    await grant("nav-loop-xo.html", { scripts: true });
   });
 
   afterAll(async () => {
@@ -271,8 +315,9 @@ describe.skipIf(skip !== undefined)("foreign-nav-guard", () => {
       `src must not be rewritten with network on, got ${src}`,
     );
     // The landing is a 401 dead page (opaque initiator, no session cookie):
-    // the beacon can never fire.
-    await new Promise((resolve) => setTimeout(resolve, 800));
+    // the beacon can never fire. Its load event already ran — a postMessage
+    // from a live landing would have been queued to the parent ahead of that
+    // same load, so by __loads >= 2 the beacon either arrived or never will.
     assertEq(
       (await msgs()).filter((m) => m === "landed").length,
       0,
@@ -284,8 +329,10 @@ describe.skipIf(skip !== undefined)("foreign-nav-guard", () => {
     const before = ext.hits.length;
     await page.navigate(urlOf("nav-meta-xo.html"));
     await waitFrame();
-    // Give refresh + the vetoed nav a window to fire; hits staying at 0 is the proof.
-    await new Promise((resolve) => setTimeout(resolve, 2500));
+    // The veto's observable arrival is the blocked notice itself (network
+    // off): once it shows, the attempted nav is over — hits staying at 0 is
+    // the proof the request never left.
+    await waitBlocked();
     assertEq(
       ext.hits.length - before,
       0,
@@ -293,10 +340,76 @@ describe.skipIf(skip !== undefined)("foreign-nav-guard", () => {
     );
   });
 
+  test("should flag the frame-src veto and stay responsive when the doc self-navigates cross-origin with network on", async () => {
+    await grant("nav-loc-xo.html", { network: true });
+    const before = ext.hits.length;
+    await page.navigate(urlOf("nav-loc-xo.html"));
+    await waitFrame();
+    await waitBlocked();
+    const src = await frameSrc();
+    assert(frameUrlRe("nav-loc-xo.html").test(src), `src=${src}`);
+    assertEq(
+      ext.hits.length - before,
+      0,
+      "a cross-origin self-nav reached the outside (shell frame-src should have vetoed)",
+    );
+    const live = await page.wait(
+      `document.querySelector('#hr-conn')?.getAttribute('data-conn') === 'live'`,
+      15_000,
+    );
+    assert(live === true, "the reader shell is unresponsive after the veto notice");
+  });
+
+  test("should bound the veto-driven re-mount loop and reset the window on a reader-driven reload", async () => {
+    await grant("nav-loop-xo.html", { network: true });
+    const before = ext.hits.length;
+    await page.navigate(urlOf("nav-loop-xo.html"));
+    await waitFrame();
+    // The storm is self-limiting: every mounted copy self-navs once, so the
+    // veto count tracks the mount count exactly — 3 vetoes inside the window
+    // hold the mount, and src writes stop at mount + 2 re-mounts.
+    const stormed = await page.wait(`window.__vetoes >= 3`, 20_000);
+    assert(stormed === true, `veto storm never ran (vetoes=${String(await vetoCount())})`);
+    await waitBlocked();
+    assertEq(await srcWrites(), 3, "the veto re-mount loop was not bounded");
+    const src = await frameSrc();
+    assert(frameUrlRe("nav-loop-xo.html").test(src), `src=${src}`);
+    assertEq(
+      ext.hits.length - before,
+      0,
+      "a cross-origin self-nav reached the outside (shell frame-src should have vetoed)",
+    );
+    // A fresh document load by the reader (doc.changed via the file watcher)
+    // resets the window: the storm runs its 3 vetoes once more — 4th src write
+    // is the refresh's tagged navigation — then holds again.
+    await writeDoc(
+      "nav-loop-xo.html",
+      `<!DOCTYPE html><html><body><em>again</em><script>addEventListener('load', () => { location.href = '{{EXT}}/loop-xo-again'; });</script></body></html>`,
+    );
+    const reset = await page.wait(`window.__vetoes >= 6`, 20_000);
+    assert(
+      reset === true,
+      `the re-mount window did not reset on a reader reload (vetoes=${String(await vetoCount())}, srcWrites=${String(await srcWrites())})`,
+    );
+    assertEq(await srcWrites(), 6, "the second storm was not bounded the same way");
+    const live = await page.wait(
+      `document.querySelector('#hr-conn')?.getAttribute('data-conn') === 'live'`,
+      15_000,
+    );
+    assert(live === true, "the reader shell is unresponsive after the re-mount hold");
+  });
+
   test("should never fire a same-origin meta refresh when scripts are off", async () => {
     await page.navigate(urlOf("nav-meta-so.html"));
     await waitFrame();
-    await new Promise((resolve) => setTimeout(resolve, 2500));
+    // The document's own load is the bound for "nothing happened": a meta
+    // refresh is a parse-time construct — under scripts-off Chrome never
+    // schedules it, so once the document loaded there is no pending trigger
+    // left. A refresh that did fire would already have produced a second
+    // load or a veto notice.
+    const loaded = await page.wait(`window.__loads >= 1`, 20_000);
+    assert(loaded === true, "the meta-refresh document never fired its load event");
+    assertEq(await loadCount(), 1, "a self-nav load fired under scripts-off");
     assertEq(
       (await msgs()).filter((m) => m === "landed").length,
       0,
@@ -309,7 +422,12 @@ describe.skipIf(skip !== undefined)("foreign-nav-guard", () => {
     await page.navigate(urlOf("nav-loc-early.html"));
     await waitFrame();
     await waitMsg("probe:assigned");
-    await new Promise((resolve) => setTimeout(resolve, 800));
+    // The superseding navigation's landing emits the (single) frame load —
+    // the observable bound for "the dead page committed". A postMessage from
+    // a live landing would be queued to the parent ahead of that same load,
+    // so once it fires the beacon either arrived or never will.
+    const landed = await page.wait(`window.__loads >= 1`, 20_000);
+    assert(landed === true, "the superseding landing never emitted a frame load");
     // Known gap: the commit that supersedes the initial load emits no second
     // load, so the credit gate counts it as ours. But the landing is a
     // credentialless 401 — the beacon cannot fire, and the shell-side src

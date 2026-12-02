@@ -42,6 +42,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - `hr pdf` / `hr png` no longer stall for the full render deadline when `HOME` points at an empty or unwritable directory: the spawned Chrome now receives the passwd home — an empty `HOME` left its network stack stuck before the first request could even reach the export gate.
+- **Plain-page cross-origin self-navigation now surfaces the blocked notice even with the network permission granted**: the shell's `frame-src 'self'` CSP already vetoed the navigation before any request left, but the reader only surfaced the "已阻止" notice on the network-off path — with network on the frame silently landed on an error page and looked dead. The reader now listens for the `securitypolicyviolation` event the veto dispatches on the document, shows the existing notice, and re-mounts the page at its frame URL.
 
 ### Security
 

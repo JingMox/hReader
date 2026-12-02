@@ -27,7 +27,6 @@ export {
   readDocGrant,
   readGlobalModes,
   settingsPathOf,
-  writeDocGrant,
   writeGlobalModes,
 } from "./permissions";
 export type {

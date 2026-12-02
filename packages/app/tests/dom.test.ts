@@ -230,6 +230,52 @@ describe("on/destroy · tocId pre-resolution", () => {
   });
 });
 
+describe("onDocument · document-level listeners", () => {
+  it("should register, fire and unbind a document-level handler", () => {
+    const doc = createFakeDocument();
+    const host = createDomHost(doc);
+    const seen: (string | undefined)[] = [];
+    const off = host.onDocument?.("securitypolicyviolation", (event) => {
+      seen.push(event.effectiveDirective);
+    });
+
+    doc.fireDocument("securitypolicyviolation", { effectiveDirective: "frame-src" });
+    off?.();
+    doc.fireDocument("securitypolicyviolation", { effectiveDirective: "frame-src" });
+
+    expect(seen).toEqual(["frame-src"]);
+  });
+
+  it("should unbind document-level handlers when the host is destroyed", () => {
+    const doc = createFakeDocument();
+    const host = createDomHost(doc);
+    const seen: (string | undefined)[] = [];
+    host.onDocument?.("securitypolicyviolation", (event) => {
+      seen.push(event.effectiveDirective);
+    });
+
+    host.destroy();
+    doc.fireDocument("securitypolicyviolation", { effectiveDirective: "frame-src" });
+
+    expect(seen).toEqual([]);
+  });
+
+  it("should return a no-op unbinder when the document cannot listen", () => {
+    const host = createDomHost({
+      body: { getAttribute: () => null },
+      querySelector: () => null,
+      createElement: () => fakeElement("div"),
+    });
+    const off = host.onDocument?.("securitypolicyviolation", noop);
+    expect(off).toBeTypeOf("function");
+    // Without add/removeEventListener the binding degrades silently; the returned unbinder must still run.
+    expect(() => {
+      off?.();
+      host.destroy();
+    }).not.toThrow();
+  });
+});
+
 describe("destroy · unbind all listeners at once", () => {
   it("should unbind everything on destroy", () => {
     const a = fakeElement("div");

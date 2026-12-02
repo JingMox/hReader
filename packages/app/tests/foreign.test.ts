@@ -3,6 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 
+import type { Schedule } from "../src/flash.ts";
 import {
   mountForeign,
   type DocGate,
@@ -880,6 +881,312 @@ describe("foreign · self-navigation interception", () => {
 
     expect(attrsOf(fake, FRAME, "src").at(-1)).toBe("about:blank");
     expect(lastText(fake, ERROR)).toBeUndefined();
+  });
+});
+
+describe("foreign · frame-src veto notice", () => {
+  const docSrc = "/s/%E5%A4%96%20%E6%96%87%E6%A1%A3.html";
+  const VIOLATION = "securitypolicyviolation";
+  const ANN_BTN = `${ROOT} #hr-annotate-btn`;
+
+  /** Minimal annotate deps (the same shape foreign-annotate.test.ts drives): enough for enter/exit, no panel. */
+  const annotateStub = (): NonNullable<ForeignDeps["annotate"]> => ({
+    io: {
+      mint: () => Promise.resolve("/f/cap/frame?at=t1"),
+      list: () => Promise.resolve([]),
+      add: () => Promise.resolve(),
+    },
+    env: {
+      onMessage: () => () => undefined,
+      frameWindow: () => ({}),
+      postToFrame: () => undefined,
+      frameRect: () => undefined,
+      viewport: () => ({ width: 1024, height: 768 }),
+    },
+  });
+
+  it("should flag the blocked notice and re-mount the doc when a frame-src veto arrives with network on", () => {
+    const fake = createFakeHost();
+    mountForeign(
+      depsOf(fake, {
+        info: { cls: "foreign", scripts: true, permissions: permsOf({ network: true }) },
+      }),
+    );
+
+    // The mount load cancels the mount credit; Chrome then reports the veto on the document.
+    fake.fire(FRAME, "load", {});
+    const unhidesBefore = attrsOf(fake, BANNER, "hidden").length;
+    fake.fireDocument(VIOLATION, { effectiveDirective: "frame-src" });
+
+    expect(lastText(fake, ERROR)).toBe(COPY.foreignNavBlocked);
+    // The veto must write a new unhide on the "hidden" attribute itself — a call under a different
+    // name would leave these counts unchanged (the write exists only if it is counted here).
+    expect(attrsOf(fake, BANNER, "hidden")).toHaveLength(unhidesBefore + 1);
+    expect(attrsOf(fake, BANNER, "hidden").at(-1)).toBe("<removed>");
+    // With network granted the load gate ignores the vetoed landing, so the veto path re-mounts the doc itself.
+    expect(attrsOf(fake, FRAME, "src")).toEqual([docSrc, docSrc]);
+  });
+
+  it("should flag the notice but leave the re-mount to the error-page load when network is off", () => {
+    const fake = createFakeHost();
+    mountForeign(depsOf(fake));
+
+    fake.fire(FRAME, "load", {});
+    fake.fireDocument(VIOLATION, { effectiveDirective: "frame-src" });
+
+    expect(lastText(fake, ERROR)).toBe(COPY.foreignNavBlocked);
+    // The veto itself must not re-mount: under network-off the error page's own load event is the reset trigger (one src write per cycle, not two).
+    expect(attrsOf(fake, FRAME, "src")).toEqual([docSrc]);
+
+    fake.fire(FRAME, "load", {});
+    expect(attrsOf(fake, FRAME, "src")).toEqual([docSrc, docSrc]);
+  });
+
+  it("should ignore security-policy violations of other directives", () => {
+    const fake = createFakeHost();
+    mountForeign(depsOf(fake));
+
+    fake.fireDocument(VIOLATION, { effectiveDirective: "img-src" });
+
+    expect(lastText(fake, ERROR)).toBeUndefined();
+    expect(attrsOf(fake, FRAME, "src")).toEqual([docSrc]);
+  });
+
+  it("should flag the notice without a reset when the doc has no permissions view", () => {
+    const fake = createFakeHost();
+    mountForeign(depsOf(fake, { info: { cls: "foreign", scripts: true } }));
+
+    fake.fireDocument(VIOLATION, { effectiveDirective: "frame-src" });
+
+    expect(lastText(fake, ERROR)).toBe(COPY.foreignNavBlocked);
+    expect(attrsOf(fake, FRAME, "src")).toEqual([docSrc]);
+  });
+
+  it("should still reset on a veto while annotate is mounted but inactive", () => {
+    const fake = createFakeHost();
+    mountForeign(
+      depsOf(fake, {
+        annotate: annotateStub(),
+        info: {
+          cls: "foreign",
+          scripts: true,
+          permissions: permsOf({ network: true }),
+          frameUrl: "/f/cap/doc.html",
+        },
+      }),
+    );
+
+    fake.fire(FRAME, "load", {});
+    fake.fireDocument(VIOLATION, { effectiveDirective: "frame-src" });
+
+    expect(lastText(fake, ERROR)).toBe(COPY.foreignNavBlocked);
+    expect(attrsOf(fake, FRAME, "src")).toEqual(["/f/cap/doc.html", "/f/cap/doc.html"]);
+  });
+
+  it("should leave the notice slot and the frame to annotate while annotate mode is active", async () => {
+    const fake = createFakeHost();
+    mountForeign(
+      depsOf(fake, {
+        annotate: annotateStub(),
+        info: {
+          cls: "foreign",
+          scripts: true,
+          permissions: permsOf({ network: true }),
+          frameUrl: "/f/cap/doc.html",
+        },
+      }),
+    );
+    fake.fire(ANN_BTN, "click", {});
+    await flush();
+
+    fake.fireDocument(VIOLATION, { effectiveDirective: "frame-src" });
+
+    // Annotate mode owns the error slot and the minted frame URL: entry already cleared the slot, and the veto path must not clobber either.
+    expect(lastText(fake, ERROR)).toBe("");
+    expect(attrsOf(fake, FRAME, "src").at(-1)).toBe("/f/cap/frame?at=t1");
+  });
+
+  it("should keep the held loop-exit notice when a frame-src veto lands after the pull-back exit", async () => {
+    const fake = createFakeHost();
+    mountForeign(
+      depsOf(fake, {
+        annotate: annotateStub(),
+        info: {
+          cls: "foreign",
+          scripts: true,
+          permissions: permsOf(),
+          frameUrl: "/f/cap/doc.html",
+        },
+      }),
+    );
+    fake.fire(ANN_BTN, "click", {});
+    await flush();
+
+    // Two credited loads (mount + mint navigation), then three page-initiated loads are pull-backs;
+    // the third exits annotate mode and holds the loop notice in the error slot.
+    for (let i = 0; i < 5; i += 1) fake.fire(FRAME, "load", {});
+    await flush();
+    expect(lastText(fake, ERROR)).toBe(COPY.annotateLoopExit);
+
+    fake.fireDocument(VIOLATION, { effectiveDirective: "frame-src" });
+
+    // The looping page keeps vetoing itself after the exit: the held notice must not be replaced.
+    expect(lastText(fake, ERROR)).toBe(COPY.annotateLoopExit);
+  });
+
+  it("should mount and tear down cleanly when the host cannot report document events", () => {
+    const fake = createFakeHost();
+    const handle = mountForeign(depsOf(fake, { host: { ...fake.host, onDocument: undefined } }));
+
+    handle.destroy();
+
+    expect(attrsOf(fake, FRAME, "src").at(-1)).toBe("about:blank");
+  });
+
+  it("should unbind the document listener on destroy", () => {
+    const fake = createFakeHost();
+    const handle = mountForeign(depsOf(fake));
+
+    handle.destroy();
+
+    expect(fake.listeners()).toEqual([]);
+    fake.fireDocument(VIOLATION, { effectiveDirective: "frame-src" });
+    expect(lastText(fake, ERROR)).toBeUndefined();
+  });
+});
+
+describe("foreign · frame-src veto re-mount window", () => {
+  const docSrc = "/s/%E5%A4%96%20%E6%96%87%E6%A1%A3.html";
+  const VIOLATION = "securitypolicyviolation";
+
+  interface ManualClock {
+    readonly schedule: Schedule;
+    /** Move the clock forward, firing every timer due at or before the new time, in due order. */
+    readonly advance: (ms: number) => void;
+    /** Expiry callbacks that actually ran (a cancelled timer never does — the destroy pin reads this). */
+    readonly ran: () => number;
+  }
+
+  const clockOf = (): ManualClock => {
+    const timers: { at: number; run: () => void; dead: boolean }[] = [];
+    let now = 0;
+    let ran = 0;
+    return {
+      schedule: (ms, run) => {
+        const timer = { at: now + ms, run, dead: false };
+        timers.push(timer);
+        return () => {
+          timer.dead = true;
+        };
+      },
+      advance: (ms) => {
+        now += ms;
+        for (;;) {
+          const due = timers
+            .filter((timer) => !timer.dead && timer.at <= now)
+            .sort((a, b) => a.at - b.at)[0];
+          if (due === undefined) return;
+          due.dead = true;
+          ran += 1;
+          due.run();
+        }
+      },
+      ran: () => ran,
+    };
+  };
+
+  /** Network-on rig: every veto wants a re-mount; the mount load cancels the mount credit first. */
+  const rigOf = (): {
+    fake: FakeHost;
+    clock: ManualClock;
+    handle: ReturnType<typeof mountForeign>;
+  } => {
+    const fake = createFakeHost();
+    const clock = clockOf();
+    const handle = mountForeign(
+      depsOf(fake, {
+        schedule: clock.schedule,
+        info: { cls: "foreign", scripts: true, permissions: permsOf({ network: true }) },
+      }),
+    );
+    fake.fire(FRAME, "load", {}); // the mount navigation commits (credit spent)
+    return { fake, clock, handle };
+  };
+
+  const veto = (fake: FakeHost): void => {
+    fake.fireDocument(VIOLATION, { effectiveDirective: "frame-src" });
+  };
+
+  const srcWrites = (fake: FakeHost): number => attrsOf(fake, FRAME, "src").length;
+
+  it("should re-mount on the first two vetoes inside the window but hold the third", () => {
+    const { fake } = rigOf();
+
+    veto(fake); // veto 1 → re-mount
+    veto(fake); // veto 2 → re-mount
+    expect(srcWrites(fake)).toBe(3); // mount + 2 re-mounts
+    veto(fake); // veto 3 inside the window → held: no re-mount
+    expect(srcWrites(fake)).toBe(3);
+    veto(fake); // the hold keeps holding while vetoes continue inside the window
+    expect(srcWrites(fake)).toBe(3);
+    // The blocked notice is still written on every veto — only the re-mount is bounded.
+    expect(lastText(fake, ERROR)).toBe(COPY.foreignNavBlocked);
+    expect(attrsOf(fake, FRAME, "src").at(-1)).toBe(docSrc);
+  });
+
+  it("should re-mount when the third veto lands exactly 10 000 ms after the first", () => {
+    const { fake, clock } = rigOf();
+
+    veto(fake); // veto 1 at t=0
+    clock.advance(5_000);
+    veto(fake); // veto 2 at t=5 000
+    clock.advance(5_000); // t=10 000: veto 1's window expired a tick ago
+    veto(fake); // veto 3 at t=10 000 → 2 live vetoes → still re-mounts
+    expect(srcWrites(fake)).toBe(4);
+  });
+
+  it("should hold the third veto that lands 9 999 ms after the first", () => {
+    const { fake, clock } = rigOf();
+
+    veto(fake); // veto 1 at t=0
+    clock.advance(5_000);
+    veto(fake); // veto 2 at t=5 000
+    clock.advance(4_999); // t=9 999: veto 1 still inside the window
+    veto(fake); // veto 3 at t=9 999 → 3 live vetoes → held
+    expect(srcWrites(fake)).toBe(3);
+    expect(lastText(fake, ERROR)).toBe(COPY.foreignNavBlocked);
+  });
+
+  it("should reset the re-mount counter on a reader-driven frame reload", () => {
+    const { fake, handle } = rigOf();
+
+    veto(fake);
+    veto(fake);
+    veto(fake); // held: src writes stop at 3
+    expect(srcWrites(fake)).toBe(3);
+
+    handle.refresh(); // a fresh document load resets the window
+    expect(srcWrites(fake)).toBe(4); // the refresh's own tagged navigation
+    fake.fire(FRAME, "load", {}); // the refresh commits (credit spent)
+
+    veto(fake); // the count starts at zero: two re-mounts fit the window again
+    veto(fake);
+    expect(srcWrites(fake)).toBe(6);
+    expect(attrsOf(fake, FRAME, "src").at(-1)).toBe(docSrc);
+    veto(fake); // and the third inside the new window holds again
+    expect(srcWrites(fake)).toBe(6);
+  });
+
+  it("should cancel pending veto expiries on destroy", () => {
+    const { fake, clock, handle } = rigOf();
+
+    veto(fake);
+    veto(fake); // two expiry timers armed
+    handle.destroy();
+    clock.advance(60_000);
+
+    // A leaked expiry would fire on the advance; cancellation means zero runs.
+    expect(clock.ran()).toBe(0);
   });
 });
 

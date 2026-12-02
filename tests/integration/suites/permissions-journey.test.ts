@@ -292,9 +292,16 @@ describe.skipIf(skip !== undefined)("permissions-journey", () => {
     );
     assert(loaded === true, "the sneaky iframe did not appear under the scripts-off tier");
 
-    // Window of silence: no sneaky:* vector (inline/onerror/src/eval/
-    // javascript:) may arrive.
-    await new Promise((resolve) => setTimeout(resolve, 1600));
+    // Bound for the silence proof: the frame document reaching readyState
+    // complete means it parsed and its load event fired — every sneaky:*
+    // vector (parse-time scripts, the failing <img> onerror, the injected
+    // .click()) resolves by then, and a postMessage would be queued to the
+    // parent ahead of that same load. Polled inside the frame via CDP, so
+    // the opaque origin and this collector's install race cannot hide it;
+    // the wait also covers the frame's own commit — on a loaded box the /f/
+    // navigation lands after the parent-side mount wait above.
+    const docLoaded = await page.frameWait("/f/", `document.readyState === 'complete'`, 20_000);
+    assert(docLoaded === true, "the sneaky document never reached readyState complete");
     const leaks = (await msgs()).filter((m) => m.startsWith("sneaky:"));
     assertEq(leaks.length, 0, `script vectors still escaped under scripts-off: ${leaks.join(",")}`);
   });
