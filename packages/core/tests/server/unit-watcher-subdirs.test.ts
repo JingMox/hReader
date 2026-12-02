@@ -2,7 +2,15 @@
 // source, subdirectory event names joined under the watched dir, the isLibraryPath
 // noise policy, and burst handling. Injected sources + fake timers keep it deterministic.
 
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, win32 } from "node:path";
 
@@ -566,6 +574,39 @@ describe("runtime · mount blind-window reconcile", () => {
     }
   });
 
+  it("should publish a leaf written into an attached directory during the mount blind window", async () => {
+    const workspace = tmp("hr-blindleaf-ws-");
+    writeFileSync(join(workspace, "doc.html"), DOC, "utf8");
+    // Pre-existing content kept deliberately old-stamped: a leaf whose mtime
+    // precedes the mount start must stay silent — only the window write counts.
+    const old = join(workspace, "old.html");
+    writeFileSync(old, DOC, "utf8");
+    utimesSync(old, 0, 0);
+    const { mounts, readyFns, added } = blindSource();
+    const { runtime, hub, ring, tap } = runtimeOf(workspace, mounts);
+    try {
+      const root = await rootMountDir(mounts);
+      // The leaf lands while the source's initial scan is in flight: it is
+      // recorded as pre-existing and its event never arrives — but its mtime
+      // sits at/after the mount start, so the ready reconcile must report it.
+      writeFileSync(join(workspace, "fresh.html"), DOC, "utf8");
+      expect(readyFns.get(root)).not.toHaveLength(0);
+      fireReady(readyFns, root);
+      await tap.next(libraryFrame("fresh.html"));
+      // The workspace root stayed attached throughout: no attach bookkeeping.
+      expect(added).toEqual([]);
+      // A real event after the publishes proves the reconcile has emitted
+      // everything it will — old.html must not have been re-announced ahead of it.
+      for (const mount of mounts.mounts) mount.emit("add", "marker.html");
+      await tap.next(libraryFrame("marker.html"));
+      const paths = ring.since(0).events.map((event) => JSON.stringify(event.payload));
+      expect(paths.some((path) => path.includes("old.html"))).toBe(false);
+    } finally {
+      runtime.close();
+      hub.close();
+    }
+  });
+
   it("should not attach or publish ignored directories the walk finds missed", async () => {
     const workspace = tmp("hr-blind-ignored-ws-");
     writeFileSync(join(workspace, "doc.html"), DOC, "utf8");
@@ -682,12 +723,24 @@ describe("createWatcher · ready reconcile edges", () => {
   };
 
   const entriesOf =
-    (tree: Readonly<Record<string, readonly { name: string; dir: boolean }[]>>) =>
-    (dir: string): Promise<readonly { name: string; isDirectory: () => boolean }[]> => {
+    (
+      tree: Readonly<
+        Record<string, readonly { name: string; dir: boolean; mtimeMs?: number }[]>
+      >,
+    ) =>
+    (
+      dir: string,
+    ): Promise<
+      readonly { name: string; mtimeMs?: number; isDirectory: () => boolean }[]
+    > => {
       const entries = tree[dir];
       if (entries === undefined) return Promise.reject(new Error("ENOENT"));
       return Promise.resolve(
-        entries.map((entry) => ({ name: entry.name, isDirectory: () => entry.dir })),
+        entries.map((entry) => ({
+          name: entry.name,
+          ...(entry.mtimeMs === undefined ? {} : { mtimeMs: entry.mtimeMs }),
+          isDirectory: () => entry.dir,
+        })),
       );
     };
 
@@ -729,6 +782,42 @@ describe("createWatcher · ready reconcile edges", () => {
         vi.advanceTimersByTime(DEBOUNCE_MS * 2);
         expect(added).toEqual(["/tmp/dir/sub"]);
         expect(changes).toEqual([join("/tmp/dir", "sub", "x.html")]);
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should report a leaf stamped inside the mount window while its directory stayed attached", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, added, fire } = readySource();
+      const changes: string[] = [];
+      const watcher = createWatcher(
+        {
+          onFileChange: (path) => changes.push(path),
+          listDir: entriesOf({
+            "/tmp/dir": [
+              // Stamped after any mount start: the scan recorded it as
+              // pre-existing, so no event can ever arrive for it.
+              { name: "fresh.html", dir: false, mtimeMs: Number.MAX_SAFE_INTEGER },
+              { name: "old.html", dir: false, mtimeMs: 0 },
+            ],
+          }),
+        },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        fire();
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        // No directory was missed — the whole publish is the file-level verdict:
+        // fresh.html lands exactly once and the pre-existing leaf keeps silent.
+        expect(added).toEqual([]);
+        expect(changes).toEqual([join("/tmp/dir", "fresh.html")]);
       } finally {
         watcher.close();
       }
