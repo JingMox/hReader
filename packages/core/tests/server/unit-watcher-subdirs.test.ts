@@ -1539,6 +1539,43 @@ describe("createWatcher · ready reconcile edges", () => {
     }
   });
 
+  it("should not replay tmp-named leaves inside a missed directory", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, added, fire } = readySource();
+      const changes: string[] = [];
+      const watcher = createWatcher(
+        {
+          onFileChange: (path) => changes.push(path),
+          listDir: entriesOf({
+            "/tmp/dir": [{ name: "sub", dir: true }],
+            "/tmp/dir/sub": [
+              { name: "keep.html", dir: false },
+              { name: ".hr-tmp.1.abc.keep.html", dir: false },
+              { name: "doc.html.1234567", dir: false },
+              { name: "draft.html~", dir: false },
+            ],
+          }),
+        },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        fire();
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        // The emit path runs the leaf rule through ignoredPath: tmp residue inside
+        // a missed dir must not be announced — chokidar itself would never deliver it.
+        expect(added).toEqual(["/tmp/dir/sub"]);
+        expect(changes).toEqual([join("/tmp/dir", "sub", "keep.html")]);
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("should leave a mount alone when the source cannot report its watched dirs", async () => {
     vi.useFakeTimers();
     try {
