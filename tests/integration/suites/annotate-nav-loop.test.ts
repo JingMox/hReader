@@ -311,7 +311,8 @@ describe.skipIf(skip !== undefined)("annotate-nav-loop", () => {
     const sidecarsBefore = sidecars();
     const sibNavs = page.countRequests(SIBLING);
     await openDoc(ESCAPE);
-    // Normal view is scriptless (sandbox=""): exactly one inert commit.
+    // Normal view runs the granted scripts too, so the sibling commit already
+    // happens here; wait until that view has settled before entering annotate.
     await waitNormalViewSettled();
     const loadsBefore = await frameLoads();
     const sibBefore = sibNavs();
@@ -350,6 +351,7 @@ describe.skipIf(skip !== undefined)("annotate-nav-loop", () => {
     }
     await waitFrameLoads(loadsBefore + 1);
     await assertAnnotating();
+    assertEq(await mints(), 1, "the released load must not trigger a pull-back re-mint");
   });
 
   test("should stay in annotate mode on a large slow-parsing page", async () => {
