@@ -14,6 +14,7 @@ import {
   type WriteCaptureInput,
 } from "../../src/capture/contracts";
 import { isCaptureDirSegment } from "../../src/capture/dir-segment";
+import { HrError } from "../../src/hr-error";
 import { encodeUtf8 } from "../../src/io/bytes";
 import { writeCapture } from "../../src/capture/write";
 import { isInside } from "../../src/io/paths";
@@ -395,8 +396,6 @@ describe("writeCapture · hostile asset paths", () => {
     "pct-dotdot-slash",
     "pct-slash",
     "mixed-encoding",
-    "long-name-300",
-    "long-path-joined",
     "leading-space",
     "dotfile",
     "hreader-meta",
@@ -409,7 +408,6 @@ describe("writeCapture · hostile asset paths", () => {
     "bom-prefix",
     "double-space",
     "cjk-leading-space",
-    "astral-64-256b",
   ]);
 
   it.each(HOSTILE_PATHS)(
@@ -435,7 +433,7 @@ describe("writeCapture · hostile asset paths", () => {
   // spaces and dots before the first `.`), the seven illegal characters, the
   // C0 controls and DEL, and a trailing `.`/` ` — ANDed with the POSIX gates
   // the writer already had (no NUL/backslash/leading `/`, no empty/`.`/`..`
-  // segment, the byte cap).
+  // segment, the path byte cap, the per-segment byte cap under NAME_MAX).
   const JUDGE_RESERVED = new Set([
     "con",
     "prn",
@@ -477,6 +475,7 @@ describe("writeCapture · hostile asset paths", () => {
     if (encodeUtf8(path).length > CAPTURE_LIMITS.assetPathBytes) return false;
     for (const segment of path.split("/")) {
       if (segment === "" || segment === "." || segment === "..") return false;
+      if (encodeUtf8(segment).length > CAPTURE_LIMITS.assetSegmentBytes) return false;
       if (JUDGE_ILLEGAL.test(segment)) return false;
       const stemEnd = segment.indexOf(".");
       const stem = (stemEnd === -1 ? segment : segment.slice(0, stemEnd)).replace(/[. ]+$/u, "");
@@ -563,10 +562,187 @@ describe("writeCapture · hostile asset paths", () => {
 
   it("should accept an asset path at exactly the 512-byte cap", async () => {
     const rig = rigOf();
-    const name = "n".repeat(CAPTURE_LIMITS.assetPathBytes - "a/".length);
-    const result = await run(rig, { assets: [assetOf(`a/${name}`)] });
-    expect(rig.fake.state.files.has(`${WS}/docs/my-page/assets/a/${name}`)).toBe(true);
+    // Short segments only: the total-path cap is the one under test — a single
+    // 510-byte segment would trip the per-segment cap instead.
+    const path = `${"a/".repeat(CAPTURE_LIMITS.assetPathBytes / 2 - 1)}fg`;
+    expect(encodeUtf8(path).length).toBe(CAPTURE_LIMITS.assetPathBytes);
+    const result = await run(rig, { assets: [assetOf(path)] });
+    expect(rig.fake.state.files.has(join(WS, "docs/my-page/assets", path))).toBe(true);
     expect(result.path).toBe("docs/my-page/index.html");
+  });
+});
+
+describe("writeCapture · asset segment byte cap", () => {
+  const cap = CAPTURE_LIMITS.assetSegmentBytes;
+
+  it("should land a leaf segment at exactly the byte cap", async () => {
+    const rig = rigOf();
+    const leaf = "n".repeat(cap);
+    const result = await run(rig, { assets: [assetOf(`sub/${leaf}`)] });
+    expect(result.path).toBe("docs/my-page/index.html");
+    expect(rig.fake.state.files.has(`${WS}/docs/my-page/assets/sub/${leaf}`)).toBe(true);
+  });
+
+  it("should refuse a leaf segment one byte over the cap and write nothing", async () => {
+    const rig = rigOf();
+    const before = pathsOf(rig.fake);
+    const leaf = "n".repeat(cap + 1);
+    expect(await codeOfAsync(() => run(rig, { assets: [assetOf(leaf)] }))).toBe("invalid_input");
+    expect(leftoversOf(rig.fake, before)).toEqual([]);
+  });
+
+  it("should refuse an over-cap segment used as a directory component", async () => {
+    const rig = rigOf();
+    const before = pathsOf(rig.fake);
+    const dir = "d".repeat(cap + 1);
+    expect(await codeOfAsync(() => run(rig, { assets: [assetOf(`${dir}/f.png`)] }))).toBe(
+      "invalid_input",
+    );
+    expect(leftoversOf(rig.fake, before)).toEqual([]);
+  });
+
+  it("should judge a multi-byte segment by UTF-8 bytes, not code points", async () => {
+    const rig = rigOf();
+    // The CJK char costs 3 UTF-8 bytes: cap-3 ASCII + it lands at the cap
+    // exactly while cap-2 + it — still under the cap in code points — crosses
+    // the cap in bytes.
+    const fitting = `${"n".repeat(cap - 3)}中`;
+    await run(rig, { assets: [assetOf(`a/${fitting}`)] });
+    expect(rig.fake.state.files.has(`${WS}/docs/my-page/assets/a/${fitting}`)).toBe(true);
+    const over = `${"n".repeat(cap - 2)}中`;
+    const before = pathsOf(rig.fake);
+    expect(await codeOfAsync(() => run(rig, { assets: [assetOf(`b/${over}`)] }))).toBe(
+      "invalid_input",
+    );
+    expect(leftoversOf(rig.fake, before)).toEqual([]);
+  });
+
+  it("should refuse an astral segment whose UTF-8 form straddles the cap", async () => {
+    const rig = rigOf();
+    // The astral char costs 4 UTF-8 bytes: cap-3 ASCII + it = cap+1 on disk.
+    const over = `${"n".repeat(cap - 3)}𠀋`;
+    const before = pathsOf(rig.fake);
+    expect(await codeOfAsync(() => run(rig, { assets: [assetOf(over)] }))).toBe("invalid_input");
+    expect(leftoversOf(rig.fake, before)).toEqual([]);
+    const fitting = `${"n".repeat(cap - 4)}𠀋`;
+    await run(rig, { assets: [assetOf(fitting)] });
+    expect(rig.fake.state.files.has(`${WS}/docs/my-page/assets/${fitting}`)).toBe(true);
+  });
+
+  it("should keep the refusal message identical for an over-cap segment", async () => {
+    const rig = rigOf();
+    const over = "n".repeat(cap + 1);
+    let error: unknown;
+    try {
+      await run(rig, { assets: [assetOf(over)] });
+    } catch (caught: unknown) {
+      error = caught;
+    }
+    expect(error).toBeInstanceOf(Error);
+    const message = (error as Error).message;
+    expect(message).toContain("资源路径不合法");
+    expect(message).toContain(String(CAPTURE_LIMITS.assetPathBytes));
+  });
+
+  it("should make the fake fs refuse minting over-NAME_MAX names like the real kernel", async () => {
+    const rig = rigOf();
+    const long = "x".repeat(300);
+    rig.fake.state.dirs.add(`${WS}/ok.d`);
+    rig.fake.state.files.set(`${WS}/ok`, bytesOf("x"));
+    const link = rig.fake.port.link;
+    if (link === undefined) throw new Error("the fake fs always provides link");
+    for (const call of [
+      () => rig.fake.port.mkdir(`${WS}/${long}`),
+      () => rig.fake.port.mkdir(`${WS}/ok.d/${long}`),
+      () => rig.fake.port.writeFile(`${WS}/${long}`, bytesOf("x")),
+      () => rig.fake.port.writeFileAtomic(`${WS}/${long}`, bytesOf("x")),
+      () => rig.fake.port.open(`${WS}/${long}`),
+      () => link(`${WS}/ok`, `${WS}/${long}`),
+      () => rig.fake.port.rename(`${WS}/ok`, `${WS}/${long}`),
+    ]) {
+      expect(await codeOfAsync(call)).toBe("ENAMETOOLONG");
+    }
+    // A middle component over the cap refuses too — the kernel checks each.
+    expect(await codeOfAsync(() => rig.fake.port.mkdir(`${WS}/${long}/x`))).toBe("ENAMETOOLONG");
+    // Boundary: a 255-byte component is exactly NAME_MAX and lands.
+    const edge = "e".repeat(255);
+    await rig.fake.port.writeFile(`${WS}/${edge}`, bytesOf("x"));
+    expect(rig.fake.state.files.has(`${WS}/${edge}`)).toBe(true);
+  });
+
+  it("should let lookup and removal ops serve over-long names the model already holds", async () => {
+    const rig = rigOf();
+    // A foreign fs can store a name this kernel could never mint (NTFS's 255
+    // UTF-16 units can exceed 255 UTF-8 bytes): seeded state stands in for it,
+    // and tools listing the workspace must still see such entries.
+    const long = "x".repeat(300);
+    rig.fake.state.dirs.add(`${WS}/${long}`);
+    rig.fake.state.dirs.add(`${WS}/${long}/in`);
+    rig.fake.state.files.set(`${WS}/${long}/f`, bytesOf("x"));
+    const stat = await rig.fake.port.lstat(`${WS}/${long}`);
+    expect(stat.isFile()).toBe(false);
+    expect(stat.isSymbolicLink()).toBe(false);
+    expect([...(await rig.fake.port.readdir(`${WS}/${long}`))].sort()).toEqual(["f", "in"]);
+    expect(await rig.fake.port.realpath(`${WS}/${long}`)).toBe(`${WS}/${long}`);
+    expect(new TextDecoder().decode(await rig.fake.port.readFile(`${WS}/${long}/f`))).toBe("x");
+    await rig.fake.port.unlink(`${WS}/${long}/f`);
+    await rig.fake.port.rmdir(`${WS}/${long}/in`);
+    await rig.fake.port.rmdir(`${WS}/${long}`);
+    expect(rig.fake.state.dirs.has(`${WS}/${long}`)).toBe(false);
+  });
+});
+
+describe("writeCapture · refusal boundary metadata", () => {
+  const refusalOf = async (call: () => Promise<unknown>): Promise<HrError> => {
+    try {
+      await call();
+    } catch (error: unknown) {
+      expect(error).toBeInstanceOf(HrError);
+      return error as HrError;
+    }
+    throw new Error("expected writeCapture to refuse");
+  };
+
+  it("should attach the refused asset path to every invalid_input refusal", async () => {
+    const rig = rigOf();
+    const dup = await refusalOf(() => run(rig, { assets: [assetOf("a.png"), assetOf("a.png")] }));
+    expect(dup.code).toBe("invalid_input");
+    expect(dup.paths).toEqual([{ resolved: "a.png", embedded: '"a.png"' }]);
+    const over = "n".repeat(CAPTURE_LIMITS.assetSegmentBytes + 1);
+    const tooLong = await refusalOf(() => run(rig, { assets: [assetOf(over)] }));
+    expect(tooLong.code).toBe("invalid_input");
+    // The boundary echoes at most 80 code points — `embedded` is the cut form.
+    expect(tooLong.paths).toEqual([
+      { resolved: over, embedded: JSON.stringify(`${"n".repeat(80)}…`) },
+    ]);
+  });
+
+  it("should attach the refused dir or root to dir and root refusals", async () => {
+    const rig = rigOf();
+    const badDir = await refusalOf(() => run(rig, { dir: "a.b" }));
+    expect(badDir.code).toBe("invalid_input");
+    expect(badDir.paths).toEqual([{ resolved: "a.b", embedded: '"a.b"' }]);
+    const relative = await refusalOf(() => run(rig, { workspaceRoot: "rel" }));
+    expect(relative.code).toBe("invalid_input");
+    expect(relative.paths).toEqual([{ resolved: "rel", embedded: '"rel"' }]);
+    const linked = rigOf();
+    linked.fake.state.links.set(WS, "/elsewhere");
+    const notDir = await refusalOf(() => run(linked, {}));
+    expect(notDir.code).toBe("not_a_file");
+    expect(notDir.paths).toEqual([{ resolved: WS }]);
+  });
+
+  it("should attach the typed dir to outside-workspace refusals", async () => {
+    const rig = rigOf();
+    rig.fake.state.dirs.add("/outside");
+    rig.fake.state.dirs.add(`${WS}/.hreader`);
+    rig.fake.state.links.set(`${WS}/escape`, "/outside");
+    rig.fake.state.links.set(`${WS}/sneak`, `${WS}/.hreader`);
+    for (const dir of ["escape", "sneak"]) {
+      const err = await refusalOf(() => run(rig, { dir }));
+      expect(err.code).toBe("path_outside_workspace");
+      expect(err.paths).toEqual([{ resolved: dir, embedded: JSON.stringify(dir) }]);
+    }
   });
 });
 

@@ -17,7 +17,12 @@ import {
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { nodePatchDeps, sanitizeCaptureHtml, writeCapture } from "../../packages/core/src/index.ts";
+import {
+  CAPTURE_LIMITS,
+  nodePatchDeps,
+  sanitizeCaptureHtml,
+  writeCapture,
+} from "../../packages/core/src/index.ts";
 import type { HtmlElementNode, HtmlNode } from "../../packages/core/src/html/constants.ts";
 import { parseHtml } from "../../packages/core/src/html/parse.ts";
 import { codeOfAsync, realDirOf, withWorkspace } from "../../packages/core/tests/io/harness.ts";
@@ -520,6 +525,48 @@ describe("writeCapture · real filesystem", () => {
       );
       expect(saved.path).toBe("con-page/index.html");
       expect(existsSync(join(workspace, saved.path))).toBe(true);
+    });
+  });
+
+  it("should land an asset leaf at the segment byte cap and refuse one byte over on a real fs", async () => {
+    await withWorkspace(async (raw) => {
+      const workspace = await realDirOf(raw);
+      // The cap reserves the whole staging tail createNewFile can append
+      // (`<name>.<nonce>` plus writeFileAtomic's own `.<hash>`), so the max
+      // accepted name provably lands instead of dying ENAMETOOLONG mid-write.
+      const leaf = "n".repeat(CAPTURE_LIMITS.assetSegmentBytes);
+      const result = await writeCapture(
+        {
+          workspaceRoot: workspace,
+          dir: "",
+          title: "T",
+          html: "<p>x</p>",
+          assets: [{ path: `sub/${leaf}`, mime: "image/png", bytes: new Uint8Array([1]) }],
+        },
+        nodePatchDeps,
+      );
+      expect(result.path).toBe("t/index.html");
+      const leafDir = join(workspace, "t", "assets", "sub");
+      expect(readdirSync(leafDir)).toEqual([leaf]);
+      expect(readFileSync(join(leafDir, leaf))).toEqual(Buffer.from([1]));
+
+      const over = "n".repeat(CAPTURE_LIMITS.assetSegmentBytes + 1);
+      const code = await codeOfAsync(() =>
+        writeCapture(
+          {
+            workspaceRoot: workspace,
+            dir: "",
+            title: "U",
+            html: "<p>x</p>",
+            assets: [{ path: over, mime: "image/png", bytes: new Uint8Array([1]) }],
+          },
+          nodePatchDeps,
+        ),
+      );
+      expect(code).toBe("invalid_input");
+      // The refused capture minted nothing — only the landed `t` and the store
+      // dir holding the lock remain.
+      expect(readdirSync(workspace).sort()).toEqual([".hreader", "t"].sort());
     });
   });
 
