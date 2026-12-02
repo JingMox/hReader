@@ -44,9 +44,10 @@ const storeFrames = (sse: SseLike, type: string, docId: string): readonly SseFra
 /**
  * `act` may be re-run inside a bounded window: a write landing inside the watcher's
  * mount blind window is legitimately invisible to the event source, so the action is
- * retried until every needle's frame shows up. Every `act` here is idempotent —
- * a no-change rewrite or an already-present tag is a no-op — so retries never
- * produce extra frames.
+ * retried until every needle's frame shows up. Every retry must be a real change —
+ * an identical rewrite is a `changed:false` no-op that emits no event at all, so a
+ * write absorbed by the seed could never recover. Only the arming probes below use
+ * this; they vary their content per attempt.
  */
 const actUntilFrames = async (
   sse: SseLike,
@@ -101,20 +102,57 @@ const sidecarSeed = (workspace: string): void => {
   mkdirSync(join(workspace, ".hreader", "annotations"), { recursive: true });
 };
 
+/** docId-anchored needle for `waitForFrames` — unrelated events never satisfy it. */
+const frameFor = (type: string, docId: string): ((frame: SseFrame) => boolean) => {
+  const needle = `"docId":"${docId}"`;
+  return (frame) => frame.event === type && frame.data.includes(needle);
+};
+
+/**
+ * The store paths are only trustworthy once they have been seen publishing: a
+ * write landing before the `.hreader` mounts attach (or before `seed()` absorbed
+ * the table) is silent, and an identical rewrite is a `changed:false` no-op that
+ * can never recover. The probe writes a distinct tag per attempt — every retry
+ * is a real change — until `probe.html`'s frame proves the meta path is live;
+ * afterwards every single-shot write can be awaited directly.
+ */
+const armMeta = async (sse: ReturnType<typeof openSse>, workspace: string): Promise<void> => {
+  writeFileSync(join(workspace, "probe.html"), '<article data-hr-id="hr-a"/>', "utf8");
+  let attempt = 0;
+  await actUntilFrames(sse, "doc.meta", ['"docId":"probe.html"'], () => {
+    attempt += 1;
+    return metaWrite(workspace, "probe.html", [`arm-${String(attempt)}`]);
+  });
+};
+
+/** Same observable-arming probe for the annotations path — a dedicated sidecar doc keeps its frames out of every other docId's counts. */
+const armSidecar = async (sse: ReturnType<typeof openSse>, workspace: string): Promise<void> => {
+  mkdirSync(join(workspace, ".hreader", "annotations"), { recursive: true });
+  const path = sidecarPathOf(workspace, "probe.html");
+  let attempt = 0;
+  await actUntilFrames(sse, "doc.annotations", ['"docId":"probe.html"'], () => {
+    attempt += 1;
+    writeFileSync(
+      path,
+      serializeSidecarFile("probe.html", [{ ...ANNOTATION, note: `arm-${String(attempt)}` }]),
+      "utf8",
+    );
+  });
+};
+
 describe("store events · meta.json writes from outside the server", () => {
   it("should deliver exactly one doc.meta frame for an out-of-process meta write", async () => {
     await withServer(async (ctx) => {
       const sse = openSse(ctx.port, "/api/events", { Cookie: cookieOf(ctx.token) });
       await sse.waitFor(1);
-      await actUntilFrames(sse, "doc.meta", ['"docId":"doc.html"'], () =>
-        metaWrite(ctx.workspace, "doc.html", ["live"]),
-      );
+      await armMeta(sse, ctx.workspace);
+      await metaWrite(ctx.workspace, "doc.html", ["live"]);
+      await sse.waitForFrames(frameFor("doc.meta", "doc.html"), 1);
       // A write to a different doc is the ordering marker: every earlier publish
-      // has landed once its frame is observed.
-      await actUntilFrames(sse, "doc.meta", ['"docId":"other.html"'], () =>
-        metaWrite(ctx.workspace, "other.html", ["mark"]),
-      );
-      await settle(400);
+      // has landed once its frame is observed — the reconcile chain serializes
+      // all meta events, so nothing can still be in flight behind it.
+      await metaWrite(ctx.workspace, "other.html", ["mark"]);
+      await sse.waitForFrames(frameFor("doc.meta", "other.html"), 1);
       sse.close();
 
       expect(storeFrames(sse, "doc.meta", "doc.html")).toHaveLength(1);
@@ -125,15 +163,13 @@ describe("store events · meta.json writes from outside the server", () => {
     await withServer(async (ctx) => {
       const sse = openSse(ctx.port, "/api/events", { Cookie: cookieOf(ctx.token) });
       await sse.waitFor(1);
-      await actUntilFrames(sse, "doc.meta", ['"docId":"doc.html"'], () =>
-        metaWrite(ctx.workspace, "doc.html", ["same"]),
-      );
+      await armMeta(sse, ctx.workspace);
+      await metaWrite(ctx.workspace, "doc.html", ["same"]);
+      await sse.waitForFrames(frameFor("doc.meta", "doc.html"), 1);
       const again = await metaWrite(ctx.workspace, "doc.html", ["same"]);
       expect(again.changed).toBe(false);
-      await actUntilFrames(sse, "doc.meta", ['"docId":"other.html"'], () =>
-        metaWrite(ctx.workspace, "other.html", ["mark"]),
-      );
-      await settle(400);
+      await metaWrite(ctx.workspace, "other.html", ["mark"]);
+      await sse.waitForFrames(frameFor("doc.meta", "other.html"), 1);
       sse.close();
 
       expect(storeFrames(sse, "doc.meta", "doc.html")).toHaveLength(1);
@@ -144,6 +180,7 @@ describe("store events · meta.json writes from outside the server", () => {
     await withServer(async (ctx) => {
       const sse = openSse(ctx.port, "/api/events", { Cookie: cookieOf(ctx.token) });
       await sse.waitFor(1);
+      await armMeta(sse, ctx.workspace);
       const posted = await httpCall(ctx.port, {
         method: "POST",
         path: "/api/doc/doc.html/meta",
@@ -151,13 +188,10 @@ describe("store events · meta.json writes from outside the server", () => {
         body: JSON.stringify({ addTags: ["via-http"] }),
       });
       expect(posted.status).toBe(200);
-      const frame = await sse.waitForEvent("doc.meta");
-      expect(frame.data).toContain('"docId":"doc.html"');
+      await sse.waitForFrames(frameFor("doc.meta", "doc.html"), 1);
       // The watcher's echo of the HTTP write must not become a second frame.
-      await actUntilFrames(sse, "doc.meta", ['"docId":"other.html"'], () =>
-        metaWrite(ctx.workspace, "other.html", ["mark"]),
-      );
-      await settle(400);
+      await metaWrite(ctx.workspace, "other.html", ["mark"]);
+      await sse.waitForFrames(frameFor("doc.meta", "other.html"), 1);
       sse.close();
 
       expect(storeFrames(sse, "doc.meta", "doc.html")).toHaveLength(1);
@@ -183,29 +217,34 @@ describe("store events · meta.json writes from outside the server", () => {
     await withServer(async (ctx) => {
       const sse = openSse(ctx.port, "/api/events", { Cookie: cookieOf(ctx.token) });
       await sse.waitFor(1);
-      const rewrite = (): void => {
-        writeFileSync(
-          tablePath(ctx.workspace),
-          tableOf({
-            "a.html": ["new"],
-            "b.html": ["new"],
-            "c.html": ["new"],
-            "d.html": ["keep"],
-            "e.html": ["keep"],
-          }),
-          "utf8",
-        );
-      };
-      await actUntilFrames(
-        sse,
-        "doc.meta",
-        ['"docId":"a.html"', '"docId":"b.html"', '"docId":"c.html"'],
-        rewrite,
+      await armMeta(sse, ctx.workspace);
+      writeFileSync(
+        tablePath(ctx.workspace),
+        tableOf({
+          "a.html": ["new"],
+          "b.html": ["new"],
+          "c.html": ["new"],
+          "d.html": ["keep"],
+          "e.html": ["keep"],
+        }),
+        "utf8",
       );
-      await settle(400);
+      await sse.waitForFrames(frameFor("doc.meta", "a.html"), 1);
+      await sse.waitForFrames(frameFor("doc.meta", "b.html"), 1);
+      await sse.waitForFrames(frameFor("doc.meta", "c.html"), 1);
+      // A marker write queues behind the rewrite's reconcile: once its frame
+      // lands, no stray frame for a keep-doc can still be in flight.
+      await metaWrite(ctx.workspace, "other.html", ["mark"]);
+      await sse.waitForFrames(frameFor("doc.meta", "other.html"), 1);
       sse.close();
 
-      const metas = sse.frames.filter((frame) => frame.event === "doc.meta");
+      // Marker and arming-probe writes add their own frames — count only the seeded docs.
+      const metas = sse.frames.filter(
+        (frame) =>
+          frame.event === "doc.meta" &&
+          !frame.data.includes('"docId":"other.html"') &&
+          !frame.data.includes('"docId":"probe.html"'),
+      );
       expect(metas).toHaveLength(3);
       expect(storeFrames(sse, "doc.meta", "d.html")).toHaveLength(0);
       expect(storeFrames(sse, "doc.meta", "e.html")).toHaveLength(0);
@@ -228,34 +267,34 @@ describe("store events · hostile meta tables", () => {
     await withServer(async (ctx) => {
       const sse = openSse(ctx.port, "/api/events", { Cookie: cookieOf(ctx.token) });
       await sse.waitFor(1);
+      await armMeta(sse, ctx.workspace);
       const path = tablePath(ctx.workspace);
       writeFileSync(path, "{not json", "utf8");
-      await settle(500);
-      await actUntilFrames(sse, "doc.meta", ['"docId":"m1.html"'], () => {
-        writeFileSync(
-          path,
-          tableOf({ "doc.html": ["keep"], "other.html": ["keep"], "m1.html": ["m"] }),
-          "utf8",
-        );
-      });
+      // Each recovery marker queues its reconcile behind the bad write's: the
+      // frame landing proves the corrupt table's verdict was already taken.
+      writeFileSync(
+        path,
+        tableOf({ "doc.html": ["keep"], "other.html": ["keep"], "m1.html": ["m"] }),
+        "utf8",
+      );
+      await sse.waitForFrames(frameFor("doc.meta", "m1.html"), 1);
       writeFileSync(path, `{"version":1,"docs":{}}${" ".repeat(5 * 1024 * 1024)}`, "utf8");
-      await settle(500);
-      await actUntilFrames(sse, "doc.meta", ['"docId":"m2.html"'], () => {
-        writeFileSync(
-          path,
-          tableOf({
-            "doc.html": ["keep"],
-            "other.html": ["keep"],
-            "m1.html": ["m"],
-            "m2.html": ["m"],
-          }),
-          "utf8",
-        );
-      });
-      await settle(400);
+      writeFileSync(
+        path,
+        tableOf({
+          "doc.html": ["keep"],
+          "other.html": ["keep"],
+          "m1.html": ["m"],
+          "m2.html": ["m"],
+        }),
+        "utf8",
+      );
+      await sse.waitForFrames(frameFor("doc.meta", "m2.html"), 1);
       sse.close();
 
-      const metas = sse.frames.filter((frame) => frame.event === "doc.meta");
+      const metas = sse.frames.filter(
+        (frame) => frame.event === "doc.meta" && !frame.data.includes('"docId":"probe.html"'),
+      );
       // Only the two markers: the corrupt and over-cap reads published nothing, and the
       // recoveries diffed against the last good snapshot rather than the poisoned one.
       expect(metas).toHaveLength(2);
@@ -280,38 +319,34 @@ describe("store events · hostile meta tables", () => {
       await withServer(async (ctx) => {
         const sse = openSse(ctx.port, "/api/events", { Cookie: cookieOf(ctx.token) });
         await sse.waitFor(1);
+        await armMeta(sse, ctx.workspace);
         const path = tablePath(ctx.workspace);
         // Removing the table publishes the disappearance — a real content change.
         // Wait for that frame first so the counts below are clean.
-        let unlinked = false;
-        await actUntilFrames(sse, "doc.meta", ['"docId":"doc.html"'], () => {
-          if (!unlinked) {
-            unlinkSync(path);
-            unlinked = true;
-          }
-        });
+        unlinkSync(path);
+        await sse.waitForFrames(frameFor("doc.meta", "doc.html"), 1);
         // The escaping symlink is a watcher event but never a read and never a frame.
         symlinkSync(join(outside, "meta.json"), path);
-        await settle(500);
-        // A sidecar write is the ordering marker: it queues after the reconcile
-        // without touching the poisoned meta path.
-        await actUntilFrames(sse, "doc.annotations", ['"docId":"doc.html"'], () => {
-          writeFileSync(
-            sidecarPathOf(ctx.workspace, "doc.html"),
-            serializeSidecarFile("doc.html", [ANNOTATION]),
-            "utf8",
-          );
-        });
+        // A sidecar write is the ordering marker: it queues after the meta
+        // reconcile on the same serialized chain — its frame landing proves the
+        // symlink's verdict was already taken.
+        await armSidecar(sse, ctx.workspace);
+        writeFileSync(
+          sidecarPathOf(ctx.workspace, "doc.html"),
+          serializeSidecarFile("doc.html", [ANNOTATION]),
+          "utf8",
+        );
+        await sse.waitForFrames(frameFor("doc.annotations", "doc.html"), 1);
         expect(storeFrames(sse, "doc.meta", "doc.html")).toHaveLength(1);
         // Back to a real file: the diff resumes against the surviving snapshot.
         unlinkSync(path);
-        await actUntilFrames(sse, "doc.meta", ['"docId":"restored.html"'], () => {
-          writeFileSync(path, tableOf({ "restored.html": ["r"] }), "utf8");
-        });
-        await settle(400);
+        writeFileSync(path, tableOf({ "restored.html": ["r"] }), "utf8");
+        await sse.waitForFrames(frameFor("doc.meta", "restored.html"), 1);
         sse.close();
 
-        const metas = sse.frames.filter((frame) => frame.event === "doc.meta");
+        const metas = sse.frames.filter(
+          (frame) => frame.event === "doc.meta" && !frame.data.includes('"docId":"probe.html"'),
+        );
         expect(metas).toHaveLength(2);
         const health = await httpCall(ctx.port, { path: "/healthz" });
         expect(health.status).toBe(200);
@@ -327,21 +362,19 @@ describe("store events · sidecar annotation files", () => {
     await withServer(async (ctx) => {
       const sse = openSse(ctx.port, "/api/events", { Cookie: cookieOf(ctx.token) });
       await sse.waitFor(1);
-      await actUntilFrames(sse, "doc.annotations", ['"docId":"doc.html"'], () => {
-        writeFileSync(
-          sidecarPathOf(ctx.workspace, "doc.html"),
-          serializeSidecarFile("doc.html", [ANNOTATION]),
-          "utf8",
-        );
-      });
-      await actUntilFrames(sse, "doc.annotations", ['"docId":"other.html"'], () => {
-        writeFileSync(
-          sidecarPathOf(ctx.workspace, "other.html"),
-          serializeSidecarFile("other.html", [ANNOTATION]),
-          "utf8",
-        );
-      });
-      await settle(400);
+      await armSidecar(sse, ctx.workspace);
+      writeFileSync(
+        sidecarPathOf(ctx.workspace, "doc.html"),
+        serializeSidecarFile("doc.html", [ANNOTATION]),
+        "utf8",
+      );
+      await sse.waitForFrames(frameFor("doc.annotations", "doc.html"), 1);
+      writeFileSync(
+        sidecarPathOf(ctx.workspace, "other.html"),
+        serializeSidecarFile("other.html", [ANNOTATION]),
+        "utf8",
+      );
+      await sse.waitForFrames(frameFor("doc.annotations", "other.html"), 1);
       sse.close();
 
       expect(storeFrames(sse, "doc.annotations", "doc.html")).toHaveLength(1);
@@ -352,6 +385,7 @@ describe("store events · sidecar annotation files", () => {
     await withServer(async (ctx) => {
       const sse = openSse(ctx.port, "/api/events", { Cookie: cookieOf(ctx.token) });
       await sse.waitFor(1);
+      await armSidecar(sse, ctx.workspace);
       const posted = await httpCall(ctx.port, {
         method: "POST",
         path: "/api/doc/doc.html/sidecar",
@@ -363,16 +397,14 @@ describe("store events · sidecar annotation files", () => {
         }),
       });
       expect(posted.status).toBe(201);
-      const frame = await sse.waitForEvent("doc.annotations");
-      expect(frame.data).toContain('"docId":"doc.html"');
-      await actUntilFrames(sse, "doc.annotations", ['"docId":"other.html"'], () => {
-        writeFileSync(
-          sidecarPathOf(ctx.workspace, "other.html"),
-          serializeSidecarFile("other.html", [ANNOTATION]),
-          "utf8",
-        );
-      });
-      await settle(400);
+      const frame = await sse.waitForFrames(frameFor("doc.annotations", "doc.html"), 1);
+      expect(frame[0]?.data).toContain('"docId":"doc.html"');
+      writeFileSync(
+        sidecarPathOf(ctx.workspace, "other.html"),
+        serializeSidecarFile("other.html", [ANNOTATION]),
+        "utf8",
+      );
+      await sse.waitForFrames(frameFor("doc.annotations", "other.html"), 1);
       sse.close();
 
       expect(storeFrames(sse, "doc.annotations", "doc.html")).toHaveLength(1);
@@ -385,18 +417,22 @@ describe("store events · other .hreader paths stay silent", () => {
     await withServer(async (ctx) => {
       const sse = openSse(ctx.port, "/api/events", { Cookie: cookieOf(ctx.token) });
       await sse.waitFor(1);
+      await armMeta(sse, ctx.workspace);
       for (const dir of ["history", "locks", "thumbs", "index"]) {
         mkdirSync(join(ctx.workspace, ".hreader", dir), { recursive: true });
         writeFileSync(join(ctx.workspace, ".hreader", dir, "noise.json"), "{}", "utf8");
       }
-      await actUntilFrames(sse, "doc.meta", ['"docId":"doc.html"'], () =>
-        metaWrite(ctx.workspace, "doc.html", ["mark"]),
-      );
-      await settle(500);
+      // The meta write is the ordering marker: fs events keep write order and the
+      // noise paths fail isLibraryPath synchronously, so once this frame lands
+      // every earlier noise event has already been decided — leaked or not.
+      await metaWrite(ctx.workspace, "doc.html", ["mark"]);
+      await sse.waitForFrames(frameFor("doc.meta", "doc.html"), 1);
       sse.close();
 
       expect(storeFrames(sse, "doc.annotations", "doc.html")).toHaveLength(0);
-      const metas = sse.frames.filter((frame) => frame.event === "doc.meta");
+      const metas = sse.frames.filter(
+        (frame) => frame.event === "doc.meta" && !frame.data.includes('"docId":"probe.html"'),
+      );
       expect(metas).toHaveLength(1);
       const leaked = sse.frames.filter(
         (frame) =>

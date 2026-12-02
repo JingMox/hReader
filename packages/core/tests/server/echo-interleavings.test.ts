@@ -15,10 +15,10 @@ import type { Written } from "../../src/server/handlers";
 import { createHub, type Hub } from "../../src/server/hub";
 import { revisionOf } from "../../src/server/revision";
 import { createRuntime, type Runtime } from "../../src/server/runtime";
-import type { WatchFn } from "../../src/server/watcher";
 import { nodeStyleDeps } from "../../src/style";
 import { requestLike } from "./casts";
 import { DOC } from "./harness";
+import { mountLog, tapRing, type RingTap } from "./observe";
 
 const roots: string[] = [];
 const root = (prefix: string): string => {
@@ -34,30 +34,32 @@ afterAll(() => {
 const harnessOf = (
   workspace: string,
   home: string,
+  patch: typeof nodePatchDeps = nodePatchDeps,
 ): {
   readonly runtime: Runtime;
   readonly hub: Hub;
   readonly ring: EventRing;
+  readonly tap: RingTap;
   readonly fire: (name: string) => void;
 } => {
-  const emits: ((event: string, name: string | undefined) => void)[] = [];
-  const watch: WatchFn = (_dir, emit, options) => {
-    if (!options.recursive) emits.push(emit);
-    return { close: () => undefined };
-  };
-  const ring = createEventRing(32);
-  const hub = createHub({ ring, heartbeatMs: 60_000 });
+  const mounts = mountLog(() => ({ close: () => undefined }));
+  const tap = tapRing(createEventRing(32));
+  const hub = createHub({ ring: tap.ring, heartbeatMs: 60_000 });
   const runtime = createRuntime(
     { workspace, docId: "doc.html", bodyMs: 1_000, home },
-    { patch: nodePatchDeps, style: nodeStyleDeps(workspace), watch },
+    { patch, style: nodeStyleDeps(workspace), watch: mounts.watch },
     hub,
   );
   return {
     runtime,
     hub,
-    ring,
+    ring: tap.ring,
+    tap,
     fire: (name) => {
-      for (const emit of emits) emit("change", name);
+      // Every recorded mount — the recursive root and the file-level mounts —
+      // gets the event: the root mount is the only source before the first
+      // noteWrite, so firing on it is what makes the echo real.
+      for (const mount of mounts.mounts) mount.emit("change", name);
     },
   };
 };
@@ -68,20 +70,10 @@ const docChanged = (ring: EventRing): readonly SseEvent[] =>
 const revisions = (ring: EventRing): readonly unknown[] =>
   docChanged(ring).map((event) => event.payload["revision"]);
 
-const settle = async (ms = 300): Promise<void> => {
-  await new Promise((resolve) => {
-    setTimeout(resolve, ms);
-  });
-};
+const isDocChanged = (event: SseEvent): boolean => event.type === "doc.changed";
 
-const waitForFrame = async (ring: EventRing): Promise<void> => {
-  const deadline = Date.now() + 3_000;
-  while (docChanged(ring).length === 0 && Date.now() < deadline) {
-    await new Promise((resolve) => {
-      setTimeout(resolve, 10);
-    });
-  }
-};
+const revisionIs = (revision: string) => (event: SseEvent) =>
+  event.type === "doc.changed" && event.payload["revision"] === revision;
 
 const reqOf = (body: unknown) => {
   const raw = Buffer.from(JSON.stringify(body));
@@ -119,7 +111,7 @@ describe("echo dedupe · interleaving probes", () => {
     const home = root("hr-ic-home-");
     const file = join(workspace, "doc.html");
     writeFileSync(file, DOC, "utf8");
-    const { runtime, hub, ring, fire } = harnessOf(workspace, home);
+    const { runtime, hub, ring, tap, fire } = harnessOf(workspace, home);
     try {
       await runtime.remember("doc.html");
       // Two real dispatches queue on the same doc; fs echoes are fired while both are in flight.
@@ -131,10 +123,17 @@ describe("echo dedupe · interleaving probes", () => {
       const [ra, rb] = await Promise.all([a, b]);
       clearInterval(sprinkler);
       fire("doc.html");
-      await settle();
       expect(ra.status).toBe(200);
       expect(rb.status).toBe(200);
       const disk = revisionOf(readFileSync(file));
+      // The disk revision's frame proves the newest verdict published; one
+      // macrotask boundary then drains every continuation already queued on
+      // the microtask/fs pool — a stale straggler landing afterwards would flip
+      // the last-frame check and is the hazard this test watches for.
+      await tap.next(revisionIs(disk));
+      await new Promise<void>((resolve) => {
+        setImmediate(resolve);
+      });
       const frames = docChanged(ring);
       expect(frames.length).toBeGreaterThan(0);
       // No revision may be announced twice (dup-free stream).
@@ -156,7 +155,7 @@ describe("echo dedupe · interleaving probes", () => {
     const home = root("hr-ici-home-");
     const file = join(workspace, "doc.html");
     writeFileSync(file, DOC, "utf8");
-    const { runtime, hub, ring, fire } = harnessOf(workspace, home);
+    const { runtime, hub, ring, tap, fire } = harnessOf(workspace, home);
     try {
       const target = await runtime.remember("doc.html");
       const aBytes = DOC.replace("正文一", "甲写");
@@ -166,19 +165,18 @@ describe("echo dedupe · interleaving probes", () => {
       const ra = revisionOf(Buffer.from(aBytes));
       const rb = revisionOf(readFileSync(file));
       fire("doc.html");
-      await waitForFrame(ring); // echo announces R_B (last disk state)
-      await settle();
+      await tap.next(isDocChanged); // echo announces R_B (last disk state)
       // B's noteWrite: dedupe skips (R_B already announced). Then A's runs late.
       runtime.noteWrite(writtenOf(target, rb));
       runtime.noteWrite(writtenOf(target, ra));
       const frames = docChanged(ring);
       // The stream ends on R_A while the disk holds R_B — stale until the next event.
       expect(frames[frames.length - 1]?.payload["revision"]).toBe(ra);
+      const staleId = ring.newest();
       // A later fs event still converges the reader to the disk revision.
       fire("doc.html");
-      await settle();
-      const after = docChanged(ring);
-      expect(after[after.length - 1]?.payload["revision"]).toBe(rb);
+      const convergence = await tap.next(isDocChanged, { since: staleId });
+      expect(convergence.payload["revision"]).toBe(rb);
     } finally {
       runtime.close();
       hub.close();
@@ -190,15 +188,14 @@ describe("echo dedupe · interleaving probes", () => {
     const home = root("hr-id-home-");
     const file = join(workspace, "doc.html");
     writeFileSync(file, DOC, "utf8");
-    const { runtime, hub, ring, fire } = harnessOf(workspace, home);
+    const { runtime, hub, ring, tap, fire } = harnessOf(workspace, home);
     try {
       const target = await runtime.remember("doc.html");
       // Our patch lands R1; the queued echo announces it before noteWrite runs.
       writeFileSync(file, DOC.replace("正文一", "回声一"), "utf8");
       const r1 = revisionOf(readFileSync(file));
       fire("doc.html");
-      await waitForFrame(ring);
-      await settle();
+      await tap.next(isDocChanged);
       // Write path completes: dedupe skips the second R1 frame.
       runtime.noteWrite(writtenOf(target, r1));
       expect(revisions(ring)).toEqual([r1]);
@@ -206,10 +203,10 @@ describe("echo dedupe · interleaving probes", () => {
       writeFileSync(file, DOC.replace("正文一", "外部改"), "utf8");
       const r2 = revisionOf(readFileSync(file));
       fire("doc.html");
-      await settle();
+      const frame = await tap.next(revisionIs(r2));
       const revs = revisions(ring);
       expect(revs).toContain(r2);
-      expect(revs[revs.length - 1]).toBe(r2);
+      expect(frame.payload["revision"]).toBe(r2);
     } finally {
       runtime.close();
       hub.close();
@@ -221,7 +218,7 @@ describe("echo dedupe · interleaving probes", () => {
     const home = root("hr-id2-home-");
     const file = join(workspace, "doc.html");
     writeFileSync(file, DOC, "utf8");
-    const { runtime, hub, ring, fire } = harnessOf(workspace, home);
+    const { runtime, hub, ring, tap, fire } = harnessOf(workspace, home);
     try {
       const target = await runtime.remember("doc.html");
       // Our write R1 then an external R2 land before the echo is read.
@@ -230,19 +227,18 @@ describe("echo dedupe · interleaving probes", () => {
       writeFileSync(file, DOC.replace("正文一", "外部改"), "utf8");
       const r2 = revisionOf(readFileSync(file));
       fire("doc.html");
-      await waitForFrame(ring);
-      await settle();
+      await tap.next(isDocChanged);
       // The echo reads R2 (latest bytes) and announces the external revision.
       expect(revisions(ring)).toContain(r2);
       // The write path then publishes its own R1 frame — stale ordering, pre-existing.
       runtime.noteWrite(writtenOf(target, r1));
       const revs = revisions(ring);
       expect(revs[revs.length - 1]).toBe(r1);
+      const staleId = ring.newest();
       // Convergence still comes from a later event.
       fire("doc.html");
-      await settle();
-      const after = revisions(ring);
-      expect(after[after.length - 1]).toBe(r2);
+      const convergence = await tap.next(isDocChanged, { since: staleId });
+      expect(convergence.payload["revision"]).toBe(r2);
     } finally {
       runtime.close();
       hub.close();
@@ -283,7 +279,26 @@ describe("echo dedupe · interleaving probes", () => {
     const other = join(workspace, "other.html");
     writeFileSync(file, DOC, "utf8");
     writeFileSync(other, DOC.replace("正文一", "另一篇"), "utf8");
-    const { runtime, hub, ring, fire } = harnessOf(workspace, home);
+    // The gate: once armed, the next readFile on the document is the sha-gate
+    // read inside the watcher chain — `gateReached` resolving proves the chain
+    // reached its terminal step, no sleep involved.
+    let armed = false;
+    let gateReached: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => {
+      gateReached = resolve;
+    });
+    const patch = {
+      ...nodePatchDeps,
+      fs: {
+        ...nodePatchDeps.fs,
+        readFile: async (path: string) => {
+          const bytes = await nodePatchDeps.fs.readFile(path);
+          if (armed && path === file) gateReached?.();
+          return bytes;
+        },
+      },
+    };
+    const { runtime, hub, ring, tap, fire } = harnessOf(workspace, home, patch);
     try {
       // The reader is viewing other.html; a write to doc.html is in flight.
       await runtime.remember("other.html");
@@ -291,13 +306,21 @@ describe("echo dedupe · interleaving probes", () => {
       writeFileSync(file, DOC.replace("正文一", "回声一"), "utf8");
       const r1 = revisionOf(readFileSync(file));
       fire("doc.html");
-      await settle();
+      // other.html is the active document, so this fire can only surface as a
+      // library.changed — its arrival proves the dispatch ran the event.
+      await tap.next((event) => event.type === "library.changed");
       // A read route navigates to doc.html mid-window: remember loads it, reads R1,
       // and sets state.revision = R1 without publishing anything.
       const target = await runtime.remember("doc.html");
-      // The fs echo now hits the sha gate: R1 === state.revision, silenced.
+      // The next echo hits the sha gate: R1 === state.revision, silenced. Once
+      // the gate read resolves, one macrotask boundary drains the chain's
+      // verdict — the silence below is a proven absence, not a late sample.
+      armed = true;
       fire("doc.html");
-      await settle();
+      await gate;
+      await new Promise<void>((resolve) => {
+        setImmediate(resolve);
+      });
       // The write path completes: nothing was ever announced for doc.html, so the
       // frame must go out — silently adopting R1 is not an announcement.
       runtime.noteWrite(writtenOf(target, r1));

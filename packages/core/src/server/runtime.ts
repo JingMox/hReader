@@ -121,6 +121,7 @@ const watchOf = (
   hub: Hub,
   state: Watched,
   workspace: string,
+  diagnose: ((message: string) => void) | undefined,
 ): { readonly watcher: Watcher; readonly stores: StoreWatch } => {
   // Event paths must share realPath's accounting: when the workspace contains symlinks (macOS /var→/private/var,
   // a symlinked home dir), an event path joined on the unresolved prefix never equals active.realPath — the active document's
@@ -172,7 +173,14 @@ const watchOf = (
       },
     );
   };
-  const watcher = createWatcher({ onFileChange }, deps.watch);
+  const watcher = createWatcher(
+    {
+      onFileChange,
+      fs: deps.patch.fs,
+      ...(diagnose === undefined ? {} : { diagnose }),
+    },
+    deps.watch,
+  );
   // The workspace mount is unconditional: a store table that never resolves (a hung
   // fs read, a wedged device) must not hold the library watch hostage — doc.changed
   // and library.changed route around the store chain entirely.
@@ -360,7 +368,7 @@ const dispatchOf =
     runtime.noteWrite(written, announcedBefore);
     // Fold the committed result into the store snapshots before the watcher can see
     // this write's echo: the reconcile then diffs to zero instead of doubling the frame.
-    runtime.stores.noteWritten(written);
+    const fold = runtime.stores.noteWritten(written);
     // A sidecar write never touches document bytes (changed:false → doc.changed stays
     // silent); annotation changes ride their own event — success broadcasts, failure says nothing.
     if (SIDECAR_WRITE_KINDS.has(route.kind)) {
@@ -368,8 +376,11 @@ const dispatchOf =
     }
     // Same contract as doc.annotations, plus one more gate: doc.meta fires only when the
     // record actually changed — a no-op write (changed:false) must stay silent. A thrown
-    // dispatchWrite (validation, lock, IO) never reaches this line either way.
-    if (route.kind === "docMetaSet" && written.metaChanged === true) {
+    // dispatchWrite (validation, lock, IO) never reaches this line either way. And like
+    // noteWrite's announced marker, the publish dedupes on the state actually announced:
+    // a store reconcile inside the write window (commit → noteWritten) already put this
+    // exact record on the wire — publishing again would double the frame.
+    if (route.kind === "docMetaSet" && written.metaChanged === true && !fold.metaAlreadyAnnounced) {
       runtime.hub.publish("doc.meta", { docId: written.target.relative });
     }
     return written.reply;
@@ -462,6 +473,8 @@ export const createRuntime = (
     readonly home?: string;
     /** The thumbnail renderer (`ServerOptions.thumb` passed through verbatim): unset = the thumb route answers the no-Chrome error body. */
     readonly thumb?: ThumbRender;
+    /** Server diagnostics outlet (`ServerOptions.diagnose` passed through): watcher-level findings like a truncated ready-reconcile report through it. */
+    readonly diagnose?: (message: string) => void;
   },
   deps: RuntimeDeps,
   hub: Hub,
@@ -483,7 +496,7 @@ export const createRuntime = (
     // Same lifetime rule for annotate tokens: injected clock, per-runtime book.
     annotateTokens: createAnnotateTokenBook(deps.patch.clock),
   };
-  const { watcher, stores } = watchOf(deps, hub, state, options.workspace);
+  const { watcher, stores } = watchOf(deps, hub, state, options.workspace, options.diagnose);
   // The served document gets a file-level watch at startup, not at first HTTP touch: inside the mount→ready blind window,
   // the event source sees no writes (the initial scan counts window contents as existing state), and under load ready can take tens of seconds —
   // writes inside the blind window have only reconcile as backstop, converging too late. A startup mount narrows the blind window to the

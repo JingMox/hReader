@@ -326,13 +326,10 @@ describe("meta routes · SSE", () => {
         // Ordering marker: frames arrive in publish order on one connection, so once the
         // other.html doc.meta lands, every earlier publish — including a wrongly-emitted
         // no-op frame — is already in `frames`.
-        while (
-          !sse.frames.some(
-            (frame) => frame.event === "doc.meta" && frame.data.includes('"docId":"other.html"'),
-          )
-        ) {
-          await sse.waitFor(sse.frames.length + 1);
-        }
+        await sse.waitForFrames(
+          (frame) => frame.event === "doc.meta" && frame.data.includes('"docId":"other.html"'),
+          1,
+        );
         const events = sse.frames.filter((frame) => frame.event === "doc.meta");
         expect(events.map((frame) => frame.data)).toEqual([
           expect.stringContaining('"docId":"doc.html"'),

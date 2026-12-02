@@ -64,7 +64,15 @@ import { DEBOUNCE_MS, createWatcher } from "../../src/server/watcher";
 import type { WatchFn } from "../../src/server/watcher";
 import { nodeStyleDeps } from "../../src/style";
 import { disposeWatchers, requestLike, responseLike, watcherLike } from "./casts";
-import { cookieOf, DOC, httpCall, openSse, rawExchange, withServer } from "./harness";
+import {
+  actUntilLibraryFrame,
+  cookieOf,
+  DOC,
+  httpCall,
+  openSse,
+  rawExchange,
+  withServer,
+} from "./harness";
 
 const roots: string[] = [];
 const root = (prefix: string): string => {
@@ -208,16 +216,8 @@ const eventFrame = async (ctx: FrameCtx, fire: () => void, waitFor: string): Pro
     if (sse.frames.length === 0) throw new Error(`SSE 没有 ready 帧（端口 ${String(ctx.port)}）`);
     await httpCall(ctx.port, { path: "/s/doc.html", headers: { cookie: cookieOf(ctx.token) } });
     fire();
-    const deadline = Date.now() + 1500;
-    while (Date.now() < deadline) {
-      const hit = sse.frames.find((frame) => frame.event === waitFor);
-      if (hit === undefined) process.stderr.write(`FRAMES ${JSON.stringify(sse.frames)}\n`);
-      if (hit !== undefined) return hit.data;
-      await new Promise((resolve) => {
-        setTimeout(resolve, 20);
-      });
-    }
-    return "";
+    const hit = await sse.waitForEvent(waitFor);
+    return hit.data;
   } finally {
     sse.close();
   }
@@ -259,18 +259,55 @@ describe("runtime · broadcast branches via injected watch", () => {
 
 describe("runtime · broadcast branches via injected watch (2)", () => {
   it("should stay silent when the file is rewritten with identical content", async () => {
-    const slot = slotOf();
-    await withServer(async (ctx) => {
-      const silent = await eventFrame(
-        ctx,
-        () => {
-          writeFileSync(ctx.file, DOC, "utf8");
-          slot.fire("change", "doc.html");
-        },
-        "doc.changed",
-      );
-      expect(silent).toBe("");
+    // The sha gate: once armed, the first readFile on the document is the event
+    // chain's unchanged-bytes probe — `gate` resolving proves the chain reached
+    // its verdict (silence is decided inside that continuation).
+    let armed = false;
+    let watchPath = "";
+    let reached: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => {
+      reached = resolve;
     });
+    const gated: PatchDeps = {
+      ...nodePatchDeps,
+      fs: {
+        ...nodePatchDeps.fs,
+        readFile: async (path: string) => {
+          const bytes = await nodePatchDeps.fs.readFile(path);
+          if (armed && path === watchPath) reached?.();
+          return bytes;
+        },
+      },
+    };
+    await withServer(
+      async (ctx) => {
+        watchPath = ctx.file;
+        const sse = openSse(ctx.port, "/api/events", { cookie: cookieOf(ctx.token) });
+        await sse.waitFor(1);
+        await httpCall(ctx.port, {
+          path: "/s/doc.html",
+          headers: { cookie: cookieOf(ctx.token) },
+        });
+        armed = true;
+        writeFileSync(ctx.file, DOC, "utf8");
+        await gate;
+        // One macrotask boundary drains the sha-gate continuation — the verdict
+        // is taken before the sentinel is even fired.
+        await new Promise<void>((resolve) => {
+          setImmediate(resolve);
+        });
+        // The sentinel's frame flushes the socket: anything leaked earlier is
+        // already in `sse.frames` when it arrives.
+        await actUntilLibraryFrame(sse, "sentinel.html", () => {
+          writeFileSync(join(ctx.workspace, "sentinel.html"), DOC, "utf8");
+        });
+        sse.close();
+
+        expect(sse.frames.some((frame) => frame.event === "doc.changed")).toBe(false);
+      },
+      undefined,
+      { patch: gated },
+    );
   });
 });
 
@@ -283,20 +320,36 @@ describe("runtime · internal-path and tmp-noise filtering", () => {
     const server = await startWith({ workspace, home }, slot);
     const ctx = { port: server.port, token: server.token, file: join(workspace, "doc.html") };
     try {
-      const silent = await eventFrame(
-        ctx,
-        () => {
-          slot.fire("change", ".hreader");
-          slot.fire("change", ".hreader/history/x.html");
-          slot.fire("change", ".hr-tmp.1.abc.doc.html");
-          // write-file-atomic's tmp is `<target>.<number>`: a filtering miss would
-          // broadcast a nonexistent filename.
-          slot.fire("change", "doc.html.7654321");
-          slot.fire("change", "doc.html~");
-        },
-        "library.changed",
+      const sse = openSse(ctx.port, "/api/events", { cookie: cookieOf(ctx.token) });
+      await sse.waitFor(1);
+      await httpCall(ctx.port, {
+        path: "/s/doc.html",
+        headers: { cookie: cookieOf(ctx.token) },
+      });
+      slot.fire("change", ".hreader");
+      slot.fire("change", ".hreader/history/x.html");
+      slot.fire("change", ".hr-tmp.1.abc.doc.html");
+      // write-file-atomic's tmp is `<target>.<number>`: a filtering miss would
+      // broadcast a nonexistent filename.
+      slot.fire("change", "doc.html.7654321");
+      slot.fire("change", "doc.html~");
+      // The sentinel fires last on the same tick: debounce timers fire in
+      // schedule order, every noise path returns synchronously in onFileChange,
+      // and the sentinel's publish is synchronous — its frame arriving proves
+      // all earlier verdicts were taken.
+      slot.fire("change", "sentinel.html");
+      const hit = await sse.waitForFrames(
+        (frame) => frame.event === "library.changed" && frame.data.includes("sentinel.html"),
+        1,
       );
-      expect(silent).toBe("");
+      sse.close();
+
+      expect(hit).toHaveLength(1);
+      expect(
+        sse.frames.some(
+          (frame) => frame.event === "library.changed" && !frame.data.includes("sentinel.html"),
+        ),
+      ).toBe(false);
     } finally {
       await server.close();
     }
@@ -516,7 +569,26 @@ describe("runtime · self-write echo winning the noteWrite race", () => {
     const home = root("hr-echo-home-");
     const file = join(workspace, "doc.html");
     writeFileSync(file, DOC, "utf8");
-    const { runtime, hub, ring, fire } = echoHarnessOf(workspace, home);
+    // The gate: once armed, the first readFile on the document is the echo
+    // chain's sha-gate read — `gateReached` resolving proves the chain reached
+    // its terminal step (the verdict lands one microtask later).
+    let armed = false;
+    let gateReached: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => {
+      gateReached = resolve;
+    });
+    const gated: PatchDeps = {
+      ...nodePatchDeps,
+      fs: {
+        ...nodePatchDeps.fs,
+        readFile: async (path: string) => {
+          const bytes = await nodePatchDeps.fs.readFile(path);
+          if (armed && path === file) gateReached?.();
+          return bytes;
+        },
+      },
+    };
+    const { runtime, hub, ring, fire } = echoHarnessOf(workspace, home, gated);
     try {
       await runtime.remember("doc.html");
       const matched = matchRoute("POST", "/api/doc/doc.html/sidecar");
@@ -536,12 +608,14 @@ describe("runtime · self-write echo winning the noteWrite race", () => {
       const pending = runtime.dispatch(matched.route, matched.params, req);
       // An fs event on the doc inside the write window reads unchanged bytes:
       // the sha gate silences it, so neither path may emit doc.changed.
+      armed = true;
       fire("change", "doc.html");
       const reply = await pending;
-      // The echo's async read lands after the write too — drain one macrotask turn,
-      // then the verdict is structural: doc.changed needs a sha delta that never exists.
-      await new Promise((resolve) => {
-        setTimeout(resolve, 100);
+      // The echo's sha-gate read already ran; one macrotask boundary drains its
+      // verdict — the count below is a proven absence, not a sampled window.
+      await gate;
+      await new Promise<void>((resolve) => {
+        setImmediate(resolve);
       });
 
       expect(reply.status).toBe(201);
@@ -939,12 +1013,7 @@ describe("runtime · library.changed after opening a document", () => {
         headers: { cookie: cookieOf(server.token) },
       });
       writeFileSync(join(workspace, "other.html"), "<article><p>z</p></article>");
-      const deadline = Date.now() + 3000;
-      while (Date.now() < deadline && !sse.frames.some((f) => f.event === "library.changed")) {
-        await new Promise((resolve) => {
-          setTimeout(resolve, 25);
-        });
-      }
+      await sse.waitForEvent("library.changed");
 
       expect(sse.frames.some((frame) => frame.event === "library.changed")).toBe(true);
     } finally {

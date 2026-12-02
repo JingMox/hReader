@@ -9,6 +9,7 @@ import { join, win32 } from "node:path";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 import { nodePatchDeps } from "../../src/io/node-fs";
+import type { SseEvent } from "../../src/server/contracts";
 import { createEventRing } from "../../src/server/event-ring";
 import { createHub } from "../../src/server/hub";
 import { createRuntime } from "../../src/server/runtime";
@@ -20,7 +21,9 @@ import {
   type WatchOptions,
 } from "../../src/server/watcher";
 import { nodeStyleDeps } from "../../src/style";
+import { fakeFs } from "../io/fake-fs";
 import { disposeWatchers, watcherLike } from "./casts";
+import { mountLog, tapRing } from "./observe";
 
 type OnEvent = (event: string, name: string | undefined) => void;
 
@@ -87,7 +90,9 @@ describe("isLibraryPath · content vs internal paths", () => {
     join(".hreader", "history", "x.html"),
     join("sub", ".hreader", "x.html"),
     join(".git", "index"),
+    join(".GIT", "index"),
     join("sub", ".git", "objects", "pack"),
+    join("sub", "Node_Modules", "pkg", "index.js"),
     join("node_modules", "pkg", "index.js"),
     join("sub", "deep", "node_modules", "pkg", "index.js"),
   ])("should reject the internal path %s", (rel) => {
@@ -247,25 +252,11 @@ describe("runtime · subdirectory event routing", () => {
   const ringOf = (): {
     ring: ReturnType<typeof createEventRing>;
     hub: ReturnType<typeof createHub>;
+    tap: ReturnType<typeof tapRing>;
   } => {
-    const ring = createEventRing(16);
-    return { ring, hub: createHub({ ring, heartbeatMs: 60_000 }) };
+    const tap = tapRing(createEventRing(16));
+    return { ring: tap.ring, hub: createHub({ ring: tap.ring, heartbeatMs: 60_000 }), tap };
   };
-
-  const waitFor = async (ready: () => boolean, budgetMs = 3000): Promise<void> => {
-    const deadline = Date.now() + budgetMs;
-    while (!ready() && Date.now() < deadline) {
-      await new Promise((resolve) => {
-        setTimeout(resolve, 10);
-      });
-    }
-  };
-
-  interface Mount {
-    readonly dir: string;
-    readonly options: WatchOptions;
-    readonly fire: OnEvent;
-  }
 
   /** Every mount fires every event: file watches name-filter themselves, so the
    *  directory watch receives the relative path and file watches the basename. */
@@ -275,25 +266,21 @@ describe("runtime · subdirectory event routing", () => {
     runtime: ReturnType<typeof createRuntime>;
     hub: ReturnType<typeof createHub>;
     ring: ReturnType<typeof createEventRing>;
-    mounts: Mount[];
+    tap: ReturnType<typeof tapRing>;
+    mounts: ReturnType<typeof mountLog>;
   } => {
-    const { ring, hub } = ringOf();
-    const mounts: Mount[] = [];
-    const watch: WatchFn = (dir, onEvent, options) => {
-      const mount: Mount = { dir, options, fire: onEvent };
-      mounts.push(mount);
-      return watcherLike();
-    };
+    const { ring, hub, tap } = ringOf();
+    const mounts = mountLog(watcherLike);
     const runtime = createRuntime(
       { workspace, docId: "doc.html", bodyMs: 200 },
       {
         patch: nodePatchDeps,
         style: nodeStyleDeps(workspace),
-        watch,
+        watch: mounts.watch,
       },
       hub,
     );
-    return { runtime, hub, ring, mounts };
+    return { runtime, hub, ring, tap, mounts };
   };
 
   it("should publish doc.changed — not library.changed — for the active doc inside a subdirectory", async () => {
@@ -301,17 +288,17 @@ describe("runtime · subdirectory event routing", () => {
     writeFileSync(join(workspace, "doc.html"), DOC, "utf8");
     mkdirSync(join(workspace, "sub"));
     writeFileSync(join(workspace, "sub", "inner.html"), DOC, "utf8");
-    const { runtime, hub, ring, mounts } = runtimeOf(workspace);
+    const { runtime, hub, ring, tap, mounts } = runtimeOf(workspace);
     try {
-      await waitFor(() => mounts.length >= 1);
+      await mounts.whenMounted((attached) => attached.length >= 1);
       await runtime.remember("sub/inner.html");
       writeFileSync(join(workspace, "sub", "inner.html"), `${DOC}\r\n<!-- external -->`, "utf8");
       // The recursive directory watch reports the workspace-relative name while the
       // file watch mounted during remember reports the basename — both must route
       // to doc.changed through the same realPath comparison.
-      for (const mount of mounts) mount.fire("change", join("sub", "inner.html"));
-      mounts.at(-1)?.fire("change", "inner.html");
-      await waitFor(() => ring.since(0).events.length > 0);
+      for (const mount of mounts.mounts) mount.emit("change", join("sub", "inner.html"));
+      mounts.mounts.at(-1)?.emit("change", "inner.html");
+      await tap.next((event) => event.type === "doc.changed");
       const events = ring.since(0).events;
       const types = events.map((event) => event.type);
       expect(types).toContain("doc.changed");
@@ -326,11 +313,11 @@ describe("runtime · subdirectory event routing", () => {
   it("should publish library.changed carrying the relative path for a nested file", async () => {
     const workspace = tmp("hr-libsub-ws-");
     writeFileSync(join(workspace, "doc.html"), DOC, "utf8");
-    const { runtime, hub, ring, mounts } = runtimeOf(workspace);
+    const { runtime, hub, ring, tap, mounts } = runtimeOf(workspace);
     try {
-      await waitFor(() => mounts.length >= 1);
-      for (const mount of mounts) mount.fire("add", join("sub", "deep", "new.html"));
-      await waitFor(() => ring.since(0).events.length > 0);
+      await mounts.whenMounted((attached) => attached.length >= 1);
+      for (const mount of mounts.mounts) mount.emit("add", join("sub", "deep", "new.html"));
+      await tap.next((event) => event.type === "library.changed");
       const events = ring.since(0).events;
       expect(events[0]?.type).toBe("library.changed");
       expect(events[0]?.payload["path"]).toBe("sub/deep/new.html");
@@ -345,12 +332,12 @@ describe("runtime · subdirectory event routing", () => {
     writeFileSync(join(workspace, "doc.html"), DOC, "utf8");
     mkdirSync(join(workspace, "sub"));
     writeFileSync(join(workspace, "sub", "inner.html"), DOC, "utf8");
-    const { runtime, hub, ring, mounts } = runtimeOf(workspace);
+    const { runtime, hub, ring, tap, mounts } = runtimeOf(workspace);
     try {
-      await waitFor(() => mounts.length >= 1);
+      await mounts.whenMounted((attached) => attached.length >= 1);
       await runtime.remember("sub/inner.html");
-      for (const mount of mounts) mount.fire("change", join("sub", "other.html"));
-      await waitFor(() => ring.since(0).events.length > 0);
+      for (const mount of mounts.mounts) mount.emit("change", join("sub", "other.html"));
+      await tap.next((event) => event.type === "library.changed");
       const events = ring.since(0).events;
       expect(events[0]?.type).toBe("library.changed");
       expect(events[0]?.payload["path"]).toBe("sub/other.html");
@@ -364,16 +351,18 @@ describe("runtime · subdirectory event routing", () => {
   it("should stay silent for events under .git and node_modules", async () => {
     const workspace = tmp("hr-internals-ws-");
     writeFileSync(join(workspace, "doc.html"), DOC, "utf8");
-    const { runtime, hub, ring, mounts } = runtimeOf(workspace);
+    const { runtime, hub, ring, tap, mounts } = runtimeOf(workspace);
     try {
-      await waitFor(() => mounts.length >= 1);
-      for (const mount of mounts) {
-        mount.fire("change", join(".git", "index"));
-        mount.fire("change", join("node_modules", "pkg", "index.js"));
-        mount.fire("change", join("sub", ".hreader", "state.json"));
-        mount.fire("change", "marker.html");
+      await mounts.whenMounted((attached) => attached.length >= 1);
+      // marker.html is fired last on the same tick: its frame publishes after
+      // every noise event's synchronous verdict — a leaked frame would land first.
+      for (const mount of mounts.mounts) {
+        mount.emit("change", join(".git", "index"));
+        mount.emit("change", join("node_modules", "pkg", "index.js"));
+        mount.emit("change", join("sub", ".hreader", "state.json"));
+        mount.emit("change", "marker.html");
       }
-      await waitFor(() => ring.since(0).events.length > 0);
+      await tap.next((event) => event.type === "library.changed");
       const events = ring.since(0).events;
       expect(events.map((event) => event.type)).toEqual(["library.changed"]);
       expect(events[0]?.payload["path"]).toBe("marker.html");
@@ -386,14 +375,14 @@ describe("runtime · subdirectory event routing", () => {
   it("should stay silent for an event path escaping the workspace root", async () => {
     const workspace = tmp("hr-escape-ws-");
     writeFileSync(join(workspace, "doc.html"), DOC, "utf8");
-    const { runtime, hub, ring, mounts } = runtimeOf(workspace);
+    const { runtime, hub, ring, tap, mounts } = runtimeOf(workspace);
     try {
-      await waitFor(() => mounts.length >= 1);
-      for (const mount of mounts) {
-        mount.fire("change", join("..", "escape.html"));
-        mount.fire("change", "marker.html");
+      await mounts.whenMounted((attached) => attached.length >= 1);
+      for (const mount of mounts.mounts) {
+        mount.emit("change", join("..", "escape.html"));
+        mount.emit("change", "marker.html");
       }
-      await waitFor(() => ring.since(0).events.length > 0);
+      await tap.next((event) => event.type === "library.changed");
       const events = ring.since(0).events;
       expect(events.map((event) => event.type)).toEqual(["library.changed"]);
       expect(events[0]?.payload["path"]).toBe("marker.html");
@@ -408,21 +397,27 @@ describe("runtime · subdirectory event routing", () => {
     writeFileSync(join(workspace, "doc.html"), DOC, "utf8");
     mkdirSync(join(workspace, "node_modules", "pkg"), { recursive: true });
     writeFileSync(join(workspace, "node_modules", "pkg", "doc.html"), DOC, "utf8");
-    const { runtime, hub, ring, mounts } = runtimeOf(workspace);
+    const { runtime, hub, ring, tap, mounts } = runtimeOf(workspace);
     try {
-      await waitFor(() => mounts.length >= 1);
+      await mounts.whenMounted((attached) => attached.length >= 1);
       await runtime.remember(join("node_modules", "pkg", "doc.html"));
       writeFileSync(
         join(workspace, "node_modules", "pkg", "doc.html"),
         `${DOC}\r\n<!-- external -->`,
         "utf8",
       );
-      // The file watch mounted during remember is the newest mount; its basename
-      // event must route to doc.changed even though the path carries an internal
-      // segment (internal filtering only applies to the library listing, not to
-      // the realPath comparison for the active document).
-      mounts.at(-1)?.fire("change", "doc.html");
-      await waitFor(() => ring.since(0).events.length > 0);
+      // The file watch mounted during remember covers the doc's directory; its
+      // basename event must route to doc.changed even though the path carries an
+      // internal segment (internal filtering only applies to the library listing,
+      // not to the realPath comparison for the active document). Emit on that
+      // mount specifically: firing the basename on the root mount would produce
+      // a library.changed for a different relative path instead.
+      const docMount = mounts.mounts.find(
+        (mount) => mount.dir === join(workspace, "node_modules", "pkg"),
+      );
+      expect(docMount).toBeDefined();
+      docMount?.emit("change", "doc.html");
+      await tap.next((event) => event.type === "doc.changed");
       const events = ring.since(0).events;
       const types = events.map((event) => event.type);
       expect(types).toContain("doc.changed");
@@ -440,14 +435,14 @@ describe("runtime · subdirectory event routing", () => {
     const linkRoot = tmp("hr-linksub-root-");
     const linkWs = join(linkRoot, "ws-link");
     symlinkSync(realWs, linkWs);
-    const { runtime, hub, ring, mounts } = runtimeOf(linkWs);
+    const { runtime, hub, ring, tap, mounts } = runtimeOf(linkWs);
     try {
-      await waitFor(() => mounts.length >= 1);
+      await mounts.whenMounted((attached) => attached.length >= 1);
       await runtime.remember("sub/inner.html");
       writeFileSync(join(realWs, "sub", "inner.html"), `${DOC}\r\n<!-- external -->`, "utf8");
-      for (const mount of mounts) mount.fire("change", join("sub", "inner.html"));
-      mounts.at(-1)?.fire("change", "inner.html");
-      await waitFor(() => ring.since(0).events.length > 0);
+      for (const mount of mounts.mounts) mount.emit("change", join("sub", "inner.html"));
+      mounts.mounts.at(-1)?.emit("change", "inner.html");
+      await tap.next((event) => event.type === "doc.changed");
       const events = ring.since(0).events;
       const types = events.map((event) => event.type);
       expect(types).toContain("doc.changed");
@@ -456,6 +451,1162 @@ describe("runtime · subdirectory event routing", () => {
     } finally {
       runtime.close();
       hub.close();
+    }
+  });
+});
+
+describe("runtime · mount blind-window reconcile", () => {
+  const ringOf = (): {
+    ring: ReturnType<typeof createEventRing>;
+    hub: ReturnType<typeof createHub>;
+    tap: ReturnType<typeof tapRing>;
+  } => {
+    const tap = tapRing(createEventRing(16));
+    return { ring: tap.ring, hub: createHub({ ring: tap.ring, heartbeatMs: 60_000 }), tap };
+  };
+
+  /**
+   * Injected source that models the mount blind window exactly: `ready` is
+   * parked until the test fires it, so a directory created between mount and
+   * ready is simply absent from the source's attached set — the FSEvents loss
+   * chokidar can take on a saturated CPU. `add`/`watchedDirs` expose the
+   * source-level attach bookkeeping the ready-reconcile needs.
+   */
+  const blindSource = (): {
+    readonly mounts: ReturnType<typeof mountLog>;
+    readonly readyFns: Map<string, (() => void)[]>;
+    readonly added: string[];
+  } => {
+    // Every mount parked on the same dir collects a handler — the runtime mounts
+    // both the recursive dir mount and the doc file mount on the workspace root,
+    // so keying by dir alone would let the heartbeat handler shadow the reconcile one.
+    const readyFns = new Map<string, (() => void)[]>();
+    const added: string[] = [];
+    const mounts = mountLog((dir) => {
+      const dirs = new Set<string>([dir]);
+      const handle = {
+        close: () => undefined,
+        ready: (handler: () => void) => {
+          const list = readyFns.get(dir) ?? [];
+          list.push(handler);
+          readyFns.set(dir, list);
+        },
+        reconcile: {
+          watchedDirs: () => [...dirs],
+          add: (path: string) => {
+            added.push(path);
+            dirs.add(path);
+          },
+        },
+      };
+      return handle;
+    });
+    return { mounts, readyFns, added };
+  };
+
+  const fireReady = (readyFns: Map<string, (() => void)[]>, dir: string): void => {
+    for (const ready of readyFns.get(dir) ?? []) ready();
+  };
+
+  const libraryFrame =
+    (rel: string) =>
+    (event: SseEvent): boolean =>
+      event.type === "library.changed" && JSON.stringify(event.payload).includes(`"${rel}"`);
+
+  const runtimeOf = (
+    workspace: string,
+    mounts: ReturnType<typeof mountLog>,
+  ): {
+    runtime: ReturnType<typeof createRuntime>;
+    hub: ReturnType<typeof createHub>;
+    ring: ReturnType<typeof createEventRing>;
+    tap: ReturnType<typeof tapRing>;
+  } => {
+    const { ring, hub, tap } = ringOf();
+    const runtime = createRuntime(
+      { workspace, docId: "doc.html", bodyMs: 200 },
+      {
+        patch: nodePatchDeps,
+        style: nodeStyleDeps(workspace),
+        watch: mounts.watch,
+      },
+      hub,
+    );
+    return { runtime, hub, ring, tap };
+  };
+
+  const rootMountDir = async (mounts: ReturnType<typeof mountLog>): Promise<string> => {
+    await mounts.whenMounted((attached) => attached.some((mount) => mount.recursive));
+    return mounts.mounts.find((mount) => mount.recursive)?.dir ?? "";
+  };
+
+  it("should publish a file written inside a directory created in the mount blind window", async () => {
+    const workspace = tmp("hr-blind-ws-");
+    writeFileSync(join(workspace, "doc.html"), DOC, "utf8");
+    const { mounts, readyFns, added } = blindSource();
+    const { runtime, hub, tap } = runtimeOf(workspace, mounts);
+    try {
+      const root = await rootMountDir(mounts);
+      // The directory is created while the source's initial scan is in flight:
+      // its addDir is the event the kernel can drop — the source reports ready
+      // having never attached it, and nothing inside it can ever surface.
+      mkdirSync(join(workspace, "sub", "fresh"), { recursive: true });
+      writeFileSync(join(workspace, "sub", "fresh", "x.html"), DOC, "utf8");
+      expect(readyFns.get(root)).not.toHaveLength(0);
+      fireReady(readyFns, root);
+      await tap.next(libraryFrame("sub/fresh/x.html"));
+      // The reconcile attached the top-most missed dir; its subtree rides the
+      // source's own recursion, so a later write publishes on the normal path.
+      expect(added).toEqual([join(workspace, "sub")]);
+      for (const mount of mounts.mounts) mount.emit("change", join("sub", "fresh", "y.html"));
+      await tap.next(libraryFrame("sub/fresh/y.html"));
+    } finally {
+      runtime.close();
+      hub.close();
+    }
+  });
+
+  it("should not attach or publish ignored directories the walk finds missed", async () => {
+    const workspace = tmp("hr-blind-ignored-ws-");
+    writeFileSync(join(workspace, "doc.html"), DOC, "utf8");
+    const { mounts, readyFns, added } = blindSource();
+    const { runtime, hub, ring, tap } = runtimeOf(workspace, mounts);
+    try {
+      const root = await rootMountDir(mounts);
+      for (const dir of ["node_modules", ".GIT", join(".hreader", "history")]) {
+        mkdirSync(join(workspace, dir), { recursive: true });
+        writeFileSync(join(workspace, dir, "x.html"), DOC, "utf8");
+      }
+      // A real missed dir with only a tmp-named leaf: nothing publishable.
+      mkdirSync(join(workspace, "sub"));
+      writeFileSync(join(workspace, "sub", "x.tmp"), "tmp", "utf8");
+      writeFileSync(join(workspace, "sub", "keep.html"), DOC, "utf8");
+      expect(readyFns.get(root)).not.toHaveLength(0);
+      fireReady(readyFns, root);
+      // keep.html's frame proves the walk ran past every ignored entry.
+      await tap.next(libraryFrame("sub/keep.html"));
+      // `.hreader` is the store scope's descendable root — it attaches like any
+      // missed dir; `.GIT`, `node_modules` and `.hreader/history` never do.
+      expect(added.sort()).toEqual([join(workspace, ".hreader"), join(workspace, "sub")].sort());
+      const paths = ring.since(0).events.map((event) => JSON.stringify(event.payload));
+      expect(
+        paths.some(
+          (path) =>
+            path.includes("node_modules") ||
+            path.includes(".GIT") ||
+            path.includes("history") ||
+            path.includes("x.tmp"),
+        ),
+      ).toBe(false);
+    } finally {
+      runtime.close();
+      hub.close();
+    }
+  });
+
+  it("should reconcile through a symlinked workspace but never attach a directory link escaping it", async () => {
+    const realWs = tmp("hr-blind-real-");
+    writeFileSync(join(realWs, "doc.html"), DOC, "utf8");
+    const outside = tmp("hr-blind-outside-");
+    mkdirSync(join(outside, "evil"));
+    writeFileSync(join(outside, "evil", "x.html"), DOC, "utf8");
+    const linkRoot = tmp("hr-blind-link-");
+    const linkWs = join(linkRoot, "ws-link");
+    symlinkSync(realWs, linkWs);
+    const { mounts, readyFns, added } = blindSource();
+    const { runtime, hub, ring, tap } = runtimeOf(linkWs, mounts);
+    try {
+      const root = await rootMountDir(mounts);
+      // The mount anchors at the resolved workspace, not the link path.
+      expect(root).toBe(realpathSync(realWs));
+      mkdirSync(join(realWs, "sub"));
+      writeFileSync(join(realWs, "sub", "x.html"), DOC, "utf8");
+      // A blind-window symlink pointing outside the workspace: it is a leaf in
+      // the walk, never descended and never attached as a directory.
+      symlinkSync(join(outside, "evil"), join(realWs, "linked-out"));
+      expect(readyFns.get(root)).not.toHaveLength(0);
+      fireReady(readyFns, root);
+      await tap.next(libraryFrame("sub/x.html"));
+      expect(added).toEqual([join(realWs, "sub")]);
+      const paths = ring.since(0).events.map((event) => JSON.stringify(event.payload));
+      expect(paths.some((path) => path.includes("evil") || path.includes("linked-out"))).toBe(
+        false,
+      );
+    } finally {
+      runtime.close();
+      hub.close();
+    }
+  });
+});
+
+describe("createWatcher · ready reconcile edges", () => {
+  /**
+   * Source with reconcile bookkeeping and a parked `ready`, at createWatcher
+   * level: `dirs` is the source's watched-dir set (the mount root enters it at
+   * attach), `added` records every `reconcile.add`, and `fire` runs the parked
+   * ready handler. Combined with a fabricated `listDir` the whole reconcile
+   * runs without touching real fs.
+   */
+  const readySource = (
+    watchedDirs?: () => readonly string[],
+  ): {
+    readonly watch: WatchFn;
+    readonly dirs: Set<string>;
+    readonly added: string[];
+    readonly readyCount: () => number;
+    readonly fire: () => void;
+  } => {
+    const dirs = new Set<string>();
+    const added: string[] = [];
+    let readyFn: (() => void) | undefined;
+    let registrations = 0;
+    const watch: WatchFn = (dir) => {
+      dirs.add(dir);
+      const handle = {
+        close: () => undefined,
+        ready: (handler: () => void) => {
+          registrations += 1;
+          readyFn = handler;
+        },
+        reconcile: {
+          watchedDirs: watchedDirs ?? (() => [...dirs]),
+          add: (path: string) => {
+            added.push(path);
+            dirs.add(path);
+          },
+        },
+      };
+      return handle;
+    };
+    return { watch, dirs, added, readyCount: () => registrations, fire: () => readyFn?.() };
+  };
+
+  const entriesOf =
+    (tree: Readonly<Record<string, readonly { name: string; dir: boolean }[]>>) =>
+    (dir: string): Promise<readonly { name: string; isDirectory: () => boolean }[]> => {
+      const entries = tree[dir];
+      if (entries === undefined) return Promise.reject(new Error("ENOENT"));
+      return Promise.resolve(
+        entries.map((entry) => ({ name: entry.name, isDirectory: () => entry.dir })),
+      );
+    };
+
+  /** The reconcile's awaited listDir hops are microtasks — a bounded chain drains a small tree. */
+  const drain = async (): Promise<void> => {
+    for (let index = 0; index < 20; index += 1) await Promise.resolve();
+  };
+
+  it("should attach a missed directory and replay its leaves, but never re-announce a watched dir's contents", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, dirs, added, fire } = readySource();
+      const changes: string[] = [];
+      const watcher = createWatcher(
+        {
+          onFileChange: (path) => changes.push(path),
+          listDir: entriesOf({
+            "/tmp/dir": [
+              { name: "sub", dir: true },
+              { name: "known", dir: true },
+              { name: "known2", dir: true },
+              { name: "old.html", dir: false },
+            ],
+            "/tmp/dir/sub": [{ name: "x.html", dir: false }],
+            "/tmp/dir/known": [{ name: "inner.html", dir: false }],
+            "/tmp/dir/known2": [],
+          }),
+        },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        // `sub` was missed by the initial scan; `known` was attached normally —
+        // the reconcile must not re-announce its existing contents.
+        dirs.add("/tmp/dir/known");
+        dirs.add("/tmp/dir/known2");
+        fire();
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        expect(added).toEqual(["/tmp/dir/sub"]);
+        expect(changes).toEqual([join("/tmp/dir", "sub", "x.html")]);
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should bail when the source cannot account for the mount root", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, dirs, added, fire } = readySource();
+      const changes: string[] = [];
+      const watcher = createWatcher(
+        {
+          onFileChange: (path) => changes.push(path),
+          listDir: entriesOf({ "/tmp/dir": [{ name: "sub", dir: true }] }),
+        },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        dirs.delete("/tmp/dir");
+        fire();
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        expect(added).toEqual([]);
+        expect(changes).toEqual([]);
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should attach a directory whose own listing fails and keep walking the rest", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, added, fire } = readySource();
+      const changes: string[] = [];
+      const watcher = createWatcher(
+        {
+          onFileChange: (path) => changes.push(path),
+          listDir: entriesOf({
+            "/tmp/dir": [
+              { name: "gone", dir: true },
+              { name: "sub", dir: true },
+            ],
+            "/tmp/dir/sub": [{ name: "x.html", dir: false }],
+            // "/tmp/dir/gone" has no listing: it vanished between walk and readdir.
+          }),
+        },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        fire();
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        expect(added.sort()).toEqual(["/tmp/dir/gone", "/tmp/dir/sub"].sort());
+        expect(changes).toEqual([join("/tmp/dir", "sub", "x.html")]);
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should leave the mount untouched when the source's bookkeeping throws", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, added, fire } = readySource(() => {
+        throw new Error("getWatched blew up");
+      });
+      const changes: string[] = [];
+      const watcher = createWatcher(
+        {
+          onFileChange: (path) => changes.push(path),
+          listDir: entriesOf({ "/tmp/dir": [] }),
+        },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        fire();
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        expect(added).toEqual([]);
+        expect(changes).toEqual([]);
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should not reconcile a mount that closed before the source reported ready", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, added, fire } = readySource();
+      const changes: string[] = [];
+      const watcher = createWatcher(
+        {
+          onFileChange: (path) => changes.push(path),
+          listDir: entriesOf({ "/tmp/dir": [{ name: "sub", dir: true }] }),
+        },
+        watch,
+      );
+      watcher.add("/tmp/dir", undefined);
+      watcher.close();
+      fire();
+      await drain();
+      vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+      expect(added).toEqual([]);
+      expect(changes).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should stop mid-walk when the watcher closes while a listing is in flight", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, added, fire } = readySource();
+      const changes: string[] = [];
+      let calls = 0;
+      const listDir = entriesOf({
+        "/tmp/dir": [
+          { name: "first", dir: true },
+          { name: "second", dir: true },
+        ],
+        "/tmp/dir/first": [],
+        "/tmp/dir/second": [],
+      });
+      const watcher = createWatcher(
+        {
+          onFileChange: (path) => changes.push(path),
+          listDir: (dir) => {
+            calls += 1;
+            // "second" is listed first (LIFO): closing mid-walk leaves "first" queued.
+            if (dir === "/tmp/dir/second") watcher.close();
+            return listDir(dir);
+          },
+        },
+        watch,
+      );
+      watcher.add("/tmp/dir", undefined);
+      fire();
+      await drain();
+      vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+      // The walk must stop at the close: root + "second" were listed, "first" never was.
+      expect(calls).toBe(2);
+      expect(added).toEqual([]);
+      expect(changes).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should walk every entry when the count fits the injected cap exactly", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, added, fire } = readySource();
+      const changes: string[] = [];
+      const notes: string[] = [];
+      const watcher = createWatcher(
+        {
+          onFileChange: (path) => changes.push(path),
+          listDir: entriesOf({
+            "/tmp/dir": [{ name: "sub", dir: true }],
+            "/tmp/dir/sub": [
+              { name: "a.html", dir: false },
+              { name: "b.html", dir: false },
+            ],
+          }),
+          reconcileMaxEntries: 3,
+          diagnose: (message) => {
+            notes.push(message);
+          },
+        },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        fire();
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        // Entries at exactly the cap are still processed — the walk only stops on the next one.
+        expect(added).toEqual(["/tmp/dir/sub"]);
+        expect(changes).toEqual([
+          join("/tmp/dir", "sub", "a.html"),
+          join("/tmp/dir", "sub", "b.html"),
+        ]);
+        expect(notes).toEqual([]);
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should emit one bounded diagnostic and stop walking past the injected entry cap", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, added, fire } = readySource();
+      const changes: string[] = [];
+      const notes: string[] = [];
+      const watcher = createWatcher(
+        {
+          onFileChange: (path) => changes.push(path),
+          listDir: entriesOf({
+            "/tmp/dir": [{ name: "sub", dir: true }],
+            "/tmp/dir/sub": [
+              { name: "a.html", dir: false },
+              { name: "b.html", dir: false },
+              { name: "c.html", dir: false },
+            ],
+          }),
+          reconcileMaxEntries: 3,
+          diagnose: (message) => {
+            notes.push(message);
+          },
+        },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        fire();
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        // The cap hit inside sub's listing: entries already counted still replay,
+        // the truncated tail is what the diagnostic reports.
+        expect(added).toEqual(["/tmp/dir/sub"]);
+        expect(changes).toEqual([
+          join("/tmp/dir", "sub", "a.html"),
+          join("/tmp/dir", "sub", "b.html"),
+        ]);
+        expect(notes).toHaveLength(1);
+        // Workspace-relative, no host paths, bounded length — a short name is
+        // reported whole (no slicing ellipsis).
+        expect(notes[0]).toContain("sub");
+        expect(notes[0]).toContain("上限");
+        expect(notes[0]).not.toContain("...");
+        expect(notes[0]).not.toContain("/tmp");
+        expect(notes[0]?.length).toBeLessThan(220);
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should report a root-level truncation as '.' in the diagnostic", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, added, fire } = readySource();
+      const changes: string[] = [];
+      const notes: string[] = [];
+      const watcher = createWatcher(
+        {
+          onFileChange: (path) => changes.push(path),
+          // The cap hits while listing the mount root itself: the queued dir is never
+          // processed and the walk reports the truncation at the root as ".".
+          listDir: entriesOf({
+            "/tmp/dir": [
+              { name: "sub", dir: true },
+              { name: "a.html", dir: false },
+            ],
+          }),
+          reconcileMaxEntries: 1,
+          diagnose: (message) => {
+            notes.push(message);
+          },
+        },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        fire();
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        expect(added).toEqual([]);
+        expect(changes).toEqual([]);
+        expect(notes).toHaveLength(1);
+        expect(notes[0]).toContain("在 . 下");
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should bound the diagnostic path to 160 chars when the truncated dir is deeply nested", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, added, fire } = readySource();
+      const changes: string[] = [];
+      const notes: string[] = [];
+      const outer = "x".repeat(90);
+      const inner = "y".repeat(90);
+      const outerAbs = join("/tmp/dir", outer);
+      const innerAbs = join(outerAbs, inner);
+      const watcher = createWatcher(
+        {
+          onFileChange: (path) => changes.push(path),
+          listDir: entriesOf({
+            "/tmp/dir": [{ name: outer, dir: true }],
+            [outerAbs]: [{ name: inner, dir: true }],
+            [innerAbs]: [
+              { name: "a.html", dir: false },
+              { name: "b.html", dir: false },
+            ],
+          }),
+          reconcileMaxEntries: 3,
+          diagnose: (message) => {
+            notes.push(message);
+          },
+        },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        fire();
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        // outer is the top-most miss; inner rides its subtree re-scan, a.html replayed.
+        expect(added).toEqual([outerAbs]);
+        expect(changes).toEqual([join(innerAbs, "a.html")]);
+        expect(notes).toHaveLength(1);
+        // The 181-char relative path is sliced before the ellipsis — never the full name.
+        expect(notes[0]).not.toContain(inner);
+        expect(notes[0]).toContain("...");
+        expect(notes[0]).not.toContain("/tmp");
+        expect(notes[0]?.length).toBeLessThan(220);
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should list through the fs port when no listDir is injected", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, added, fire } = readySource();
+      const fs = fakeFs({
+        "/tmp/dir/.keep": "",
+        "/tmp/dir/sub/x.html": "x",
+      });
+      const changes: string[] = [];
+      const watcher = createWatcher(
+        { onFileChange: (path) => changes.push(path), fs: fs.port },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        fire();
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        expect(added).toEqual(["/tmp/dir/sub"]);
+        expect(changes).toEqual([join("/tmp/dir", "sub", "x.html")]);
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should refuse to walk when the mount root is not reported watched", async () => {
+    vi.useFakeTimers();
+    try {
+      // A source that lost track of the mount itself cannot be trusted to diff —
+      // the reconcile bails before the first listDir hop.
+      const { watch, added, fire } = readySource(() => []);
+      let calls = 0;
+      const base = entriesOf({ "/tmp/dir": [{ name: "sub", dir: true }] });
+      const listDir = (
+        dir: string,
+      ): Promise<readonly { name: string; isDirectory: () => boolean }[]> => {
+        calls += 1;
+        return base(dir);
+      };
+      const watcher = createWatcher({ onFileChange: () => undefined, listDir }, watch);
+      try {
+        watcher.add("/tmp/dir", undefined);
+        fire();
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        expect(calls).toBe(0);
+        expect(added).toEqual([]);
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should stop popping queued dirs once the cap is hit inside a listing", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, added, fire } = readySource();
+      const changes: string[] = [];
+      const notes: string[] = [];
+      let calls = 0;
+      const base = entriesOf({
+        "/tmp/dir": [
+          { name: "a", dir: true },
+          { name: "b", dir: true },
+        ],
+        "/tmp/dir/a": [{ name: "y.html", dir: false }],
+        "/tmp/dir/b": [{ name: "x.html", dir: false }],
+      });
+      const listDir = (
+        dir: string,
+      ): Promise<readonly { name: string; isDirectory: () => boolean }[]> => {
+        calls += 1;
+        return base(dir);
+      };
+      const watcher = createWatcher(
+        {
+          onFileChange: (path) => changes.push(path),
+          listDir,
+          reconcileMaxEntries: 2,
+          diagnose: (message) => {
+            notes.push(message);
+          },
+        },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        fire();
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        // a and b fill the cap inside the root listing; only b (LIFO) is popped and
+        // truncated — a is never listed, never attached. A `false` break keeps
+        // popping a; a `>=` break stops before b.
+        expect(calls).toBe(2);
+        expect(added).toEqual(["/tmp/dir/b"]);
+        expect(changes).toEqual([]);
+        expect(notes).toHaveLength(1);
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should still attach the discovered misses when truncation has no diagnose channel", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, added, fire } = readySource();
+      const changes: string[] = [];
+      const watcher = createWatcher(
+        {
+          onFileChange: (path) => changes.push(path),
+          listDir: entriesOf({
+            "/tmp/dir": [
+              { name: "A", dir: true },
+              { name: "B", dir: true },
+            ],
+            "/tmp/dir/B": [{ name: "inner", dir: true }],
+            "/tmp/dir/B/inner": [{ name: "c.html", dir: false }],
+            "/tmp/dir/A": [
+              { name: "p.html", dir: false },
+              { name: "q.html", dir: false },
+            ],
+          }),
+          reconcileMaxEntries: 5,
+        },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        fire();
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        // A's listing truncates on q.html — the truncation emit is optional and its
+        // absence must not take the already-discovered attaches with it.
+        expect(added).toEqual(["/tmp/dir/B", "/tmp/dir/A"]);
+        expect(changes).toEqual([
+          join("/tmp/dir", "B", "inner", "c.html"),
+          join("/tmp/dir", "A", "p.html"),
+        ]);
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should report the full path when it is exactly 160 chars", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, added, fire } = readySource();
+      const changes: string[] = [];
+      const notes: string[] = [];
+      const name = "d".repeat(160);
+      const watcher = createWatcher(
+        {
+          onFileChange: (path) => changes.push(path),
+          listDir: entriesOf({
+            "/tmp/dir": [{ name, dir: true }],
+            [join("/tmp/dir", name)]: [
+              { name: "a.html", dir: false },
+              { name: "b.html", dir: false },
+            ],
+          }),
+          reconcileMaxEntries: 2,
+          diagnose: (message) => {
+            notes.push(message);
+          },
+        },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        fire();
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        expect(added).toEqual([join("/tmp/dir", name)]);
+        expect(notes).toHaveLength(1);
+        // Boundary: only > 160 slices — at exactly 160 the name lands whole.
+        expect(notes[0]).toContain(name);
+        expect(notes[0]).not.toContain("...");
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should keep the store scope open inside a missed .hreader while pruning its noise", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, added, fire } = readySource();
+      const changes: string[] = [];
+      const watcher = createWatcher(
+        {
+          onFileChange: (path) => changes.push(path),
+          listDir: entriesOf({
+            "/tmp/dir": [
+              { name: ".hreader", dir: true },
+              { name: "plain", dir: true },
+            ],
+            "/tmp/dir/.hreader": [
+              { name: "meta.json", dir: false },
+              { name: "annotations", dir: true },
+              { name: "history", dir: true },
+              { name: "scratch.txt", dir: false },
+            ],
+            "/tmp/dir/.hreader/annotations": [{ name: "side.json", dir: false }],
+            "/tmp/dir/.hreader/history": [{ name: "h.html", dir: false }],
+            "/tmp/dir/plain": [{ name: "ok.html", dir: false }],
+          }),
+        },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        fire();
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        // .hreader attaches as the descendable store root; annotations rides it.
+        // history and scratch.txt are out of scope — never attached, never emitted.
+        expect(added).toEqual(["/tmp/dir/plain", "/tmp/dir/.hreader"]);
+        expect(changes).toEqual([
+          join("/tmp/dir", "plain", "ok.html"),
+          join("/tmp/dir", ".hreader", "meta.json"),
+          join("/tmp/dir", ".hreader", "annotations", "side.json"),
+        ]);
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should not treat a directory named meta.json as the store table for its children", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, added, fire } = readySource();
+      const changes: string[] = [];
+      const watcher = createWatcher(
+        {
+          onFileChange: (path) => changes.push(path),
+          listDir: entriesOf({
+            "/tmp/dir": [{ name: ".hreader", dir: true }],
+            "/tmp/dir/.hreader": [{ name: "meta.json", dir: true }],
+            "/tmp/dir/.hreader/meta.json": [{ name: "x.html", dir: false }],
+          }),
+        },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        fire();
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        // The len-2 gate keeps the table scope to the direct child: a directory
+        // called meta.json descends, but its contents are internal noise.
+        expect(added).toEqual(["/tmp/dir/.hreader"]);
+        expect(changes).toEqual([]);
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should prune an internal dir nested inside a normal dir", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, added, fire } = readySource();
+      const changes: string[] = [];
+      const watcher = createWatcher(
+        {
+          onFileChange: (path) => changes.push(path),
+          listDir: entriesOf({
+            "/tmp/dir": [{ name: "good", dir: true }],
+            "/tmp/dir/good": [
+              { name: ".GIT", dir: true },
+              { name: "ok.html", dir: false },
+            ],
+            "/tmp/dir/good/.GIT": [{ name: "evil.html", dir: false }],
+          }),
+        },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        fire();
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        // .GIT is pruned as an internal segment anywhere in the path — its
+        // contents must never be emitted even though its parent is a miss.
+        expect(added).toEqual(["/tmp/dir/good"]);
+        expect(changes).toEqual([join("/tmp/dir", "good", "ok.html")]);
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should do nothing when a parked ready fires after close", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, added, fire } = readySource();
+      let calls = 0;
+      const base = entriesOf({ "/tmp/dir": [{ name: "sub", dir: true }] });
+      const listDir = (
+        dir: string,
+      ): Promise<readonly { name: string; isDirectory: () => boolean }[]> => {
+        calls += 1;
+        return base(dir);
+      };
+      const changes: string[] = [];
+      const watcher = createWatcher({ onFileChange: (path) => changes.push(path), listDir }, watch);
+      watcher.add("/tmp/dir", undefined);
+      watcher.close();
+      fire();
+      await drain();
+      vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+      // The ready handler short-circuits on a dead mount; the walk never starts.
+      expect(calls).toBe(0);
+      expect(added).toEqual([]);
+      expect(changes).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should cancel a pending debounced emit on close", () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, fires } = fakeSource();
+      const changes: string[] = [];
+      const watcher = createWatcher({ onFileChange: (path) => changes.push(path) }, watch);
+      watcher.add("/tmp/dir", undefined);
+      fires[0]?.("change", "a.html");
+      watcher.close();
+      vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+      // The debounce timer parked by the event must die with the watcher.
+      expect(changes).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should leave a file-level mount to its heartbeat even when the handle offers reconcile", async () => {
+    const { watch, readyCount, fire } = readySource();
+    const changes: string[] = [];
+    let calls = 0;
+    const listDir = entriesOf({ "/tmp/dir": [{ name: "sub", dir: true }] });
+    const watcher = createWatcher(
+      {
+        onFileChange: (path) => changes.push(path),
+        listDir: (dir) => {
+          calls += 1;
+          return listDir(dir);
+        },
+      },
+      watch,
+    );
+    try {
+      watcher.add("/tmp/dir", "doc.html");
+      // Only the heartbeat parks a ready handler on a file mount — a stray
+      // reconcile registration would walk the mount for a file-level watch.
+      expect(readyCount()).toBe(1);
+      fire();
+      await drain();
+      expect(calls).toBe(0);
+    } finally {
+      watcher.close();
+    }
+  });
+
+  it("should leave a mount alone when nothing can list its directories", () => {
+    const { watch, readyCount } = readySource();
+    const watcher = createWatcher({ onFileChange: () => undefined }, watch);
+    try {
+      watcher.add("/tmp/dir", undefined);
+      // No listDir and no fs port: a reconcile that cannot list must not
+      // register at all — firing ready would only produce a swallowed throw.
+      expect(readyCount()).toBe(0);
+    } finally {
+      watcher.close();
+    }
+  });
+
+  it("should leave a mount alone when the source never reports ready", () => {
+    let calls = 0;
+    const watch: WatchFn = () => ({
+      close: () => undefined,
+      reconcile: {
+        watchedDirs: () => ["/tmp/dir"],
+        add: () => undefined,
+      },
+    });
+    const watcher = createWatcher(
+      {
+        onFileChange: () => undefined,
+        listDir: (dir) => {
+          calls += 1;
+          return entriesOf({})(dir);
+        },
+      },
+      watch,
+    );
+    try {
+      // A ready-less handle must not throw when the reconcile gate checks for it.
+      expect(() => {
+        watcher.add("/tmp/dir", undefined);
+      }).not.toThrow();
+      expect(calls).toBe(0);
+    } finally {
+      watcher.close();
+    }
+  });
+
+  it("should descend a tmp-looking directory while still dropping tmp-named leaves", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, added, fire } = readySource();
+      const changes: string[] = [];
+      const watcher = createWatcher(
+        {
+          onFileChange: (path) => changes.push(path),
+          listDir: entriesOf({
+            "/tmp/dir": [
+              { name: "backup~", dir: true },
+              { name: "z.tmp", dir: false },
+            ],
+            "/tmp/dir/backup~": [{ name: "keep.html", dir: false }],
+          }),
+        },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        fire();
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        // `backup~` is a directory — the leaf tmp rule does not apply to it.
+        expect(added).toEqual(["/tmp/dir/backup~"]);
+        expect(changes).toEqual([join("/tmp/dir", "backup~", "keep.html")]);
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should not replay tmp-named leaves inside a missed directory", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, added, fire } = readySource();
+      const changes: string[] = [];
+      const watcher = createWatcher(
+        {
+          onFileChange: (path) => changes.push(path),
+          listDir: entriesOf({
+            "/tmp/dir": [{ name: "sub", dir: true }],
+            "/tmp/dir/sub": [
+              { name: "keep.html", dir: false },
+              { name: ".hr-tmp.1.abc.keep.html", dir: false },
+              { name: "doc.html.1234567", dir: false },
+              { name: "draft.html~", dir: false },
+            ],
+          }),
+        },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        fire();
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        // The emit path runs the leaf rule through ignoredPath: tmp residue inside
+        // a missed dir must not be announced — chokidar itself would never deliver it.
+        expect(added).toEqual(["/tmp/dir/sub"]);
+        expect(changes).toEqual([join("/tmp/dir", "sub", "keep.html")]);
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should leave a mount alone when the source cannot report its watched dirs", async () => {
+    vi.useFakeTimers();
+    try {
+      let readyFn: (() => void) | undefined;
+      const watch: WatchFn = () => {
+        const handle = {
+          close: () => undefined,
+          ready: (handler: () => void) => {
+            readyFn = handler;
+          },
+        };
+        return handle;
+      };
+      const changes: string[] = [];
+      const watcher = createWatcher(
+        { onFileChange: (path) => changes.push(path), listDir: entriesOf({}) },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        // A dir mount with no `reconcile` capability must not even park a ready
+        // handler — a stray registration would run the walk against nothing.
+        expect(readyFn).toBeUndefined();
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        expect(changes).toEqual([]);
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
     }
   });
 });

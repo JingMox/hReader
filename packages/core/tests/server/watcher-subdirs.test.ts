@@ -19,13 +19,14 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { chokidarWatch, type WatchFn } from "../../src/server/watcher";
 import {
+  actUntilLibraryFrame,
   cookieOf,
   DOC,
   defaultSeed,
   httpCall,
   openSse,
-  type SseFrame,
   withServer,
 } from "./harness";
 import { withPost } from "./wire";
@@ -35,34 +36,39 @@ const settle = async (ms: number): Promise<void> =>
     setTimeout(resolve, ms);
   });
 
-const LIBRARY_WAIT_MS = 5000;
-
 /**
- * `act` may be re-run inside a bounded window: a write landing inside the watcher's
- * mount blind window is legitimately invisible to the event source, so the action is
- * retried until its `library.changed` frame shows up — instead of assuming delivery.
+ * Wraps the real chokidar source so a test can wait for the observable "initial
+ * scan finished" edge instead of racing `ready` into LIBRARY_WAIT_MS. `readyOf`
+ * resolves when the recursive mount's own ready fires — the product's reconcile
+ * registration stacks as a second once-listener on the same event.
  */
-const actUntilLibraryFrame = async (
-  sse: { readonly frames: readonly SseFrame[] },
-  needle: string,
-  act: () => void,
-): Promise<SseFrame> => {
-  const deadline = Date.now() + LIBRARY_WAIT_MS;
-  for (;;) {
-    act();
-    const windowEnd = Math.min(Date.now() + 800, deadline);
-    while (Date.now() < windowEnd) {
-      const hit = sse.frames.find(
-        (frame) => frame.event === "library.changed" && frame.data.includes(needle),
+const watching = (): {
+  readonly watch: WatchFn;
+  readonly readyOf: (dir: string) => Promise<void>;
+} => {
+  const readied = new Map<string, Promise<void>>();
+  const watch: WatchFn = (dir, onEvent, options) => {
+    const handle = chokidarWatch(dir, onEvent, options);
+    if (options.recursive) {
+      readied.set(
+        dir,
+        new Promise<void>((resolve) => {
+          handle.ready?.(() => {
+            resolve();
+          });
+        }),
       );
-      if (hit !== undefined) return hit;
-      await settle(20);
     }
-    if (Date.now() >= deadline) break;
-  }
-  throw new Error(
-    `no library.changed frame carrying ${needle}; frames=${JSON.stringify(sse.frames)}`,
-  );
+    return handle;
+  };
+  return {
+    watch,
+    readyOf: async (dir) => {
+      const ready = readied.get(dir);
+      if (ready === undefined) throw new Error(`no recursive mount recorded for ${dir}`);
+      await ready;
+    },
+  };
 };
 
 const subSeed = (workspace: string): void => {
@@ -125,18 +131,21 @@ describe("watcher · subdirectory writes broadcast library.changed", () => {
         await sse.waitFor(1);
         const from = join(ctx.workspace, "sub", "old.html");
         const to = join(ctx.workspace, "sub", "new.html");
-        await actUntilLibraryFrame(sse, "sub/new.html", () => {
+        const rename = (): void => {
           if (!existsSync(from)) writeFileSync(from, DOC, "utf8");
           renameSync(from, to);
-        });
-        await settle(400);
+        };
+        // Both halves are waited on by event: the unlink side (old name) is the
+        // one a lossy watcher drops, so it is waited on first rather than slept on.
+        // The raw stream can report the old name only inside a joined path
+        // (file-mount rename reports `<old>/<new>`), so the assertions stay on
+        // substring presence — matching the historical check.
+        const oldSide = await actUntilLibraryFrame(sse, "sub/old.html", rename);
+        const newSide = await actUntilLibraryFrame(sse, "sub/new.html", rename);
         sse.close();
 
-        expect(
-          sse.frames.some(
-            (frame) => frame.event === "library.changed" && frame.data.includes("sub/old.html"),
-          ),
-        ).toBe(true);
+        expect(oldSide.data).toContain("sub/old.html");
+        expect(newSide.data).toContain("sub/new.html");
       },
       (workspace) => {
         subSeed(workspace);
@@ -165,33 +174,49 @@ describe("watcher · subdirectory writes broadcast library.changed", () => {
   });
 
   it("should broadcast library.changed when a new folder is created in a subdirectory and a file written into it", async () => {
-    await withServer(async (ctx) => {
-      const sse = openSse(ctx.port, "/api/events", { Cookie: cookieOf(ctx.token) });
-      await sse.waitFor(1);
-      const frame = await actUntilLibraryFrame(sse, "sub/fresh/x.html", () => {
-        mkdirSync(join(ctx.workspace, "sub", "fresh"), { recursive: true });
-        writeFileSync(join(ctx.workspace, "sub", "fresh", "x.html"), DOC, "utf8");
-      });
-      sse.close();
+    const source = watching();
+    await withServer(
+      async (ctx) => {
+        const sse = openSse(ctx.port, "/api/events", { Cookie: cookieOf(ctx.token) });
+        await sse.waitFor(1);
+        // The folder is created after the mount's own ready, so its addDir is a
+        // plain observable event — no dependence on how long the initial scan took.
+        await source.readyOf(ctx.workspace);
+        const fresh = join(ctx.workspace, "sub", "fresh");
+        const frame = await actUntilLibraryFrame(sse, "sub/fresh/x.html", () => {
+          mkdirSync(fresh, { recursive: true });
+          writeFileSync(join(fresh, "x.html"), DOC, "utf8");
+        });
+        sse.close();
 
-      expect(frame.data).toContain('"path":"sub/fresh/x.html"');
-    }, subSeed);
+        expect(frame.data).toContain('"path":"sub/fresh/x.html"');
+      },
+      subSeed,
+      { watch: source.watch },
+    );
   });
 
   it("should broadcast library.changed for files under directories containing CJK, emoji, and spaces", async () => {
-    await withServer(async (ctx) => {
-      const sse = openSse(ctx.port, "/api/events", { Cookie: cookieOf(ctx.token) });
-      await sse.waitFor(1);
-      const names = ["笔记 目录", "emoji 🗂", "with space"];
-      for (const name of names) {
-        mkdirSync(join(ctx.workspace, name), { recursive: true });
-        const frame = await actUntilLibraryFrame(sse, `${name}/x.html`, () => {
-          writeFileSync(join(ctx.workspace, name, "x.html"), DOC, "utf8");
-        });
-        expect(frame.data).toContain(`"path":"${name}/x.html"`);
-      }
-      sse.close();
-    });
+    const source = watching();
+    await withServer(
+      async (ctx) => {
+        const sse = openSse(ctx.port, "/api/events", { Cookie: cookieOf(ctx.token) });
+        await sse.waitFor(1);
+        await source.readyOf(ctx.workspace);
+        const names = ["笔记 目录", "emoji 🗂", "with space"];
+        for (const name of names) {
+          const dir = join(ctx.workspace, name);
+          const frame = await actUntilLibraryFrame(sse, `${name}/x.html`, () => {
+            mkdirSync(dir, { recursive: true });
+            writeFileSync(join(dir, "x.html"), DOC, "utf8");
+          });
+          expect(frame.data).toContain(`"path":"${name}/x.html"`);
+        }
+        sse.close();
+      },
+      undefined,
+      { watch: source.watch },
+    );
   });
 
   it("should publish doc.changed — not library.changed — when the opened subdirectory doc is edited externally", async () => {
@@ -240,7 +265,9 @@ describe("watcher · internals and temp names stay silent", () => {
         writeFileSync(join(ctx.workspace, "marker.html"), `${DOC}m`, "utf8");
       });
       expect(marker.data).toContain('"path":"marker.html"');
-      await settle(500);
+      // The marker lands after the noise writes on the same mount: fs events keep
+      // write order through the debounce, so anything the internal-dir filter let
+      // through would already have published ahead of this frame.
       sse.close();
 
       const leaked = sse.frames.filter(
@@ -303,7 +330,12 @@ describe("watcher · internals and temp names stay silent", () => {
       });
       expect(patch.status).toBe(200);
       await sse.waitForEvent("doc.changed");
-      await settle(500);
+      // The sentinel is written after the patch's .hreader churn: its own frame
+      // proves every earlier workspace event already published or was filtered.
+      const sentinel = await actUntilLibraryFrame(sse, "sentinel.html", () => {
+        writeFileSync(join(ctx.workspace, "sentinel.html"), `${DOC}s`, "utf8");
+      });
+      expect(sentinel.data).toContain('"path":"sentinel.html"');
       sse.close();
 
       const leaked = sse.frames.filter(
@@ -314,26 +346,40 @@ describe("watcher · internals and temp names stay silent", () => {
   });
 
   it("should stay silent for atomic temp names inside subdirectories but still report their real neighbors", async () => {
-    await withServer(async (ctx) => {
-      const sse = openSse(ctx.port, "/api/events", { Cookie: cookieOf(ctx.token) });
-      await sse.waitFor(1);
-      writeFileSync(join(ctx.workspace, "sub", "doc.html.7654321"), DOC, "utf8");
-      writeFileSync(join(ctx.workspace, "sub", ".hr-tmp.7.abcdef.doc.html"), DOC, "utf8");
-      // A temp-shaped *directory* name does not make its contents noise: the residue
-      // rule only applies to leaf file names, like atomic.ts's own convention.
-      mkdirSync(join(ctx.workspace, "sub", "drafts.202410"), { recursive: true });
-      const control = await actUntilLibraryFrame(sse, "sub/drafts.202410/f.html", () => {
-        writeFileSync(join(ctx.workspace, "sub", "drafts.202410", "f.html"), DOC, "utf8");
-      });
-      expect(control.data).toContain('"path":"sub/drafts.202410/f.html"');
-      await settle(500);
-      sse.close();
+    const source = watching();
+    await withServer(
+      async (ctx) => {
+        const sse = openSse(ctx.port, "/api/events", { Cookie: cookieOf(ctx.token) });
+        await sse.waitFor(1);
+        await source.readyOf(ctx.workspace);
+        writeFileSync(join(ctx.workspace, "sub", "doc.html.7654321"), DOC, "utf8");
+        writeFileSync(join(ctx.workspace, "sub", ".hr-tmp.7.abcdef.doc.html"), DOC, "utf8");
+        // A temp-shaped *directory* name does not make its contents noise: the residue
+        // rule only applies to leaf file names, like atomic.ts's own convention.
+        const drafts = join(ctx.workspace, "sub", "drafts.202410");
+        const control = await actUntilLibraryFrame(sse, "sub/drafts.202410/f.html", () => {
+          mkdirSync(drafts, { recursive: true });
+          writeFileSync(join(drafts, "f.html"), DOC, "utf8");
+        });
+        expect(control.data).toContain('"path":"sub/drafts.202410/f.html"');
+        // The sentinel shares the temp files' directory and is written last: fs
+        // events for one watched directory keep write order, so a temp name that
+        // slipped the residue filter would have published before this frame —
+        // asserting here needs no grace window.
+        const sentinel = await actUntilLibraryFrame(sse, "sub/sentinel.html", () => {
+          writeFileSync(join(ctx.workspace, "sub", "sentinel.html"), DOC, "utf8");
+        });
+        expect(sentinel.data).toContain('"path":"sub/sentinel.html"');
+        sse.close();
 
-      const leaked = sse.frames.filter(
-        (frame) => frame.data.includes(".hr-tmp") || frame.data.includes("doc.html.7654321"),
-      );
-      expect(leaked).toEqual([]);
-    }, subSeed);
+        const leaked = sse.frames.filter(
+          (frame) => frame.data.includes(".hr-tmp") || frame.data.includes("doc.html.7654321"),
+        );
+        expect(leaked).toEqual([]);
+      },
+      subSeed,
+      { watch: source.watch },
+    );
   });
 });
 
@@ -350,7 +396,8 @@ describe("watcher · symlink boundaries", () => {
           writeFileSync(join(ctx.workspace, "marker.html"), `${DOC}m`, "utf8");
         });
         expect(marker.data).toContain('"path":"marker.html"');
-        await settle(500);
+        // The outside write precedes the marker; the mount never reports a frame
+        // for it — the marker proves the watch stream is live and caught up.
         sse.close();
 
         const leaked = sse.frames.filter(
@@ -372,7 +419,6 @@ describe("watcher · symlink boundaries", () => {
           writeFileSync(join(ctx.workspace, "marker.html"), `${DOC}m`, "utf8");
         });
         const health = await httpCall(ctx.port, { path: "/healthz" });
-        await settle(400);
         sse.close();
 
         expect(frame.data).toContain('"path":"marker.html"');

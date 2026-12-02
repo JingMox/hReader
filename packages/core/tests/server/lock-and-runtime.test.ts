@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
+import { metaLockOf } from "../../src/io/doc-meta-store";
 import { nodePatchDeps } from "../../src/io/node-fs";
 import { acquireLock } from "../../src/io/lock";
 import { resolveTarget } from "../../src/io/paths";
@@ -15,11 +16,13 @@ import type { SseEvent } from "../../src/server/contracts";
 import { createEventRing } from "../../src/server/event-ring";
 import { createHub } from "../../src/server/hub";
 import { revisionOf } from "../../src/server/revision";
+import { matchRoute } from "../../src/server/routes";
 import type { Runtime } from "../../src/server/runtime";
 import { createRuntime } from "../../src/server/runtime";
 import { nodeStyleDeps } from "../../src/style";
 import { depsOf, fakeFs, fixedClock, recordingSleep } from "../io/harness";
 import { requestLike, watcherLike } from "./casts";
+import { mountLog, tapRing } from "./observe";
 
 const NOW = 1_700_000_000_000;
 const LOCK = "/ws/.hreader/locks/lock.lock";
@@ -51,18 +54,10 @@ const fsWithSwap = (base: FileSystem, lock: string, stealNonce: string): FileSys
 const ringOf = (): {
   ring: ReturnType<typeof createEventRing>;
   hub: ReturnType<typeof createHub>;
+  tap: ReturnType<typeof tapRing>;
 } => {
-  const ring = createEventRing(16);
-  return { ring, hub: createHub({ ring, heartbeatMs: 60_000 }) };
-};
-
-const waitFor = async (ready: () => boolean, budgetMs = 3000): Promise<void> => {
-  const deadline = Date.now() + budgetMs;
-  while (!ready() && Date.now() < deadline) {
-    await new Promise((resolve) => {
-      setTimeout(resolve, 10);
-    });
-  }
+  const tap = tapRing(createEventRing(16));
+  return { ring: tap.ring, hub: createHub({ ring: tap.ring, heartbeatMs: 60_000 }), tap };
 };
 
 describe("lock · stolen-copy CAS mismatch", () => {
@@ -127,17 +122,14 @@ describe("runtime · workspace via symlink", () => {
     dirs.push(linkRoot);
     const linkWs = join(linkRoot, "ws-link");
     symlinkSync(realWs, linkWs);
-    const { ring, hub } = ringOf();
-    const fires: ((event: string, name: string | undefined) => void)[] = [];
+    const { ring, hub, tap } = ringOf();
+    const mounts = mountLog(watcherLike);
     const runtime = createRuntime(
       { workspace: linkWs, docId: "doc.html", bodyMs: 200 },
       {
         patch: nodePatchDeps,
         style: nodeStyleDeps(linkWs),
-        watch: (_dir, onEvent) => {
-          fires.push(onEvent);
-          return watcherLike();
-        },
+        watch: mounts.watch,
       },
       hub,
     );
@@ -148,11 +140,11 @@ describe("runtime · workspace via symlink", () => {
       // on the symlink path, active.realPath mismatched → both library.changed
       // and doc.changed fired; after the fix both route to doc.changed (sha
       // dedup leaves one).
-      await waitFor(() => fires.length >= 2);
+      await mounts.whenMounted((attached) => attached.length >= 2);
       await runtime.remember("doc.html");
       writeFileSync(join(realWs, "doc.html"), DOC.replace("一", "二"), "utf8");
-      for (const fire of fires) fire("change", "doc.html");
-      await waitFor(() => ring.since(0).events.length > 0);
+      for (const mount of mounts.mounts) mount.emit("change", "doc.html");
+      await tap.next((event) => event.type === "doc.changed");
       const events = ring.since(0).events;
       const types = events.map((event) => event.type);
       expect(types).toContain("doc.changed");
@@ -173,26 +165,23 @@ describe("runtime · active document fails to load", () => {
     // must reject → doc.error.
     const workspace = tmp("hr-loaderr-ws-");
     writeFileSync(join(workspace, "doc.html"), DOC, "utf8");
-    const { ring, hub } = ringOf();
-    const fires: ((event: string, name: string | undefined) => void)[] = [];
+    const { ring, hub, tap } = ringOf();
+    const mounts = mountLog(watcherLike);
     const runtime = createRuntime(
       { workspace, docId: "doc.html", bodyMs: 200 },
       {
         patch: nodePatchDeps,
         style: nodeStyleDeps(workspace),
-        watch: (_dir, onEvent) => {
-          fires.push(onEvent);
-          return watcherLike();
-        },
+        watch: mounts.watch,
       },
       hub,
     );
     try {
-      await waitFor(() => fires.length > 0);
+      await mounts.whenMounted((attached) => attached.length > 0);
       await runtime.remember("doc.html");
       writeFileSync(join(workspace, "doc.html"), Buffer.from([0x61, 0xff, 0xfe, 0x62]));
-      for (const fire of fires) fire("change", "doc.html");
-      await waitFor(() => ring.since(0).events.length > 0);
+      for (const mount of mounts.mounts) mount.emit("change", "doc.html");
+      await tap.next((event) => event.type === "doc.error");
       const types = ring.since(0).events.map((event) => event.type);
       expect(types).toContain("doc.error");
       expect(types).not.toContain("doc.changed");
@@ -211,13 +200,19 @@ describe("runtime · in-flight events vs concurrent writes", () => {
     // events with identical bytes).
     const workspace = tmp("hr-inflight-ws-");
     writeFileSync(join(workspace, "doc.html"), DOC, "utf8");
-    const { ring, hub } = ringOf();
-    const fires: ((event: string, name: string | undefined) => void)[] = [];
-    // The gate: hang the 2nd readFile after arm (the one inside load), leaving
-    // noteWrite a window to cut in.
-    let held: (() => void) | undefined;
+    const { ring, hub, tap } = ringOf();
+    const mounts = mountLog(watcherLike);
+    // The gate: park the chain's second armed readFile (the load read inside
+    // loadOfPath — its last fs step), leaving noteWrite a deterministic window
+    // to cut in. `reached` resolves when the read is actually held — the chain's
+    // position is proven, not guessed.
     let armed = false;
     let reads = 0;
+    let release: (() => void) | undefined;
+    let arrived: (() => void) | undefined;
+    const reached = new Promise<void>((resolve) => {
+      arrived = resolve;
+    });
     const patch = {
       ...nodePatchDeps,
       fs: {
@@ -226,10 +221,12 @@ describe("runtime · in-flight events vs concurrent writes", () => {
           const bytes = await nodePatchDeps.fs.readFile(path);
           if (armed) {
             reads += 1;
-            if (reads === 2)
+            if (reads === 2) {
+              arrived?.();
               await new Promise<void>((resolve) => {
-                held = resolve;
+                release = resolve;
               });
+            }
           }
           return bytes;
         },
@@ -240,21 +237,18 @@ describe("runtime · in-flight events vs concurrent writes", () => {
       {
         patch,
         style: nodeStyleDeps(workspace),
-        watch: (_dir, onEvent) => {
-          fires.push(onEvent);
-          return watcherLike();
-        },
+        watch: mounts.watch,
       },
       hub,
     );
     try {
-      await waitFor(() => fires.length > 0);
+      await mounts.whenMounted((attached) => attached.length > 0);
       const target = await runtime.remember("doc.html");
       const after = DOC.replace("一", "二");
       writeFileSync(join(workspace, "doc.html"), after, "utf8");
       armed = true;
-      for (const fire of fires) fire("change", "doc.html");
-      await waitFor(() => held !== undefined);
+      for (const mount of mounts.mounts) mount.emit("change", "doc.html");
+      await reached;
       runtime.noteWrite({
         reply: { status: 200, headers: {}, body: "" },
         target,
@@ -262,8 +256,14 @@ describe("runtime · in-flight events vs concurrent writes", () => {
         changed: true,
         changedNodes: [],
       });
-      held?.();
-      await waitFor(() => ring.since(0).events.length > 0);
+      release?.();
+      // One macrotask boundary drains the chain's remaining microtasks (parse →
+      // last-mile dedupe verdict): the frame count below is final, not sampled
+      // mid-flight.
+      await new Promise<void>((resolve) => {
+        setImmediate(resolve);
+      });
+      await tap.next((event) => event.type === "doc.changed");
       const types = ring.since(0).events.map((event) => event.type);
       // Only the noteWrite one: the in-flight fs event is deduped at publish by
       // same-sha, so no second event goes out.
@@ -279,26 +279,23 @@ describe("runtime · library change with no active document", () => {
   it("should publish library.changed and never doc.changed before any document is opened", async () => {
     const workspace = tmp("hr-nodoc-ws-");
     writeFileSync(join(workspace, "loose.html"), DOC, "utf8");
-    const { ring, hub } = ringOf();
-    const fires: ((event: string, name: string | undefined) => void)[] = [];
+    const { ring, hub, tap } = ringOf();
+    const mounts = mountLog(watcherLike);
     const runtime = createRuntime(
       { workspace, docId: "doc.html", bodyMs: 200 },
       {
         patch: nodePatchDeps,
         style: nodeStyleDeps(workspace),
-        watch: (_dir, onEvent) => {
-          fires.push(onEvent);
-          return watcherLike();
-        },
+        watch: mounts.watch,
       },
       hub,
     );
 
     try {
-      // The directory watcher attaches after realpath resolution: wait for the attach (an emit captured in fires) before firing.
-      await waitFor(() => fires.length > 0);
-      for (const fire of fires) fire("change", "loose.html"); // remember is never called: active stays undefined.
-      await waitFor(() => ring.since(0).events.length > 0);
+      // The directory watcher attaches after realpath resolution: wait for the attach (a recorded mount) before firing.
+      await mounts.whenMounted((attached) => attached.length > 0);
+      for (const mount of mounts.mounts) mount.emit("change", "loose.html"); // remember is never called: active stays undefined.
+      await tap.next((event) => event.type === "library.changed");
       const events: readonly SseEvent[] = ring.since(0).events;
 
       expect(events[0]?.type).toBe("library.changed");
@@ -341,8 +338,8 @@ describe("runtime · route without docId falls back to the default document", ()
 });
 
 const firstPublishEvents = async (workspace: string): Promise<readonly SseEvent[]> => {
-  const { ring, hub } = ringOf();
-  const fires: ((event: string, name: string | undefined) => void)[] = [];
+  const { ring, hub, tap } = ringOf();
+  const mounts = mountLog(watcherLike);
   // First readFile fails: noteWrite's modelOfPath cannot build a model →
   // state.load stays undefined.
   let reads = 0;
@@ -362,16 +359,13 @@ const firstPublishEvents = async (workspace: string): Promise<readonly SseEvent[
     {
       patch,
       style: nodeStyleDeps(workspace),
-      watch: (_dir, onEvent) => {
-        fires.push(onEvent);
-        return watcherLike();
-      },
+      watch: mounts.watch,
     },
     hub,
   );
   try {
-    return await publishFirstChange(runtime, workspace, ring, (name) => {
-      for (const fire of fires) fire("change", name);
+    return await publishFirstChange(runtime, workspace, tap, ring, (name) => {
+      for (const mount of mounts.mounts) mount.emit("change", name);
     });
   } finally {
     runtime.close();
@@ -382,6 +376,7 @@ const firstPublishEvents = async (workspace: string): Promise<readonly SseEvent[
 const publishFirstChange = async (
   runtime: Runtime,
   workspace: string,
+  tap: ReturnType<typeof tapRing>,
   ring: ReturnType<typeof createEventRing>,
   emit: (name: string) => void,
 ): Promise<readonly SseEvent[]> => {
@@ -394,7 +389,9 @@ const publishFirstChange = async (
     changedNodes: [],
   });
   emit("doc.html");
-  await waitFor(() => ring.since(0).events.filter((e) => e.type === "doc.changed").length >= 2);
+  const isDocChanged = (event: SseEvent): boolean => event.type === "doc.changed";
+  const first = await tap.next(isDocChanged);
+  await tap.next(isDocChanged, { since: first.id });
   return ring.since(0).events;
 };
 
@@ -413,5 +410,84 @@ describe("runtime · first publish (no model in previous yet)", () => {
     // A real sha prefix ≠ noteWrite's fake "000…": proves this event came from
     // publishChanged, not a self-write echo.
     expect(payload).not.toContain('"revision":"0000000000000000"');
+  });
+});
+
+describe("runtime · doc.meta dedupe", () => {
+  it("should publish doc.meta exactly once when a store event lands inside the write window", async () => {
+    // The window: setDocMeta commits meta.json inside work(), then lock.release
+    // still has to read+unlink the lock before noteWritten folds the record into
+    // the store watcher's snapshot. A meta-file event landing inside that window
+    // diffs the committed table against a stale snapshot and announces the same
+    // doc.meta the dispatch is about to publish — the duplicate frame (G56).
+    const workspace = tmp("hr-metadup-ws-");
+    writeFileSync(join(workspace, "doc.html"), DOC, "utf8");
+    const storeDir = join(workspace, ".hreader");
+    const lockPath = metaLockOf(storeDir);
+    const { ring, hub, tap } = ringOf();
+    const mounts = mountLog(watcherLike);
+    // The gate: park the release's unlink. `isParked` resolving means work()
+    // already returned (the commit is on disk) while noteWritten has not run —
+    // the exact interleave the watcher echo needs.
+    let armed = false;
+    let held: (() => void) | undefined;
+    let parked: (() => void) | undefined;
+    const isParked = new Promise<void>((resolve) => {
+      parked = resolve;
+    });
+    const patch = {
+      ...nodePatchDeps,
+      fs: {
+        ...nodePatchDeps.fs,
+        unlink: async (path: string) => {
+          if (armed && path === lockPath) {
+            parked?.();
+            await new Promise<void>((resolve) => {
+              held = resolve;
+            });
+          }
+          await nodePatchDeps.fs.unlink(path);
+        },
+      },
+    };
+    const runtime = createRuntime(
+      { workspace, docId: "doc.html", bodyMs: 200 },
+      { patch, style: nodeStyleDeps(workspace), watch: mounts.watch },
+      hub,
+    );
+    try {
+      // The .hreader file mount attaches once the store seed settles; the emit
+      // below goes through its name filter into onMetaFile like a real fs event.
+      await mounts.whenMounted((attached) => attached.some((mount) => mount.dir === storeDir));
+      const metaMount = mounts.mounts.find((mount) => mount.dir === storeDir);
+      expect(metaMount).toBeDefined();
+      const body = JSON.stringify({ tags: ["x"] });
+      const req = requestLike({
+        on: (event: string, handler: (chunk?: Buffer) => void) => {
+          if (event === "data") handler(Buffer.from(body));
+          if (event === "end") handler();
+          return req;
+        },
+      });
+      const matched = matchRoute("POST", "/api/doc/doc.html/meta");
+      if (matched.kind !== "route") throw new Error("meta route did not match");
+      armed = true;
+      const pending = runtime.dispatch(matched.route, matched.params, req);
+      // meta.json is committed; dispatch is held inside lock.release.
+      await isParked;
+      metaMount?.emit("change", "meta.json");
+      // The store-side announce lands first — an event edge, not a sleep.
+      await tap.next((event) => event.type === "doc.meta");
+      held?.();
+      const reply = await pending;
+      expect(reply.status).toBe(200);
+      const frames = ring.since(0).events.filter((event) => event.type === "doc.meta");
+      // One logical meta change announces once: the store watcher already
+      // published this record, so dispatch's own publish must dedupe away.
+      expect(frames).toHaveLength(1);
+    } finally {
+      runtime.close();
+      hub.close();
+    }
   });
 });

@@ -38,8 +38,13 @@ export interface StoreWatch {
   readonly onMetaFile: () => Promise<void>;
   /** A path under `.hreader/annotations/` was touched: resolves once it is reconciled. */
   readonly onSidecarFile: (path: string) => Promise<void>;
-  /** The HTTP write path's just-committed result, folded into the snapshots. */
-  readonly noteWritten: (written: Written) => void;
+  /**
+   * The HTTP write path's just-committed result, folded into the snapshots.
+   * `metaAlreadyAnnounced` reports whether the meta record it carries was
+   * already published by a reconcile — the dispatch's own doc.meta publish is
+   * the duplicate when it is true.
+   */
+  readonly noteWritten: (written: Written) => { readonly metaAlreadyAnnounced: boolean };
 }
 
 /** What the panel shows per doc: tags and the source link (provenance never moves). */
@@ -119,6 +124,10 @@ export const createStoreWatch = (input: {
   // Meta snapshot: docId -> fingerprint of (tags, sourceUrl). A Map — `__proto__.html`
   // is a legal docId and would poison an object's property bag.
   let metaFps = new Map<string, string>();
+  // Announced-state marker: only fingerprints a doc.meta frame actually
+  // published — metaFps can't serve that role because the seed fills it
+  // silently, so equality there proves nothing about what the reader was told.
+  const metaAnnounced = new Map<string, string>();
   // Sidecar snapshot: file path -> last seen content hash + the docId the file
   // declared (learned lazily; the only way an unlink can still name its doc).
   const sidecars = new Map<string, SidecarEntry>();
@@ -158,7 +167,12 @@ export const createStoreWatch = (input: {
         if (!next.has(docId)) changed.push(docId);
       }
       metaFps = next;
-      for (const docId of changed) hub.publish("doc.meta", { docId });
+      for (const docId of changed) {
+        const fp = next.get(docId);
+        if (fp === undefined) metaAnnounced.delete(docId);
+        else metaAnnounced.set(docId, fp);
+        hub.publish("doc.meta", { docId });
+      }
       return;
     }
   };
@@ -242,10 +256,18 @@ export const createStoreWatch = (input: {
     onMetaFile: () => enqueue(reconcileMeta),
     onSidecarFile: (path) => enqueue(() => reconcileSidecar(path)),
     noteWritten: (written) => {
-      if (written.meta === undefined && written.sidecarRevision === undefined) return;
+      if (written.meta === undefined && written.sidecarRevision === undefined) {
+        return { metaAlreadyAnnounced: false };
+      }
       generation += 1;
+      let metaAlreadyAnnounced = false;
       if (written.meta !== undefined) {
-        metaFps.set(written.target.relative, fingerprintOf(written.meta));
+        const fp = fingerprintOf(written.meta);
+        // Compare before folding: a reconcile that ran inside the write window
+        // already announced this exact record — dispatch's publish would echo it.
+        metaAlreadyAnnounced = metaAnnounced.get(written.target.relative) === fp;
+        metaFps.set(written.target.relative, fp);
+        metaAnnounced.set(written.target.relative, fp);
       }
       if (written.sidecarRevision !== undefined) {
         sidecars.set(annotationFileOf(written.target), {
@@ -253,6 +275,7 @@ export const createStoreWatch = (input: {
           fp: written.sidecarRevision,
         });
       }
+      return { metaAlreadyAnnounced };
     },
   };
 };

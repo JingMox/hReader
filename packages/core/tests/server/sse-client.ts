@@ -1,7 +1,7 @@
 // SSE test connection — frames split on blank lines, event-driven waiting,
 // deadline diagnostics.
 //
-// The two entries divide the work as follows:
+// The entries divide the work as follows:
 // - `waitFor(n)`: use when the **frame count is known** (e.g. only the first
 //   `ready` frame); it waits for "at least n frames" and does not care about
 //   event names.
@@ -9,6 +9,9 @@
 //   5xx `error`) — never count frames for an event that may span several,
 //   because `doc.error` / `library.changed` can interleave and frame counting
 //   would bind a nondeterministic quantity into the case.
+// - `waitForFrames(match, n)`: use when **waiting by event and content** (e.g.
+//   "the second doc.annotations for doc.html"): unrelated events like a late
+//   `library.changed` never move the counter, and ring ids never enter it.
 // Both are driven by the socket's `data` event; the wait ceiling is
 // `SSE_DEADLINE_MS`, and a timeout throws an error with a frame listing from
 // this module — never left to vitest's `Test timed out`.
@@ -136,6 +139,11 @@ interface SseConnection {
   readonly frames: SseFrame[];
   readonly waitFor: (count: number) => Promise<SseFrame[]>;
   readonly waitForEvent: (event: string, deadlineMs?: number) => Promise<SseFrame>;
+  readonly waitForFrames: (
+    match: (frame: SseFrame) => boolean,
+    count: number,
+    deadlineMs?: number,
+  ) => Promise<SseFrame[]>;
   readonly close: () => void;
 }
 
@@ -177,13 +185,18 @@ const waitUntil = <T extends SseFrame | SseFrame[]>(
     settle();
   });
 
-/** Build the two wait entries: `waitFor` counts frames, `waitForEvent` matches event names. */
+/** Build the wait entries: `waitFor` counts frames, `waitForEvent` matches event names, `waitForFrames` matches a predicate — the last two are how tests wait on event type and content without binding to frame order or ring ids. */
 const waitersOf = (
   context: SseWaitContext,
   timeoutMs: number,
 ): {
   readonly waitFor: (count: number) => Promise<SseFrame[]>;
   readonly waitForEvent: (event: string, deadlineMs?: number) => Promise<SseFrame>;
+  readonly waitForFrames: (
+    match: (frame: SseFrame) => boolean,
+    count: number,
+    deadlineMs?: number,
+  ) => Promise<SseFrame[]>;
 } => ({
   waitFor: (count) =>
     waitUntil(
@@ -197,6 +210,16 @@ const waitersOf = (
       context,
       () => context.frames.find((frame) => frame.event === event),
       `event=${event}`,
+      deadlineMs,
+    ),
+  waitForFrames: (match, count, deadlineMs = timeoutMs) =>
+    waitUntil(
+      context,
+      () => {
+        const hits = context.frames.filter(match);
+        return hits.length >= count ? hits : undefined;
+      },
+      `${String(count)} matching frames`,
       deadlineMs,
     ),
 });

@@ -3,13 +3,19 @@
 // would be swallowed whole) — byte-sha dedup happens downstream in `publishChanged`; that's the content-level judgment.
 
 import * as nodePath from "node:path";
-import { basename, join, relative, sep } from "node:path";
+import { basename, dirname, join, relative, sep } from "node:path";
 
 import { watch, type MatchFunction } from "chokidar";
 
 import { isTmpFileName } from "../io/atomic";
+import type { FileStat, FileSystem } from "../io/ports";
 
 export const DEBOUNCE_MS = 100;
+
+/** Bound on one ready-reconcile's entry walk: a doc library is human-scale, so a pathological
+ *  tree past this cap keeps its already-found attach set but stops walking — the source's own
+ *  recursion still covers the subtree from every attached dir downward. */
+const RECONCILE_MAX_ENTRIES = 50_000;
 
 /** Blind-window reconcile heartbeat: between mount and ready the event source sees no writes; reconcile watched files on a fixed interval
  *  (sha dedup is downstream); stops on the first real event or on ready. Ready can take tens of seconds
@@ -22,16 +28,52 @@ export interface Watcher {
   readonly close: () => void;
 }
 
+/** One directory-listing entry for the ready-reconcile walk — Dirent-shaped. */
+interface WalkEntry {
+  readonly name: string;
+  readonly isDirectory: () => boolean;
+}
+
+/** Directory-ness over the fs port: lstat reports a symlink itself, so a linked dir stays a leaf and is never descended. */
+const isDirStat = (stat: FileStat): boolean => !stat.isFile() && !stat.isSymbolicLink();
+
+/** Directory listing over the fs port — the only node:fs touch is io/node-fs.ts, so the walk gets names from readdir and entry kinds from per-name lstat. */
+const listDirOf =
+  (fs: FileSystem) =>
+  async (dir: string): Promise<readonly WalkEntry[]> => {
+    const names = await fs.readdir(dir);
+    return Promise.all(
+      names.map(async (name) => {
+        const stat = await fs.lstat(join(dir, name));
+        return { name, isDirectory: () => isDirStat(stat) };
+      }),
+    );
+  };
+
 interface WatcherInput {
   /** `probe` = blind-window reconcile heartbeat (not a real event): downstream only content-compares active documents — inactive paths mustn't publish on it. */
   readonly onFileChange: (path: string, probe?: boolean) => void;
+  /** The fs port the ready-reconcile walk lists through (runtime always passes it). */
+  readonly fs?: FileSystem;
+  /** Directory listing for the ready-reconcile walk — injected in tests for the failure paths; defaults to the fs port when present. */
+  readonly listDir?: (dir: string) => Promise<readonly WalkEntry[]>;
+  /** Entry budget for one ready-reconcile walk — tests inject a small number so the truncation path is covered without walking 50k entries. */
+  readonly reconcileMaxEntries?: number;
+  /** Server diagnostics outlet — the same channel bind/daemon diagnostics use. */
+  readonly diagnose?: (message: string) => void;
 }
 
 /** The handle only needs to be closable: chokidar's `close()` returns a Promise, an injected `fs.watch` substitute returns void — both satisfy.
- *  `ready` is optional reporting: source-ready = mount blind window ends (chokidar 'ready' fires after the initial scan). */
+ *  `ready` is optional reporting: source-ready = mount blind window ends (chokidar 'ready' fires after the initial scan).
+ *  `reconcile` is the source-level attach bookkeeping the ready-reconcile needs: which directories are actually
+ *  watched, and the way to attach one the source missed — both-or-neither, absent on sources that cannot say. */
 interface WatchHandle {
   readonly close: () => void;
   readonly ready?: (handler: () => void) => void;
+  readonly reconcile?: {
+    readonly watchedDirs: () => readonly string[];
+    readonly add: (dir: string) => void;
+  };
 }
 
 /** `recursive` is true only for whole-directory mounts; a watched-file mount stays shallow — it filters a single file by name. */
@@ -113,6 +155,21 @@ export const isLibraryPath = (
   return !isTmpFileName(name) && !name.endsWith("~");
 };
 
+/** The ignore rule the mount and the ready-reconcile walk share: internal segments prune whole
+ *  subtrees except the store scope (`.hreader` itself, its table file, everything under
+ *  `annotations/`); a directory is otherwise descended, while a leaf additionally passes the
+ *  tmp/backup name rule through isLibraryPath. */
+const ignoredPath = (dir: string, path: string, isDirectory: boolean): boolean => {
+  const segments = relative(dir, path).split(sep);
+  if (hasInternalSegment(segments)) {
+    // Store scope stays open: `.hreader` descends so meta.json and annotations/**
+    // reach the event stream; every other internal segment is pruned whole.
+    return !inStoreScope(segments);
+  }
+  if (isDirectory) return false;
+  return !isLibraryPath(dir, path);
+};
+
 /**
  * The default event source. chokidar normalizes platform differences (editor rename-style atomic saves,
  * unlink→add flicker) into add/change/unlink; `ignoreInitial` skips the existing-state scan. Whole-dir
@@ -125,17 +182,9 @@ export const isLibraryPath = (
  * The `error` event has no up-propagation channel: a watch failure just means "no more change reports" —
  * an empty handler avoids EventEmitter crashing the process on an unlistened error.
  */
-const chokidarWatch: WatchFn = (dir, onEvent, options) => {
-  const ignored: MatchFunction = (path, stats) => {
-    const segments = relative(dir, path).split(sep);
-    if (hasInternalSegment(segments)) {
-      // Store scope stays open: `.hreader` descends so meta.json and annotations/**
-      // reach the event stream; every other internal segment is pruned whole.
-      return !inStoreScope(segments);
-    }
-    if (stats === undefined || stats.isDirectory()) return false;
-    return !isLibraryPath(dir, path);
-  };
+export const chokidarWatch: WatchFn = (dir, onEvent, options) => {
+  const ignored: MatchFunction = (path, stats) =>
+    ignoredPath(dir, path, stats === undefined || stats.isDirectory());
   const watcher = watch(dir, {
     // Under exactOptionalPropertyTypes, depth can only be "absent or a number" — never explicit undefined.
     ...(options.recursive ? {} : { depth: 0 }),
@@ -174,6 +223,13 @@ const chokidarWatch: WatchFn = (dir, onEvent, options) => {
     ready: (handler) => {
       watcher.once("ready", handler);
     },
+    reconcile: {
+      watchedDirs: () => Object.keys(watcher.getWatched()),
+      /* v8 ignore next 3 */ // attaching a missed dir only runs when the initial scan lost one — no deterministic way to starve real chokidar of an addDir in a test
+      add: (path) => {
+        watcher.add(path);
+      },
+    },
   };
 };
 
@@ -204,6 +260,88 @@ const schedulerOf = (input: WatcherInput): Scheduler => {
   };
 };
 
+/**
+ * One-shot reconcile for a whole-directory mount, run at source `ready`. The initial scan can
+ * silently drop an `addDir` batch (the FSEvents loss a saturated CPU produces); with per-directory
+ * fs.watch the folder then stays unwatched forever and every write inside it is invisible. The walk
+ * applies the same ignore rules the source mount uses, attaches the top-most directories the source
+ * never attached (a nested miss rides its missed ancestor's `add`, which re-scans the subtree), and
+ * emits `add` through the normal event path for each leaf inside a missed dir so writes that already
+ * landed are published once. Bounded by RECONCILE_MAX_ENTRIES, idempotent, never periodic.
+ */
+const reconcileMount = async (
+  dir: string,
+  reconcile: NonNullable<WatchHandle["reconcile"]>,
+  emit: (event: string, name: string | undefined) => void,
+  listDir: (dir: string) => Promise<readonly WalkEntry[]>,
+  isLive: () => boolean,
+  maxEntries: number,
+  diagnose: ((message: string) => void) | undefined,
+): Promise<void> => {
+  try {
+    const watched = new Set(reconcile.watchedDirs());
+    // The root must report itself watched: a source that lost track of the mount itself can't
+    // be trusted to diff — bail rather than re-attaching (and re-publishing) the whole tree.
+    if (!watched.has(dir)) return;
+    const missedDirs = new Set<string>();
+    const contents = new Map<string, string[]>();
+    const queue: string[] = [dir];
+    let visited = 0;
+    let truncatedAt: string | undefined;
+    while (isLive()) {
+      const current = queue.pop();
+      if (current === undefined) break;
+      if (!watched.has(current)) missedDirs.add(current);
+      let entries: readonly WalkEntry[];
+      try {
+        entries = await listDir(current);
+      } catch {
+        // A vanished or unreadable dir simply contributes no subtree.
+        continue;
+      }
+      const files: string[] = [];
+      for (const entry of entries) {
+        visited += 1;
+        if (visited > maxEntries) {
+          truncatedAt = current;
+          break;
+        }
+        const abs = join(current, entry.name);
+        const isDir = entry.isDirectory();
+        // A symlinked dir lists isDirectory() false — it is a leaf, never descended.
+        if (ignoredPath(dir, abs, isDir)) continue;
+        if (isDir) queue.push(abs);
+        else files.push(abs);
+      }
+      contents.set(current, files);
+      if (visited > maxEntries) break;
+    }
+    if (truncatedAt !== undefined) {
+      // One diagnostic, workspace-relative and bounded: the cap hit means some subtree past
+      // this dir never entered the walk — its discovered attaches still landed, deeper ones did not.
+      const shown = relative(dir, truncatedAt) || ".";
+      diagnose?.(
+        `watch: 就绪巡检在 ${shown.length > 160 ? `${shown.slice(0, 157)}...` : shown} 下达到 ${String(
+          maxEntries,
+        )} 条目上限，更深的子树未纳入监视`,
+      );
+    }
+    if (!isLive()) return;
+    for (const missed of missedDirs) {
+      // Attach only the top-most misses: their add() re-scans the subtree, so nested misses
+      // are covered without a second attach.
+      if (watched.has(dirname(missed))) reconcile.add(missed);
+    }
+    for (const missed of missedDirs) {
+      for (const file of contents.get(missed) ?? []) {
+        emit("add", relative(dir, file));
+      }
+    }
+  } catch {
+    // Best-effort: any failure leaves the mount exactly as it was before ready.
+  }
+};
+
 export const createWatcher = (input: WatcherInput, watchFn: WatchFn = chokidarWatch): Watcher => {
   interface Entry {
     readonly handle: WatchHandle;
@@ -227,24 +365,20 @@ export const createWatcher = (input: WatcherInput, watchFn: WatchFn = chokidarWa
           poll = undefined;
         }
       };
-      const handle = watchFn(
-        dir,
-        (event, name) => {
-          if (!FILE_EVENTS.has(event)) return;
-          // An empty name is a referent-less event like "the root dir itself": join(dir,"") would report the root as a file — swallow it.
-          if (name === undefined || name === "") return;
-          if (file !== undefined && name !== file) return;
-          // A real event for the watched file arriving = the blind window has ended — the reconcile heartbeat stops (debounce still queues).
-          stopPoll();
-          scheduler.schedule(join(dir, name));
-        },
-        { recursive: file === undefined },
-      );
+      const onEvent = (event: string, name: string | undefined): void => {
+        if (!FILE_EVENTS.has(event)) return;
+        // An empty name is a referent-less event like "the root dir itself": join(dir,"") would report the root as a file — swallow it.
+        if (name === undefined || name === "") return;
+        if (file !== undefined && name !== file) return;
+        // A real event for the watched file arriving = the blind window has ended — the reconcile heartbeat stops (debounce still queues).
+        stopPoll();
+        scheduler.schedule(join(dir, name));
+      };
+      const handle = watchFn(dir, onEvent, { recursive: file === undefined });
       watchers.set(key, { handle, stop: stopPoll });
       // Mount blind window: writes landing between watch() and source-ready are invisible to the source (the initial scan counts them as existing state).
       // Reconcile watched files on a fixed heartbeat (sha dedup downstream, same bytes → no event): the convergence period shrinks from
-      // "wait for ready" to one heartbeat interval; stops when either a real event or ready arrives first. A whole-directory watch has
-      // no single file to re-read — its blind window can only converge on the next event.
+      // "wait for ready" to one heartbeat interval; stops when either a real event or ready arrives first.
       const target = file === undefined ? undefined : join(dir, file);
       if (target !== undefined && handle.ready !== undefined) {
         poll = setInterval(() => {
@@ -255,6 +389,31 @@ export const createWatcher = (input: WatcherInput, watchFn: WatchFn = chokidarWa
           stopPoll();
           if (!watchers.has(key)) return;
           input.onFileChange(target, true);
+        });
+        return;
+      }
+      // A whole-directory watch has no single file to re-read: at ready it instead reconciles the
+      // directories the initial scan missed — attaching them and publishing their library leaves —
+      // so a dropped addDir batch cannot leave a folder unwatched forever.
+      const reconcile = handle.reconcile;
+      const listDir = input.listDir ?? (input.fs === undefined ? undefined : listDirOf(input.fs));
+      if (
+        file === undefined &&
+        handle.ready !== undefined &&
+        reconcile !== undefined &&
+        listDir !== undefined
+      ) {
+        handle.ready(() => {
+          if (closed || !watchers.has(key)) return;
+          void reconcileMount(
+            dir,
+            reconcile,
+            onEvent,
+            listDir,
+            () => watchers.has(key),
+            input.reconcileMaxEntries ?? RECONCILE_MAX_ENTRIES,
+            input.diagnose,
+          );
         });
       }
     },
