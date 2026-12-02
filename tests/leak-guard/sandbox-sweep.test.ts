@@ -125,7 +125,11 @@ describe("hr-it-* sandbox sweep", () => {
       return dir;
     };
     const young = corrupt("hr-it-peer-corrupt-6", MINUTE_MS, "{not json");
-    const old = corrupt("hr-it-peer-corrupt-7", 25 * 60 * 60 * 1000, JSON.stringify({ pid: "nope" }));
+    const old = corrupt(
+      "hr-it-peer-corrupt-7",
+      25 * 60 * 60 * 1000,
+      JSON.stringify({ pid: "nope" }),
+    );
     sweep(root);
     expect(existsSync(young)).toBe(true);
     expect(existsSync(old)).toBe(false);

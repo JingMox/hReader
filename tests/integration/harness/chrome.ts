@@ -9,6 +9,7 @@ import {
   TimeoutError,
   type Browser as PuppeteerBrowser,
   type CDPSession,
+  type HTTPRequest,
   type Page as PuppeteerPage,
 } from "puppeteer-core";
 
@@ -69,6 +70,20 @@ export interface Page {
    * continues. Returns a collector — call it to snapshot the URLs seen so far.
    */
   readonly interceptBridge: () => Promise<() => readonly string[]>;
+  /**
+   * Passive request counter (no interception): returns a snapshot function —
+   * how many requests whose URL contains `match` have been issued so far
+   * (frame navigations included; the loop-counting probe).
+   */
+  readonly countRequests: (match: string) => () => number;
+  /**
+   * Hold every request whose URL contains `match` until `release` runs; all
+   * other traffic continues. This is how "the load event waits on a slow
+   * subresource" is produced without multi-MB fixtures. One holder at a time.
+   */
+  readonly holdRequests: (match: string) => Promise<{ readonly release: () => Promise<void> }>;
+  /** CDP CPU throttling for this page (rate > 1 slows the main thread; 1 restores). */
+  readonly throttleCpu: (rate: number) => Promise<void>;
 }
 
 // The same flags as the old hand-rolled driver (headless itself goes through
@@ -252,6 +267,38 @@ const wrapPage = (inner: PuppeteerPage, session: CDPSession): Omit<Page, "consol
         void request.continue().catch(() => undefined);
       });
       return () => [...hits];
+    },
+    countRequests: (match) => {
+      let seen = 0;
+      inner.on("request", (request) => {
+        if (request.url().includes(match)) seen += 1;
+      });
+      return () => seen;
+    },
+    holdRequests: async (match) => {
+      const held: HTTPRequest[] = [];
+      const listener = (request: HTTPRequest): void => {
+        if (request.url().includes(match)) {
+          held.push(request);
+          return;
+        }
+        void request.continue().catch(() => undefined);
+      };
+      inner.on("request", listener);
+      await inner.setRequestInterception(true);
+      return {
+        release: async () => {
+          inner.off("request", listener);
+          await inner.setRequestInterception(false).catch(() => undefined);
+          const paused = held.splice(0);
+          for (const request of paused) {
+            await request.continue().catch(() => undefined);
+          }
+        },
+      };
+    },
+    throttleCpu: async (rate) => {
+      await session.send("Emulation.setCPUThrottlingRate", { rate });
     },
   };
 };

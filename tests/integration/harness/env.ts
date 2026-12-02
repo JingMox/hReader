@@ -10,6 +10,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { createHash } from "node:crypto";
@@ -51,7 +52,7 @@ export interface TestHome {
   readonly cleanup: () => void;
 }
 
-const live: string[] = [];
+const live: { readonly root: string; readonly heartbeat: NodeJS.Timeout }[] = [];
 
 const SANDBOX_PREFIX = "hr-it-";
 /** Marker every sandbox root carries: the creating worker's pid. The sweep only reaps dirs whose recorded owner is gone. */
@@ -133,7 +134,6 @@ export const sandbox = (name: string): TestHome => {
   const root = mkdtempSync(join(tmpdir(), `hr-it-${name}-`));
   const ws = join(root, "ws");
   const home = join(root, "home");
-  live.push(root);
   mkdirSync(ws, { recursive: true });
   mkdirSync(home, { recursive: true });
   // The creating worker owns the sandbox for its whole life (the daemon is
@@ -144,18 +144,36 @@ export const sandbox = (name: string): TestHome => {
     JSON.stringify({ pid: process.pid, startedAt: Date.now() }),
     "utf8",
   );
+  // The root's mtime doubles as a liveness stamp, refreshed every second:
+  // age-based sweeps in runs that predate the owner marker (foreign harnesses
+  // sharing this tmpdir still sweep by cutoff) can never mistake a live
+  // sandbox for a stale one. Dead workers stop heartbeating on their own.
+  const heartbeat = setInterval(() => {
+    try {
+      const now = new Date();
+      utimesSync(root, now, now);
+    } catch {
+      // The sandbox was reclaimed or cleaned up — nothing left to stamp.
+    }
+  }, 1_000);
+  heartbeat.unref();
+  live.push({ root, heartbeat });
   return {
     root,
     ws,
     home,
     cleanup: () => {
+      clearInterval(heartbeat);
       rmSync(root, { recursive: true, force: true });
     },
   };
 };
 
 export const cleanupSandboxes = (): void => {
-  for (const dir of live.splice(0)) rmSync(dir, { recursive: true, force: true });
+  for (const { root, heartbeat } of live.splice(0)) {
+    clearInterval(heartbeat);
+    rmSync(root, { recursive: true, force: true });
+  }
 };
 
 export const sha256File = (bytes: Uint8Array): string =>
