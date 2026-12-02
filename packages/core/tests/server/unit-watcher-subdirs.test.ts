@@ -877,9 +877,11 @@ describe("createWatcher · ready reconcile edges", () => {
       );
       try {
         watcher.add("/tmp/dir", undefined);
-        // The armed watch caught this write after all: the reconcile must not
-        // emit a second frame for a name already on its way downstream.
+        // The armed watch caught this write after all and its delivery completed
+        // before ready: the reconcile must not emit a second frame for a name
+        // already published downstream.
         fires[0]?.("add", "fresh.html");
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
         fire();
         await drain();
         vi.advanceTimersByTime(DEBOUNCE_MS * 2);
@@ -942,8 +944,9 @@ describe("createWatcher · ready reconcile edges", () => {
       try {
         watcher.add("/tmp/dir", undefined);
         // Stale-stamped, so only the replay could emit it — and the replay defers
-        // to the delivery already on record.
+        // to the delivery already on record (which completes before ready).
         fires[0]?.("add", join("sub", "x.html"));
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
         fire();
         await drain();
         vi.advanceTimersByTime(DEBOUNCE_MS * 2);
@@ -987,6 +990,39 @@ describe("createWatcher · ready reconcile edges", () => {
         vi.advanceTimersByTime(DEBOUNCE_MS * 2);
         // Freshness never overrides the residue rules: tmp-shaped leaves stay
         // silent exactly like the source's own ignored set would drop them.
+        expect(changes).toEqual([join("/tmp/dir", "keep.html")]);
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should stay silent for a leaf whose listing carries no stamp", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, fire } = readySource();
+      const changes: string[] = [];
+      const watcher = createWatcher(
+        {
+          onFileChange: (path) => changes.push(path),
+          listDir: entriesOf({
+            "/tmp/dir": [
+              // No mtimeMs on this entry: the listing source cannot prove the leaf
+              // landed inside the window — "absent" must not read as "fresh".
+              { name: "nostamp.html", dir: false },
+              { name: "keep.html", dir: false, mtimeMs: Number.MAX_SAFE_INTEGER },
+            ],
+          }),
+        },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        fire();
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
         expect(changes).toEqual([join("/tmp/dir", "keep.html")]);
       } finally {
         watcher.close();
@@ -1902,5 +1938,138 @@ describe("createWatcher · ready reconcile edges", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  describe("freshly loaded module", () => {
+    // The module-level constants and helpers bind at import time: re-loading the
+    // module inside the test is what runs those statements under this test's own
+    // observation — and it proves the file's own wiring end to end.
+    const loadWatcher = () => {
+      vi.resetModules();
+      return import("../../src/server/watcher");
+    };
+
+    it("should deliver every file event kind while dropping directory events", async () => {
+      const { createWatcher, DEBOUNCE_MS: debounce } = await loadWatcher();
+      vi.useFakeTimers();
+      try {
+        const fires: OnEvent[] = [];
+        const watch: WatchFn = (_dir, onEvent) => {
+          fires.push(onEvent);
+          return { close: () => undefined };
+        };
+        const changes: string[] = [];
+        const watcher = createWatcher({ onFileChange: (path) => changes.push(path) }, watch);
+        try {
+          watcher.add("/tmp/dir", undefined);
+          // Distinct names per kind: the debounce would merge same-name events.
+          fires[0]?.("add", "a.html");
+          fires[0]?.("change", "b.html");
+          fires[0]?.("unlink", "c.html");
+          fires[0]?.("rename", "d.html");
+          fires[0]?.("addDir", "sub");
+          vi.advanceTimersByTime(debounce * 2);
+          expect(changes).toEqual(
+            ["a.html", "b.html", "c.html", "d.html"].map((name) => join("/tmp/dir", name)),
+          );
+        } finally {
+          watcher.close();
+        }
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("should reject internal path segments", async () => {
+      const { isLibraryPath: isLibraryPathFresh } = await loadWatcher();
+      const root = join("tmp", "ws");
+      expect(isLibraryPathFresh(root, join(root, ".hreader", "history", "x.html"))).toBe(false);
+      expect(isLibraryPathFresh(root, join(root, ".git", "index"))).toBe(false);
+      expect(isLibraryPathFresh(root, join(root, "node_modules", "pkg", "index.js"))).toBe(false);
+      expect(isLibraryPathFresh(root, join(root, "sub", "a.html"))).toBe(true);
+    });
+
+    it("should keep the store scope open inside a missed .hreader while pruning its noise", async () => {
+      const { createWatcher, DEBOUNCE_MS: debounce } = await loadWatcher();
+      vi.useFakeTimers();
+      try {
+        const { watch, added, fire } = readySource();
+        const changes: string[] = [];
+        const watcher = createWatcher(
+          {
+            onFileChange: (path) => changes.push(path),
+            listDir: entriesOf({
+              "/tmp/dir": [
+                { name: ".hreader", dir: true },
+                { name: "plain", dir: true },
+              ],
+              "/tmp/dir/.hreader": [
+                { name: "meta.json", dir: false },
+                { name: "annotations", dir: true },
+                { name: "history", dir: true },
+                { name: "scratch.txt", dir: false },
+              ],
+              "/tmp/dir/.hreader/annotations": [{ name: "side.json", dir: false }],
+              "/tmp/dir/.hreader/history": [{ name: "h.html", dir: false }],
+              "/tmp/dir/plain": [{ name: "ok.html", dir: false }],
+            }),
+          },
+          watch,
+        );
+        try {
+          watcher.add("/tmp/dir", undefined);
+          fire();
+          await drain();
+          vi.advanceTimersByTime(debounce * 2);
+          // The descendable scope is exactly `.hreader` itself, its meta table,
+          // and the sidecar dir — history and unrelated files stay noise.
+          expect(added).toEqual(["/tmp/dir/plain", "/tmp/dir/.hreader"]);
+          expect(changes).toEqual([
+            join("/tmp/dir", "plain", "ok.html"),
+            join("/tmp/dir", ".hreader", "meta.json"),
+            join("/tmp/dir", ".hreader", "annotations", "side.json"),
+          ]);
+        } finally {
+          watcher.close();
+        }
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("should walk and stamp entries through the fs port", async () => {
+      const { createWatcher, DEBOUNCE_MS: debounce } = await loadWatcher();
+      vi.useFakeTimers();
+      try {
+        const { watch, added, fire } = readySource();
+        const fs = fakeFs({
+          "/tmp/dir/.keep": "",
+          "/tmp/dir/sub/x.html": "x",
+        });
+        // Pre-existing leaves: stamps must precede the mount start or the
+        // file-level verdict could re-announce them.
+        fs.state.mtimes.set("/tmp/dir/.keep", 0);
+        fs.state.mtimes.set("/tmp/dir/sub/x.html", 0);
+        const changes: string[] = [];
+        const watcher = createWatcher(
+          { onFileChange: (path) => changes.push(path), fs: fs.port },
+          watch,
+        );
+        try {
+          watcher.add("/tmp/dir", undefined);
+          fire();
+          await drain();
+          vi.advanceTimersByTime(debounce * 2);
+          // Directory-ness comes from the port's lstat: sub must descend, attach,
+          // and replay its leaf — it must not degrade to a top-level file entry.
+          expect(added).toEqual(["/tmp/dir/sub"]);
+          expect(changes).toEqual([join("/tmp/dir", "sub", "x.html")]);
+        } finally {
+          watcher.close();
+        }
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 });

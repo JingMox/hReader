@@ -2,13 +2,13 @@
 // event filtering, duplicate-add dedup, unwatchable directories, and empty
 // event names from injected sources.
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { createWatcher, DEBOUNCE_MS, RECONCILE_MS } from "../../src/server/watcher";
+import { chokidarWatch, createWatcher, DEBOUNCE_MS, RECONCILE_MS } from "../../src/server/watcher";
 
 type OnEvent = (event: string, name: string | undefined) => void;
 
@@ -82,6 +82,34 @@ describe("createWatcher · directory events and duplicate subscriptions", () => 
         watcher.close();
       }
     });
+  });
+
+  it("should keep file mounts on the same directory distinct by name", () => {
+    const { fires, watch } = fakeSource();
+    const watcher = createWatcher({ onFileChange: () => undefined }, watch);
+    try {
+      watcher.add("/tmp/dir", "a.html");
+      watcher.add("/tmp/dir", "b.html");
+      // Each (dir, file) pair owns a mount: collapsing distinct names into one
+      // key would silently drop the second file's watch.
+      expect(fires).toHaveLength(2);
+    } finally {
+      watcher.close();
+    }
+  });
+
+  it("should treat a file named like the whole-dir sentinel as covered by the dir mount", () => {
+    const { fires, watch } = fakeSource();
+    const watcher = createWatcher({ onFileChange: () => undefined }, watch);
+    try {
+      watcher.add("/tmp/dir", undefined);
+      // "*" is the whole-dir mount's dedupe key: a file literally named "*" is
+      // already covered by the recursive mount, so no second handle is born.
+      watcher.add("/tmp/dir", "*");
+      expect(fires).toHaveLength(1);
+    } finally {
+      watcher.close();
+    }
   });
 });
 
@@ -214,9 +242,100 @@ describe("createWatcher · mount blind-window reconcile", () => {
     for (const ready of readies) ready();
     expect(changes).toEqual([]);
   });
+
+  it("should flag the ready-time re-read of a file mount as a probe", () => {
+    const seen: { readonly path: string; readonly probe: boolean | undefined }[] = [];
+    const { readies, watch } = readySource();
+    const watcher = createWatcher(
+      {
+        onFileChange: (path, probe) => {
+          seen.push({ path, probe });
+        },
+      },
+      watch,
+    );
+    try {
+      watcher.add("/tmp/dir", "a.html");
+      for (const ready of readies) ready();
+      // The ready-time call is a content-compare hint, not a real event: marked
+      // probe so downstream only re-reads instead of treating it as a write.
+      expect(seen).toEqual([{ path: join("/tmp/dir", "a.html"), probe: true }]);
+    } finally {
+      watcher.close();
+    }
+  });
+
+  it("should stop the file heartbeat when the watcher closes", () => {
+    withFakeTimers(() => {
+      const changes: string[] = [];
+      const { watch } = readySource();
+      const watcher = createWatcher({ onFileChange: (path) => changes.push(path) }, watch);
+      watcher.add("/tmp/dir", "a.html");
+      vi.advanceTimersByTime(RECONCILE_MS + 50);
+      const beforeClose = changes.length;
+      expect(beforeClose).toBeGreaterThanOrEqual(1);
+      watcher.close();
+      // A heartbeat that outlives close() would keep poking the file forever.
+      vi.advanceTimersByTime(RECONCILE_MS * 4);
+      expect(changes).toHaveLength(beforeClose);
+    });
+  });
 });
 
 describe("createWatcher · boundary inputs", () => {
+  it("should not replay files that existed before the mount as normalized events", async () => {
+    // Real chokidar, wrapped at the WatchFn seam: the initial scan must skip
+    // pre-existing state — replayed adds would publish library.changed for every
+    // seed file at startup. Only the normalized "add" is checked: the raw stream
+    // can echo the seed write once as "rename" (fs.watch delivers events queued
+    // just before attach), which is unrelated to the scan verdict.
+    const dir = mkdtempSync(join(tmpdir(), "hr-watch-initial-"));
+    try {
+      writeFileSync(join(dir, "seed.html"), "seed", "utf8");
+      const changes: string[] = [];
+      const emitted: { readonly event: string; readonly name: string | undefined }[] = [];
+      let armed: string | undefined;
+      const watcher = createWatcher(
+        {
+          onFileChange: (path) => changes.push(path),
+          // The ready-reconcile's first listDir hop marks the mount armed.
+          listDir: (current) => {
+            armed = current;
+            return Promise.resolve([]);
+          },
+        },
+        (mountDir, onEvent, options) =>
+          chokidarWatch(
+            mountDir,
+            (event, name) => {
+              emitted.push({ event, name });
+              onEvent(event, name);
+            },
+            options,
+          ),
+      );
+      try {
+        watcher.add(dir, undefined);
+        await vi.waitFor(() => {
+          expect(armed).toBe(dir);
+        });
+        writeFileSync(join(dir, "marker.html"), "m", "utf8");
+        await vi.waitFor(() => {
+          expect(emitted.some(({ event }) => event === "add" || event === "change")).toBe(true);
+        });
+        // Armed past the scan with a real write observed: a replayed seed add
+        // could only have surfaced by now.
+        expect(emitted.some(({ event, name }) => event === "add" && name === "seed.html")).toBe(
+          false,
+        );
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("should survive an unwatchable directory without crashing", () => {
     // This one keeps real chokidar: an injected source cannot replicate the two
     // failure shapes — "watch() throws on the spot" and "async error".
