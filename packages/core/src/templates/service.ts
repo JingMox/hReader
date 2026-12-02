@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { HrError } from "../hr-error";
 import { decodeUtf8 } from "../io/bytes";
 import { codeOf } from "../io/errors";
+import { errorPathsOf } from "../io/path-display";
 import { BUILTIN_TEMPLATES, type BuiltinTemplate } from "./builtin";
 import {
   TEMPLATES_DIRNAME,
@@ -78,6 +79,7 @@ const memberTextOf =
     } catch (error: unknown) {
       throw new HrError("invalid_template", `无法读取模板成员：${member.rel}（${dir}）`, {
         cause: error,
+        paths: [dir],
       });
     }
   };
@@ -121,7 +123,10 @@ const fsCandidate = async (
       error:
         error instanceof HrError
           ? error
-          : new HrError("invalid_template", `无法检查模板目录：${dir}`, { cause: error }),
+          : new HrError("invalid_template", `无法检查模板目录：${dir}`, {
+              cause: error,
+              paths: [dir],
+            }),
     };
   }
 };
@@ -214,7 +219,16 @@ export const listTemplates = async (
       if (candidate === undefined) continue;
       effective.set(name, { source: tier.source, candidate });
       if (candidate.kind === "broken") {
-        diagnostics.push({ id: name, source: tier.source, message: candidate.error.message });
+        const diagnostic: TemplateDiagnostic = {
+          id: name,
+          source: tier.source,
+          message: candidate.error.message,
+          paths: errorPathsOf(candidate.error),
+        };
+        // The error's path declarations ride along so the boundary can substitute them — non-enumerable,
+        // same contract as `HrError.paths` (JSON.stringify and `{...spread}` never see it).
+        Object.defineProperty(diagnostic, "paths", { enumerable: false });
+        diagnostics.push(diagnostic);
       }
     }
   }

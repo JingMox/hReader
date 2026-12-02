@@ -331,6 +331,66 @@ describe("serveHost · capture field validation", () => {
     expect(String(fieldOf(frames[0], "message"))).not.toContain(WS);
   });
 
+  it("should echo the typed dir spelling on a lexical refusal — never a resolved path", async () => {
+    const { frames } = await serve(stdinOf(captureOf({ dir: "/outside/abs" })));
+    expect(fieldOf(frames[0], "code")).toBe("invalid_input");
+    const message = String(fieldOf(frames[0], "message"));
+    expect(message).toContain('"/outside/abs"');
+    expect(message).not.toContain(WS);
+  });
+
+  it("should echo the typed asset path on a lexical refusal", async () => {
+    const { frames } = await serve(
+      stdinOf(captureOf({ assets: [{ path: "/abs/x.png", bytes: "eA==" }] })),
+    );
+    expect(fieldOf(frames[0], "code")).toBe("invalid_input");
+    const message = String(fieldOf(frames[0], "message"));
+    expect(message).toContain('"/abs/x.png"');
+    expect(message).not.toContain(WS);
+  });
+
+  it("should echo the typed asset path on a duplicate refusal", async () => {
+    const { frames } = await serve(
+      stdinOf(
+        captureOf({
+          assets: [
+            { path: "dup.png", bytes: "eA==" },
+            { path: "dup.png", bytes: "eA==" },
+          ],
+        }),
+      ),
+    );
+    expect(fieldOf(frames[0], "code")).toBe("invalid_input");
+    expect(String(fieldOf(frames[0], "message"))).toContain('"dup.png"');
+  });
+
+  it("should never leak the escape target realpath when dir is a symlink", async () => {
+    const { frames } = await serve(stdinOf(captureOf({ dir: "linked" })), {
+      mutate: (fake) => {
+        fake.state.links.set(`${WS}/linked`, "/outside");
+        fake.state.dirs.add("/outside");
+      },
+    });
+    expect(fieldOf(frames[0], "code")).toBe("path_outside_workspace");
+    const message = String(fieldOf(frames[0], "message"));
+    expect(message).toContain('"linked"');
+    expect(message).not.toContain("/outside");
+    expect(message).not.toContain(WS);
+  });
+
+  it("should never leak the store path when dir links into .hreader", async () => {
+    const { frames } = await serve(stdinOf(captureOf({ dir: "hlinked" })), {
+      mutate: (fake) => {
+        fake.state.links.set(`${WS}/hlinked`, `${WS}/.hreader`);
+        fake.state.dirs.add(`${WS}/.hreader`);
+      },
+    });
+    expect(fieldOf(frames[0], "code")).toBe("path_outside_workspace");
+    const message = String(fieldOf(frames[0], "message"));
+    expect(message).toContain('"hlinked"');
+    expect(message).not.toContain(WS);
+  });
+
   it("should fold a non-HrError internal fault into io_failure", async () => {
     const fake = fakeFs({});
     fake.state.dirs.add(WS);

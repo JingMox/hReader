@@ -58,7 +58,9 @@ const writeImportedDocOf = async (args: ImportDocArgs): Promise<CallToolResult> 
   const target = outTargetOf(args, source, cwd);
   // The lexical check intercepts first: outPath pointing at the source means overwriting the input itself — reject before reading (same semantics as the CLI's usage error).
   if (target.absolute === source.absolute) {
-    throw new HrError("invalid_input", `outPath 不能指向源文件自身：${target.input}`);
+    throw new HrError("invalid_input", `outPath 不能指向源文件自身：${target.input}`, {
+      paths: [{ resolved: target.absolute, embedded: target.input }],
+    });
   }
   const product = importForeign(await readInsideWorkspace(source), {
     ...(args.kind === undefined ? {} : { kind: args.kind }),

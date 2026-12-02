@@ -164,13 +164,15 @@ describe("hr_create_doc · workspace boundary", () => {
 
 // Echoing: a question of "what did the user actually send", judged separately from the boundary check.
 describe("hr_create_doc · echo", () => {
-  it("should echo an absolute path verbatim instead of a `..`-laden relative one", async () => {
+  it("should hide an absolute path outside the workspace instead of echoing it", async () => {
     const result = await createOf({ filePath: "/etc/passwd", title: "越界" });
     const text = textOf(result);
 
-    // The user sent `/etc/passwd`: the echo must be it, not `../../../../etc/passwd`.
+    // The user sent `/etc/passwd`: a `..`-laden relativization would leak the workspace root,
+    // but the verbatim host path leaks it too — the boundary shows the hidden-path token.
     expect(codeOf(result)).toBe("path_outside_workspace");
-    expect(text).toContain("/etc/passwd");
+    expect(text).toContain("[路径已隐藏]");
+    expect(text).not.toContain("/etc/passwd");
     expect(text).not.toContain("..");
     // An in-bounds absolute path goes down the "can land on disk" side: judged by landing position, not pre-rejected for its leading `/`.
     const inside = join(workspace, "abs.html");

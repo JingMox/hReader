@@ -272,7 +272,8 @@ describe("run · serve --home", () => {
       const { code, err } = await runServeHome(dir, ghost, Promise.resolve());
 
       expect(code).toBe(EXIT_USAGE);
-      expect(err).toContain(`--home 目录不存在：${ghost}`);
+      // Inside the workspace the display rule renders the missing --home workspace-relative.
+      expect(err).toContain("--home 目录不存在：no-such-home");
     } finally {
       dir.drop();
     }
@@ -317,6 +318,7 @@ describe("serveCommandOf · diagnostic outlets", () => {
           stop: stopped,
           launchParentPid: process.ppid,
           diagnose: (row) => rows.push(row),
+          display: (resolved) => resolved,
         },
       );
       stop();
@@ -344,7 +346,13 @@ const callServeOf = (
   const running = serveCommandOf(
     { ...serveIntentOf(dir.workspace), appDir, appDirGiven },
     { workspace: join(dir.workspace, "没有这个目录"), file: "doc.html" },
-    { home: dir.home, stop: stopped, launchParentPid: process.ppid, diagnose: () => undefined },
+    {
+      home: dir.home,
+      stop: stopped,
+      launchParentPid: process.ppid,
+      diagnose: () => undefined,
+      display: (resolved) => resolved,
+    },
   );
   return { running, stop, stopped };
 };
@@ -376,8 +384,8 @@ describe("serveCommandOf · --app-dir defensive branch", () => {
     }
   });
 
-  it("should refuse a missing app-dir and fall back to the process cwd for the path", () => {
-    // This one takes the real "directory does not exist" refusal branch; `wiring.cwd` is deliberately unset so the report echoes the process cwd.
+  it("should refuse a missing app-dir through the wired display rule", () => {
+    // This one takes the real "directory does not exist" refusal branch; the test wiring echoes paths verbatim.
     const dir = dirs();
     try {
       // This check throws synchronously at assembly (before core): `serveCommandOf` is not an async function.

@@ -137,9 +137,11 @@ const failureOf = (error: z.ZodError, at: string): HrError => {
       : [],
   );
   if (unknown.length > 0) {
-    return new HrError("invalid_style", `${at}：未知键 ${unknown.join("、")}`);
+    return new HrError("invalid_style", `${at}：未知键 ${unknown.join("、")}`, { paths: [at] });
   }
-  return new HrError("invalid_style", error.issues.slice(0, 1).map(messageOf).join(""));
+  return new HrError("invalid_style", error.issues.slice(0, 1).map(messageOf).join(""), {
+    paths: [at],
+  });
 };
 
 interface Positioned {
@@ -160,6 +162,7 @@ export const syntaxErrorOf = (error: Positioned, at: string, text: string): HrEr
   const where = offset === undefined ? "" : `（第 ${String(lineAt(text, offset))} 行）`;
   return new HrError("invalid_style", `${at}：YAML 语法错${where}：${error.message}`, {
     cause: error,
+    paths: [at],
   });
 };
 

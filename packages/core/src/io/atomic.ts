@@ -91,10 +91,13 @@ export const assertParentInside = async (
     // fail-closed: if it can't be resolved, there's no proof the landing point is still inside the workspace — treat it as escape and refuse.
     throw new HrError("path_outside_workspace", `父目录已无法解析，拒绝写入：${dir}`, {
       cause: error,
+      paths: [dir],
     });
   }
   if (!isInsideOrSelf(workspace, real)) {
-    throw new HrError("path_outside_workspace", `父目录真实路径已跑出 workspace：${real}`);
+    throw new HrError("path_outside_workspace", `父目录真实路径已跑出 workspace：${real}`, {
+      paths: [real],
+    });
   }
 };
 
@@ -102,7 +105,9 @@ const assertTargetNotLink = async (deps: PatchDeps, path: string): Promise<void>
   try {
     const stat = await deps.fs.lstat(path);
     if (stat.isSymbolicLink()) {
-      throw new HrError("path_outside_workspace", `rename 目标已变成符号链接，拒绝写入：${path}`);
+      throw new HrError("path_outside_workspace", `rename 目标已变成符号链接，拒绝写入：${path}`, {
+        paths: [path],
+      });
     }
   } catch (error: unknown) {
     if (error instanceof HrError) throw error;
@@ -135,7 +140,9 @@ const targetModeOf = async (deps: PatchDeps, path: string): Promise<number | und
  */
 const assertWritable = (path: string, mode: number | undefined): void => {
   if (mode === undefined || (mode & OWNER_WRITE) !== 0) return;
-  throw new HrError("io_failure", `文件是只读的，拒绝改写：${path}（先 chmod +w ${path}）`);
+  throw new HrError("io_failure", `文件是只读的，拒绝改写：${path}（先 chmod +w ${path}）`, {
+    paths: [path],
+  });
 };
 
 /**

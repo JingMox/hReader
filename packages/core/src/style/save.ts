@@ -32,6 +32,7 @@ const resolvedPathOf = (path: string, workspace: string): string => {
     throw new HrError(
       "path_outside_workspace",
       `风格只能写到 workspace 内：${target} 不在 ${workspace}`,
+      { paths: [target, workspace] },
     );
   }
   return target;
@@ -51,10 +52,14 @@ export const saveStyleText = async (
   const path = resolvedPathOf(input.path, input.workspace);
   const spec = parseStyleText(input.text, path);
   if (!input.force && (await existsOf(path, deps))) {
-    throw new HrError("file_exists", `目标已存在：${path}（加 --force 覆盖）`);
+    throw new HrError("file_exists", `目标已存在：${path}（加 --force 覆盖）`, {
+      paths: [path],
+    });
   }
   if (!(await existsOf(dirname(path), deps))) {
-    throw new HrError("invalid_input", `父目录不存在：${dirname(path)}`);
+    throw new HrError("invalid_input", `父目录不存在：${dirname(path)}`, {
+      paths: [dirname(path)],
+    });
   }
   await writeAtomic({ path, workspace: input.workspace, data: encodeUtf8(input.text) }, deps);
   return { path, spec };

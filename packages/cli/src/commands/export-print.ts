@@ -45,7 +45,7 @@ export interface ExportPrintInput {
 export const ioFailureOf = (error: unknown, what: string, path: string): HrError =>
   error instanceof HrError
     ? error
-    : new HrError("io_failure", `${what}失败：${path}`, { cause: error });
+    : new HrError("io_failure", `${what}失败：${path}`, { cause: error, paths: [path] });
 
 /**
  * A missing/non-directory/unreadable parent all count as io: `writeAtomic` treats `ENOENT` as an escape (fail-closed), so judge it here first.
@@ -67,7 +67,9 @@ export const assertWritableDirOf = async (dir: string, deps: PatchDeps): Promise
  */
 export const assertOutInsideOf = (path: string, workspace: string): void => {
   if (!isInside(workspace, resolve(path))) {
-    throw new HrError("path_outside_workspace", `--out 只能写到 workspace 内：${path}`);
+    throw new HrError("path_outside_workspace", `--out 只能写到 workspace 内：${path}`, {
+      paths: [path],
+    });
   }
 };
 
@@ -82,7 +84,9 @@ export const assertTargetFreeOf = async (
   } catch {
     return;
   }
-  throw new HrError("file_exists", `目标已存在：${path}（加 --force 覆盖）`);
+  throw new HrError("file_exists", `目标已存在：${path}（加 --force 覆盖）`, {
+    paths: [path],
+  });
 };
 
 export interface PrintSourceInput {

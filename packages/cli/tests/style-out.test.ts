@@ -44,15 +44,19 @@ describe("isDiscoveredStylePath", () => {
 });
 
 describe("undiscoveredHint", () => {
-  it("should name both discovered targets", () => {
+  it("should name both discovered targets through the display rule", () => {
     const hint = undiscoveredHint(
       "/work/doc/styles/my-voice.yaml",
       "my-voice",
       depsOf("/work/doc"),
+      (resolved) =>
+        resolved === "/work/doc/.hreader/style.yaml" ? ".hreader/style.yaml" : "[路径已隐藏]",
     );
 
-    expect(hint).toContain("/work/doc/.hreader/style.yaml");
-    expect(hint).toContain("/home/u/.hreader/styles/my-voice/style.yaml");
+    expect(hint).toContain(".hreader/style.yaml");
+    expect(hint).toContain("[路径已隐藏]");
+    expect(hint).not.toContain("/work/doc");
+    expect(hint).not.toContain("/home/u");
     expect(hint).not.toContain("错误");
   });
 });

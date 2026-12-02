@@ -167,13 +167,16 @@ const collectAssets = async (
     throw failureOf("解析资源目录", dir, error);
   }
   if (!isInside(workspace, assetsReal)) {
-    throw new HrError("path_outside_workspace", `资源目录真实路径跑出 workspace：${assetsReal}`);
+    throw new HrError("path_outside_workspace", `资源目录真实路径跑出 workspace：${assetsReal}`, {
+      paths: [assetsReal],
+    });
   }
   // Same store-area stance as `resolveTarget`: `.hreader/**` is hreader's own data, not page assets.
   if (isInsideOrSelf(join(workspace, HREADER_DIR), assetsReal)) {
     throw new HrError(
       "path_outside_workspace",
       `资源目录真实路径落在 .hreader 存储区内：${assetsReal}`,
+      { paths: [assetsReal] },
     );
   }
   const assets: CollectedAsset[] = [];
@@ -336,7 +339,7 @@ const assertTargetFree = async (dir: string, fsApi: FileSystem): Promise<void> =
     if (code === "ENOENT" || code === "ENOTDIR") return;
     throw failureOf("检查目标目录", dir, error);
   }
-  throw new HrError("file_exists", `模板已存在：${dir}`);
+  throw new HrError("file_exists", `模板已存在：${dir}`, { paths: [dir] });
 };
 
 export const saveTemplate = async (
@@ -447,7 +450,7 @@ export const saveTemplate = async (
     } catch (error: unknown) {
       const code = codeOf(error);
       if (code === "EEXIST" || code === "ENOTEMPTY") {
-        throw new HrError("file_exists", `模板已存在：${finalDir}`);
+        throw new HrError("file_exists", `模板已存在：${finalDir}`, { paths: [finalDir] });
       }
       throw failureOf("发布模板", finalDir, error);
     }

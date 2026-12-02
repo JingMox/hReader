@@ -241,7 +241,7 @@ const assertAssetsDirFree = async (dir: string, deps: TemplateDeps): Promise<voi
     if (code === "ENOENT" || code === "ENOTDIR") return;
     throw failureOf("检查资源目录", dir, error);
   }
-  throw new HrError("file_exists", `目标已存在：${dir}`);
+  throw new HrError("file_exists", `目标已存在：${dir}`, { paths: [dir] });
 };
 
 /**

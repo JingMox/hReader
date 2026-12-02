@@ -21,8 +21,15 @@ export const isDiscoveredStylePath = (path: string, id: string, deps: StyleDeps)
   );
 };
 
-/** Hint text: not an error — it only explains how to write the path so discovery picks it up. */
-export const undiscoveredHint = (path: string, id: string, deps: StyleDeps): string =>
+/** Hint text: not an error — it only explains how to write the path so discovery picks it up.
+ * Every path prints through the shared display rule: the project slot stays workspace-relative, the
+ * user-tier slot (a discovered location, never typed) renders as the hidden-path token. */
+export const undiscoveredHint = (
+  path: string,
+  id: string,
+  deps: StyleDeps,
+  display: (resolved: string) => string,
+): string =>
   term(
-    `提示：${path} 不在风格发现路径里；要让 --tone ${id} 找到它，请写到 ${projectStylePath(deps)} 或 ${join(userStyleDir(id, deps), STYLE_FILE)}\n`,
+    `提示：${display(path)} 不在风格发现路径里；要让 --tone ${id} 找到它，请写到 ${display(projectStylePath(deps))} 或 ${display(join(userStyleDir(id, deps), STYLE_FILE))}\n`,
   );

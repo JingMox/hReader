@@ -45,5 +45,6 @@ export const ensureNoDaemon = async (
   throw new HrError(
     "daemon_already_running",
     `已有 daemon 在 127.0.0.1:${String(existing.port)} 运行（pid ${String(existing.pid)}）：先停掉它（kill ${String(existing.pid)}），或删掉 ${daemonFileOf(options.home)} 后重试`,
+    { paths: [daemonFileOf(options.home)] },
   );
 };

@@ -27,7 +27,7 @@
             "action": "replace",
             "htmlContent": "<p>换代正文</p>"
           },
-          "text": "{\n  \"path\": \"<WS>/doc.html\",\n  \"bytes\": 569,\n  \"newIds\": [],\n  \"replacedIds\": [],\n  \"warnings\": [],\n  \"historyPath\": \"<WS>/.hreader/history/d2a835c324904d890ba8f5cca43a4df0ecde04d1/<SNAP>\",\n  \"changed\": true,\n  \"undoable\": true\n}"
+          "text": "{\n  \"path\": \"doc.html\",\n  \"bytes\": 569,\n  \"newIds\": [],\n  \"replacedIds\": [],\n  \"warnings\": [],\n  \"historyPath\": \".hreader/history/d2a835c324904d890ba8f5cca43a4df0ecde04d1/<SNAP>\",\n  \"changed\": true,\n  \"undoable\": true\n}"
         }
       ]
     },
@@ -58,7 +58,7 @@
             "action": "replace",
             "htmlContent": "<ul><li>丙</li></ul>"
           },
-          "text": "{\n  \"path\": \"<WS>/doc.html\",\n  \"bytes\": 444,\n  \"newIds\": [\n    \"hr-890671b1\"\n  ],\n  \"replacedIds\": [],\n  \"warnings\": [],\n  \"historyPath\": \"<WS>/.hreader/history/d2a835c324904d890ba8f5cca43a4df0ecde04d1/<SNAP>\",\n  \"changed\": true,\n  \"undoable\": true\n}"
+          "text": "{\n  \"path\": \"doc.html\",\n  \"bytes\": 444,\n  \"newIds\": [\n    \"hr-890671b1\"\n  ],\n  \"replacedIds\": [],\n  \"warnings\": [],\n  \"historyPath\": \".hreader/history/d2a835c324904d890ba8f5cca43a4df0ecde04d1/<SNAP>\",\n  \"changed\": true,\n  \"undoable\": true\n}"
         }
       ]
     },
@@ -89,7 +89,7 @@
             "action": "replace",
             "htmlContent": "<p>新前导</p>"
           },
-          "text": "{\n  \"path\": \"<WS>/doc.html\",\n  \"bytes\": 442,\n  \"newIds\": [],\n  \"replacedIds\": [],\n  \"warnings\": [],\n  \"historyPath\": \"<WS>/.hreader/history/d2a835c324904d890ba8f5cca43a4df0ecde04d1/<SNAP>\",\n  \"changed\": true,\n  \"undoable\": true\n}"
+          "text": "{\n  \"path\": \"doc.html\",\n  \"bytes\": 442,\n  \"newIds\": [],\n  \"replacedIds\": [],\n  \"warnings\": [],\n  \"historyPath\": \".hreader/history/d2a835c324904d890ba8f5cca43a4df0ecde04d1/<SNAP>\",\n  \"changed\": true,\n  \"undoable\": true\n}"
         }
       ]
     },
@@ -120,7 +120,7 @@
             "action": "replace",
             "htmlContent": "<p>y</p>"
           },
-          "text": "{\n  \"path\": \"<WS>/doc.html\",\n  \"bytes\": 58,\n  \"newIds\": [],\n  \"replacedIds\": [],\n  \"warnings\": [],\n  \"historyPath\": \"<WS>/.hreader/history/d2a835c324904d890ba8f5cca43a4df0ecde04d1/<SNAP>\",\n  \"changed\": true,\n  \"undoable\": true\n}"
+          "text": "{\n  \"path\": \"doc.html\",\n  \"bytes\": 58,\n  \"newIds\": [],\n  \"replacedIds\": [],\n  \"warnings\": [],\n  \"historyPath\": \".hreader/history/d2a835c324904d890ba8f5cca43a4df0ecde04d1/<SNAP>\",\n  \"changed\": true,\n  \"undoable\": true\n}"
         }
       ]
     },
@@ -151,7 +151,7 @@
             "action": "replace",
             "htmlContent": "<dd>新定义</dd>"
           },
-          "text": "{\n  \"path\": \"<WS>/doc.html\",\n  \"bytes\": 490,\n  \"newIds\": [],\n  \"replacedIds\": [],\n  \"warnings\": [],\n  \"historyPath\": \"<WS>/.hreader/history/d2a835c324904d890ba8f5cca43a4df0ecde04d1/<SNAP>\",\n  \"changed\": true,\n  \"undoable\": true\n}"
+          "text": "{\n  \"path\": \"doc.html\",\n  \"bytes\": 490,\n  \"newIds\": [],\n  \"replacedIds\": [],\n  \"warnings\": [],\n  \"historyPath\": \".hreader/history/d2a835c324904d890ba8f5cca43a4df0ecde04d1/<SNAP>\",\n  \"changed\": true,\n  \"undoable\": true\n}"
         }
       ]
     }

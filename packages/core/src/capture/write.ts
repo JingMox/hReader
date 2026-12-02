@@ -43,6 +43,7 @@ const invalidDir = (dir: string): HrError =>
   new HrError(
     "invalid_input",
     `dir 不合法：${echoOf(dir)}（分段只含文字/数字/组合记号、_、- 和单个内部空格，不含点号，最多 ${String(CAPTURE_LIMITS.dirSegments)} 段）`,
+    { paths: [{ resolved: dir, embedded: echoOf(dir) }] },
   );
 
 /**
@@ -69,6 +70,7 @@ const invalidAssetPath = (path: string): HrError =>
   new HrError(
     "invalid_input",
     `资源路径不合法：${echoOf(path)}（必须是相对 POSIX 路径，无 .. / 绝对路径 / 反斜杠 / NUL，≤${String(CAPTURE_LIMITS.assetPathBytes)} 字节）`,
+    { paths: [{ resolved: path, embedded: echoOf(path) }] },
   );
 
 /**
@@ -140,6 +142,7 @@ const assertRealWorkspaceDir = async (
     throw new HrError(
       "not_a_file",
       `workspace 根必须是真实目录（不接受符号链接或文件）：${workspaceAbs}`,
+      { paths: [workspaceAbs] },
     );
   }
   if (expectedReal !== undefined) {
@@ -153,6 +156,7 @@ const assertRealWorkspaceDir = async (
       throw new HrError(
         "not_a_file",
         `workspace 根的真实路径已变化（疑似被替换）：${workspaceAbs}`,
+        { paths: [workspaceAbs] },
       );
     }
   }
@@ -174,6 +178,7 @@ const resolveDir = async (
     throw new HrError(
       "invalid_input",
       `workspaceRoot 必须是绝对路径：${echoOf(input.workspaceRoot)}`,
+      { paths: [{ resolved: input.workspaceRoot, embedded: echoOf(input.workspaceRoot) }] },
     );
   }
   if (input.workspaceRoot.includes("\0")) {
@@ -193,12 +198,15 @@ const resolveDir = async (
     throw new HrError(
       "path_outside_workspace",
       `dir 真实路径落在 workspace 外：${echoOf(input.dir)}`,
+      { paths: [{ resolved: input.dir, embedded: echoOf(input.dir) }] },
     );
   }
   const dirAbs = join(ancestor.real, ...ancestor.tail);
   const dirRel = relative(workspaceReal, dirAbs).split(sep).join("/");
   if (dirRel === STORE_DIR || dirRel.startsWith(`${STORE_DIR}/`)) {
-    throw new HrError("path_outside_workspace", `dir 落在 .hreader 内部：${echoOf(input.dir)}`);
+    throw new HrError("path_outside_workspace", `dir 落在 .hreader 内部：${echoOf(input.dir)}`, {
+      paths: [{ resolved: input.dir, embedded: echoOf(input.dir) }],
+    });
   }
   return { dirAbs, dirRel, workspaceAbs, workspace: workspaceReal };
 };
@@ -343,7 +351,9 @@ export const writeCapture = async (
   const seenPaths = new Set<string>();
   const planned = input.assets.map((asset) => {
     if (seenPaths.has(asset.path)) {
-      throw new HrError("invalid_input", `资源路径重复：${echoOf(asset.path)}`);
+      throw new HrError("invalid_input", `资源路径重复：${echoOf(asset.path)}`, {
+        paths: [{ resolved: asset.path, embedded: echoOf(asset.path) }],
+      });
     }
     seenPaths.add(asset.path);
     const segments = assetSegmentsOf(asset.path);

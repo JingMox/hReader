@@ -160,7 +160,7 @@ describe("undo's output format (pure functions)", () => {
   const result = { path: "/w/a.html", bytes: 12, restoredFrom: "r1", sha256: "abc" };
 
   it("should render the human line with path, bytes and source revision", () => {
-    expect(humanUndo(result)).toBe("undone /w/a.html (12 bytes, from r1)\n");
+    expect(humanUndo(result, "/w/a.html", "r1")).toBe("undone /w/a.html (12 bytes, from r1)\n");
   });
 
   it("should wrap the four data keys in the ok envelope, in contract order", () => {

@@ -3,6 +3,7 @@
 import { dirname, join } from "node:path";
 
 import { HrError } from "../hr-error";
+import { errorPathsOf } from "../io/path-display";
 import type {
   LoadedStyle,
   LoadStyleInput,
@@ -60,7 +61,9 @@ const explicitStyleOf = async (
   deps: StyleDeps,
 ): Promise<LoadedStyle> => {
   const found = await loadFrom(path, deps, "explicit");
-  if (found === undefined) throw new HrError("not_a_file", `显式风格文件不存在：${path}`);
+  if (found === undefined) {
+    throw new HrError("not_a_file", `显式风格文件不存在：${path}`, { paths: [path] });
+  }
   if (id !== undefined && id !== found.spec.id) {
     throw new HrError(
       "invalid_style",
@@ -125,7 +128,15 @@ const collectFrom = async (path: string, deps: StyleDeps, state: DiscoveryState)
     if (text === undefined) return;
     state.styles.push(parseStyleText(text, path));
   } catch (error: unknown) {
-    state.diagnostics.push({ path, reason: messageOf(error) });
+    const diagnostic: StyleDiagnostic = {
+      path,
+      reason: messageOf(error),
+      paths: errorPathsOf(error),
+    };
+    // `reason` may embed `path`; the error's declarations ride along (non-enumerable) so a presentation
+    // boundary can substitute them — same contract as `HrError.paths` / `TemplateDiagnostic.paths`.
+    Object.defineProperty(diagnostic, "paths", { enumerable: false });
+    state.diagnostics.push(diagnostic);
   }
 };
 

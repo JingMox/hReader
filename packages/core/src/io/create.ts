@@ -15,10 +15,10 @@ const tmpNameOf = (target: string): string =>
   `${target}.${String(randomInt(100_000, 1_000_000_000))}`;
 
 const existsFailure = (path: string, cause: unknown): HrError =>
-  new HrError("file_exists", `目标已存在：${path}`, { cause });
+  new HrError("file_exists", `目标已存在：${path}`, { cause, paths: [path] });
 
 const ioFailureOf = (action: string, path: string, error: unknown): HrError =>
-  new HrError("io_failure", `${action}失败：${path}`, { cause: error });
+  new HrError("io_failure", `${action}失败：${path}`, { cause: error, paths: [path] });
 
 /**
  * tmp + `link(2)`: tmp is fully landed first via writeFileAtomic (fsync + umask permissions),

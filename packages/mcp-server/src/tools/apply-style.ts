@@ -5,7 +5,7 @@ import type { ApplyStyleResult } from "@hreader/core";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 
-import { foldedOf, guarded, okResult } from "../errors";
+import { foldedOf, guarded, okResult, pathFieldsOf } from "../errors";
 import { styleDepsOf } from "../style-deps";
 import { FILE_PATH_HINT, coreFailureOf, documentTargetOf } from "./target";
 
@@ -59,5 +59,9 @@ export const applyStyleCall = (args: ApplyStyleArgs): Promise<CallToolResult> =>
       }),
       tone: args.toneId === undefined ? undefined : await toneOf(args.toneId, target.workspace),
     };
-    return okResult(outcome);
+    return okResult({
+      // Core reports `path` as the absolute realpath; success payloads follow the shared display rule.
+      visual: outcome.visual === undefined ? undefined : pathFieldsOf(outcome.visual, ["path"]),
+      tone: outcome.tone,
+    });
   });

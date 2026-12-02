@@ -18,7 +18,7 @@ const USER_STYLES = "styles";
 
 /** An unreadable style resource ≠ an unreadable document: a dedicated code lets callers say "your style file is broken". */
 export const styleIo = (action: string, path: string, error: unknown): HrError =>
-  new HrError("style_io_failure", `${action}失败：${path}`, { cause: error });
+  new HrError("style_io_failure", `${action}失败：${path}`, { cause: error, paths: [path] });
 
 export const projectStylePath = (deps: StyleDeps): string =>
   join(deps.projectRoot, PROJECT_DIR, STYLE_FILE);

@@ -89,22 +89,45 @@ export interface HrErrorData {
 }
 
 /**
+ * A path the message embeds verbatim, declared by the throw site so the presentation layer can
+ * substitute it without guessing which substring is a path. `resolved` is the absolute path the
+ * boundary judges (inside the workspace it renders workspace-relative; outside it renders the
+ * argument as typed or the hidden-path token); `embedded` is the exact substring to replace —
+ * defaults to `resolved` when the message embeds the path itself.
+ */
+export interface ErrorPath {
+  readonly resolved: string;
+  readonly embedded?: string;
+}
+
+/**
  * The only public error type. Across packages, decide with `instanceof HrError` and branch on `code`;
  * `message` is for humans only — programmatic decisions must rely on `code`
  * (use `data.reason` when a finer distinction is needed).
+ * `paths` is metadata for the presentation boundary only: it is not part of `data`, so the `--json`
+ * envelope and the frozen `data` shape stay untouched.
  */
 export class HrError extends Error {
   readonly code: HrErrorCode;
   readonly data: HrErrorData | undefined;
+  declare readonly paths: readonly ErrorPath[];
 
   constructor(
     code: HrErrorCode,
     message: string,
-    options?: { cause?: unknown; data?: HrErrorData },
+    options?: { cause?: unknown; data?: HrErrorData; paths?: readonly (string | ErrorPath)[] },
   ) {
     super(message, options);
     this.name = "HrError";
     this.code = code;
     this.data = options?.data;
+    // Non-enumerable on purpose: the enumerable surface is the JSON.stringify/`{...error}` surface, and
+    // `paths` is boundary metadata — it must never ride into a `--json` envelope or an MCP payload.
+    Object.defineProperty(this, "paths", {
+      value: (options?.paths ?? []).map((one) =>
+        typeof one === "string" ? { resolved: one } : one,
+      ),
+      enumerable: false,
+    });
   }
 }

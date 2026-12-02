@@ -40,7 +40,9 @@ export const newDocCommand = async (input: NewDocInput): Promise<string> => {
   // Same order as `hr export --out`: io (parent dir) -> out-of-bounds -> exists, so exit codes stay a stable 3/3/1.
   await assertWritableDirOf(dirname(input.path), nodePatchDeps);
   if (!isInside(input.workspace, resolve(input.path))) {
-    throw new HrError("path_outside_workspace", `新文档只能建在 workspace 内：${input.path}`);
+    throw new HrError("path_outside_workspace", `新文档只能建在 workspace 内：${input.path}`, {
+      paths: [input.path],
+    });
   }
   await assertTargetFreeOf(input.path, input.force, nodePatchDeps);
   await writeOutOf({ path: input.path, workspace: input.workspace, data, what: "写入新文档" });

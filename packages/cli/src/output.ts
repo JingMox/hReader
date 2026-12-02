@@ -4,7 +4,7 @@
 import { relative, sep } from "node:path";
 
 import type { PrintHtmlResult } from "@hreader/renderer-html";
-import { BLOCKS_OUTLINE_LIMIT, cutAtCodePoint } from "@hreader/core";
+import { BLOCKS_OUTLINE_LIMIT, cutAtCodePoint, substituteErrorPaths } from "@hreader/core";
 import type {
   ApplyStyleResult,
   DaemonInfo,
@@ -403,8 +403,10 @@ export const dataUndo = (result: UndoResult): string =>
     `{"path":${quote(result.path)},"bytes":${String(result.bytes)},"restoredFrom":${quote(result.restoredFrom)},"sha256":${quote(result.sha256)}}`,
   );
 
-export const humanUndo = (result: UndoResult, path: string = result.path): string =>
-  term(`undone ${path} (${String(result.bytes)} bytes, from ${result.restoredFrom})\n`);
+/** `restoredFrom` is program-discovered, not typed: the caller display-maps it like `path`, so the
+ * snapshot's absolute realpath under `.hreader/history/` can never reach the receipt. */
+export const humanUndo = (result: UndoResult, path: string, restoredFrom: string): string =>
+  term(`undone ${path} (${String(result.bytes)} bytes, from ${restoredFrom})\n`);
 
 /** `html` enters the JSON verbatim: the caller can byte-compare it against disk/`--out` directly. */
 export const dataNormalize = (result: NormalizeResult): string =>
@@ -531,16 +533,25 @@ const templateSummaryJson = (summary: TemplateSummary): string =>
     source: summary.source,
   });
 
-const templateDiagnosticJson = (diagnostic: TemplateDiagnostic): string =>
+const templateDiagnosticJson = (
+  diagnostic: TemplateDiagnostic,
+  display: (resolved: string) => string,
+): string =>
   JSON.stringify({
     id: diagnostic.id,
     source: diagnostic.source,
-    message: diagnostic.message,
+    // `message` embeds the raw absolute dir — substitute at this boundary like the warn channel does.
+    message: substituteErrorPaths(diagnostic.message, diagnostic.paths, display),
   });
 
-export const dataTemplateList = (list: TemplateList): string =>
+export const dataTemplateList = (
+  list: TemplateList,
+  display: (resolved: string) => string,
+): string =>
   `{"templates":[${list.templates.map(templateSummaryJson).join(",")}],` +
-  `"diagnostics":[${list.diagnostics.map(templateDiagnosticJson).join(",")}]}`;
+  `"diagnostics":[${list.diagnostics
+    .map((diagnostic) => templateDiagnosticJson(diagnostic, display))
+    .join(",")}]}`;
 
 /** Long free-text cells (name/tags) are capped so one row stays one line in the human table. */
 const TABLE_CELL_LIMIT = 40;

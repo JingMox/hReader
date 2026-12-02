@@ -9,7 +9,7 @@ import type { BlockAction, PatchAction, PatchRequest } from "@hreader/core";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 
-import { guarded, okResult } from "../errors";
+import { guarded, okResult, pathFieldsOf } from "../errors";
 import { docIdOf, UI_URI_PREFIX } from "../ui";
 import { FILE_PATH_HINT, coreFailureOf, documentTargetOf } from "./target";
 
@@ -94,8 +94,9 @@ const patchByAddress = async (
   });
   // `delete` (or a fragment with no addressable block) leaves no target behind → `null`,
   // so callers can tell "no new address" apart from "the field went missing".
+  // Core's contract reports absolute realpaths; the tool surface shows workspace-relative ones.
   return okResult(
-    { ...result, address: result.address ?? null },
+    pathFieldsOf({ ...result, address: result.address ?? null }, ["path", "historyPath"]),
     { ui: { resourceUri: `${UI_URI_PREFIX}${docIdOf(target.file)}` } },
   );
 };
@@ -117,5 +118,7 @@ export const patchNodeCall = (args: PatchNodeArgs): Promise<CallToolResult> =>
     ).catch((error: unknown) => {
       throw coreFailureOf(error, target);
     });
-    return okResult(result, { ui: { resourceUri: `${UI_URI_PREFIX}${docIdOf(target.file)}` } });
+    return okResult(pathFieldsOf(result, ["path", "historyPath"]), {
+      ui: { resourceUri: `${UI_URI_PREFIX}${docIdOf(target.file)}` },
+    });
   });

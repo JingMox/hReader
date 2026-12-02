@@ -256,14 +256,35 @@ export type Intent =
       Common);
 
 export type ParsedArgs =
-  | { readonly ok: true; readonly intent: Intent }
+  | {
+      readonly ok: true;
+      readonly intent: Intent;
+      /** The argv scan as typed, filled in by `parseArgs`: the error printer maps resolved paths back to these spellings. Builders leave it out. */
+      readonly raw?: Raw;
+    }
   | {
       readonly ok: false;
       readonly message: string;
       readonly topic: CommandName | undefined;
     };
 
-export const failure = (message: string, topic: CommandName | undefined): ParsedArgs => ({
+/** `parseArgs`'s return: the same shape with `raw` always filled on success, so consumers never judge `undefined`. */
+export type RunArgs =
+  | {
+      readonly ok: true;
+      readonly intent: Intent;
+      readonly raw: Raw;
+    }
+  | {
+      readonly ok: false;
+      readonly message: string;
+      readonly topic: CommandName | undefined;
+    };
+
+/** The failure arm — `failure()` declares it narrowly so its result fits both `ParsedArgs` and `RunArgs`. */
+type ArgsFailure = Extract<ParsedArgs, { readonly ok: false }>;
+
+export const failure = (message: string, topic: CommandName | undefined): ArgsFailure => ({
   ok: false,
   message,
   topic,
@@ -290,8 +311,16 @@ export const homeOf = (raw: Raw, cwd: string): Home => {
   return { home: given === undefined ? undefined : resolve(cwd, given) };
 };
 
+/**
+ * A Windows-absolute or UNC spelling (`C:\x`, `\\server\x`) is a *relative name* to POSIX `resolve` — left alone it
+ * would land inside the workspace as a file literally named `C:\x` and echo that spelling in receipts. It means
+ * "outside" to the caller, so it maps to a guaranteed-outside absolute and the boundary refuses it like any escape.
+ */
+const WINDOWS_ABSOLUTE = /^[A-Za-z]:[\\/]|^\\\\/u;
+
 /** Paths are always resolved to absolute against cwd first; converting write targets to workspace-relative happens in `run.ts` (which can realpath). */
-export const absoluteOf = (file: string, cwd: string): string => resolve(cwd, file);
+export const absoluteOf = (file: string, cwd: string): string =>
+  WINDOWS_ABSOLUTE.test(file) ? resolve("/", file) : resolve(cwd, file);
 
 /**
  * Two-way `--strict` normalization: a bare flag (switches) is `error`, `=error|warning` (values) maps by value;

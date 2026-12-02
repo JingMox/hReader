@@ -136,6 +136,7 @@ const backupCorrupt = async (deps: PatchDeps, path: string): Promise<void> => {
   throw new HrError(
     "io_failure",
     `备份损坏的批注侧车文件失败：${path}（${String(BACKUP_ATTEMPTS)} 个候选备份名均被占用）`,
+    { paths: [path] },
   );
 };
 

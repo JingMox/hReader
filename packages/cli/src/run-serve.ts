@@ -7,7 +7,6 @@ import { HrError } from "@hreader/core";
 
 import type { Intent } from "./args";
 import { serveCommand } from "./commands/serve";
-import { displayedPathOf } from "./output";
 import { THUMB_TIMEOUT_MS, createThumbRender } from "./thumbs/service";
 
 /** The three things the dispatch layer already normalized: `--home`'s location, the stop handle, and the single "capture parent pid once" capture. */
@@ -16,8 +15,8 @@ interface ServeWiring {
   readonly home: string;
   /** env snapshot: `HREADER_CHROME` discovery for the thumbnail renderer (commands never read `process.env`); absent = empty. */
   readonly env?: Readonly<Record<string, string | undefined>>;
-  /** Current working directory: error paths echo from the user's view (relative to cwd), same convention as receipts. Defaults to the process cwd. */
-  readonly cwd?: string | undefined;
+  /** The shared display rule (workspace-relative / typed echo / hidden): the `--app-dir` error message reports through it. */
+  readonly display: (resolved: string) => string;
   readonly stop: Promise<void>;
   /** Parent pid the process shell captured before the first `await`; no fallback here — reading `process.ppid` late would miss "parent already dead at launch". */
   readonly launchParentPid: number;
@@ -42,10 +41,7 @@ export const serveCommandOf = (
 ): Promise<string> => {
   // An explicit `--app-dir` must really exist (exit 2): depcruise bars commands/* from fs, and the default still comes from core.
   if (intent.appDirGiven && intent.appDir !== undefined && !existsSync(intent.appDir)) {
-    throw new HrError(
-      "invalid_input",
-      `--app-dir 目录不存在：${displayedPathOf(intent.appDir, wiring.cwd ?? process.cwd())}`,
-    );
+    throw new HrError("invalid_input", `--app-dir 目录不存在：${wiring.display(intent.appDir)}`);
   }
   // core's `diagnose` emits one message with no newline; the CLI's stderr is a line channel, so this layer adds it.
   const diagnose = (message: string): void => {

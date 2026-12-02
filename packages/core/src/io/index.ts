@@ -8,6 +8,12 @@ export type {
   UndoResult,
 } from "./contracts";
 export { writeAtomic } from "./atomic";
+export {
+  PATH_HIDDEN,
+  errorPathsOf,
+  substituteErrorPaths,
+  workspaceRelativeOf,
+} from "./path-display";
 export { isInside, isInsideOrSelf, realpathOfAncestor, resolveTarget } from "./paths";
 export type { ResolvedTarget } from "./paths";
 export { nodePatchDeps } from "./node-fs";
