@@ -694,15 +694,18 @@ describe("createWatcher · ready reconcile edges", () => {
     readonly watch: WatchFn;
     readonly dirs: Set<string>;
     readonly added: string[];
+    readonly fires: OnEvent[];
     readonly readyCount: () => number;
     readonly fire: () => void;
   } => {
     const dirs = new Set<string>();
     const added: string[] = [];
+    const fires: OnEvent[] = [];
     let readyFn: (() => void) | undefined;
     let registrations = 0;
-    const watch: WatchFn = (dir) => {
+    const watch: WatchFn = (dir, onEvent) => {
       dirs.add(dir);
+      fires.push(onEvent);
       const handle = {
         close: () => undefined,
         ready: (handler: () => void) => {
@@ -719,20 +722,21 @@ describe("createWatcher · ready reconcile edges", () => {
       };
       return handle;
     };
-    return { watch, dirs, added, readyCount: () => registrations, fire: () => readyFn?.() };
+    return {
+      watch,
+      dirs,
+      added,
+      fires,
+      readyCount: () => registrations,
+      fire: () => readyFn?.(),
+    };
   };
 
   const entriesOf =
-    (
-      tree: Readonly<
-        Record<string, readonly { name: string; dir: boolean; mtimeMs?: number }[]>
-      >,
-    ) =>
+    (tree: Readonly<Record<string, readonly { name: string; dir: boolean; mtimeMs?: number }[]>>) =>
     (
       dir: string,
-    ): Promise<
-      readonly { name: string; mtimeMs?: number; isDirectory: () => boolean }[]
-    > => {
+    ): Promise<readonly { name: string; mtimeMs?: number; isDirectory: () => boolean }[]> => {
       const entries = tree[dir];
       if (entries === undefined) return Promise.reject(new Error("ENOENT"));
       return Promise.resolve(
@@ -817,6 +821,202 @@ describe("createWatcher · ready reconcile edges", () => {
         // No directory was missed — the whole publish is the file-level verdict:
         // fresh.html lands exactly once and the pre-existing leaf keeps silent.
         expect(added).toEqual([]);
+        expect(changes).toEqual([join("/tmp/dir", "fresh.html")]);
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should report a leaf stamped at the exact mount-start instant", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, fire } = readySource();
+      const changes: string[] = [];
+      const watcher = createWatcher(
+        {
+          onFileChange: (path) => changes.push(path),
+          listDir: entriesOf({
+            "/tmp/dir": [{ name: "edge.html", dir: false, mtimeMs: 1000 }],
+          }),
+          now: () => 1000,
+        },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        fire();
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        // The stamp and the mount share the instant: the window's edge is
+        // inclusive — a strict `>` would drop a write from the start tick itself.
+        expect(changes).toEqual([join("/tmp/dir", "edge.html")]);
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should not re-announce a leaf the source already delivered during the mount window", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, fires, fire } = readySource();
+      const changes: string[] = [];
+      const watcher = createWatcher(
+        {
+          onFileChange: (path) => changes.push(path),
+          listDir: entriesOf({
+            "/tmp/dir": [{ name: "fresh.html", dir: false, mtimeMs: Number.MAX_SAFE_INTEGER }],
+          }),
+        },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        // The armed watch caught this write after all: the reconcile must not
+        // emit a second frame for a name already on its way downstream.
+        fires[0]?.("add", "fresh.html");
+        fire();
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        expect(changes).toEqual([join("/tmp/dir", "fresh.html")]);
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should emit once for a window-stamped leaf inside a missed directory", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, added, fire } = readySource();
+      const changes: string[] = [];
+      const watcher = createWatcher(
+        {
+          onFileChange: (path) => changes.push(path),
+          listDir: entriesOf({
+            "/tmp/dir": [{ name: "sub", dir: true }],
+            "/tmp/dir/sub": [{ name: "x.html", dir: false, mtimeMs: Number.MAX_SAFE_INTEGER }],
+          }),
+        },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        fire();
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        // The missed-dir replay and the fresh-leaf verdict both cover this leaf —
+        // it must still land exactly once.
+        expect(added).toEqual(["/tmp/dir/sub"]);
+        expect(changes).toEqual([join("/tmp/dir", "sub", "x.html")]);
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should not replay a leaf the source already delivered inside a missed directory", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, added, fires, fire } = readySource();
+      const changes: string[] = [];
+      const watcher = createWatcher(
+        {
+          onFileChange: (path) => changes.push(path),
+          listDir: entriesOf({
+            "/tmp/dir": [{ name: "sub", dir: true }],
+            "/tmp/dir/sub": [{ name: "x.html", dir: false, mtimeMs: 0 }],
+          }),
+        },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        // Stale-stamped, so only the replay could emit it — and the replay defers
+        // to the delivery already on record.
+        fires[0]?.("add", join("sub", "x.html"));
+        fire();
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        expect(added).toEqual(["/tmp/dir/sub"]);
+        expect(changes).toEqual([join("/tmp/dir", "sub", "x.html")]);
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should keep the leaf-name ignore rules on window-stamped leaves", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, fire } = readySource();
+      const changes: string[] = [];
+      const watcher = createWatcher(
+        {
+          onFileChange: (path) => changes.push(path),
+          listDir: entriesOf({
+            "/tmp/dir": [
+              { name: "draft~", dir: false, mtimeMs: Number.MAX_SAFE_INTEGER },
+              { name: "doc.html.1234567", dir: false, mtimeMs: Number.MAX_SAFE_INTEGER },
+              {
+                name: ".hr-tmp.1.abc.doc.html",
+                dir: false,
+                mtimeMs: Number.MAX_SAFE_INTEGER,
+              },
+              { name: "keep.html", dir: false, mtimeMs: Number.MAX_SAFE_INTEGER },
+            ],
+          }),
+        },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        fire();
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        // Freshness never overrides the residue rules: tmp-shaped leaves stay
+        // silent exactly like the source's own ignored set would drop them.
+        expect(changes).toEqual([join("/tmp/dir", "keep.html")]);
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should stamp leaves through the fs port when no listDir is injected", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, fire } = readySource();
+      const fs = fakeFs({
+        "/tmp/dir/fresh.html": "x",
+        "/tmp/dir/old.html": "y",
+      });
+      fs.state.mtimes.set("/tmp/dir/fresh.html", Number.MAX_SAFE_INTEGER);
+      fs.state.mtimes.set("/tmp/dir/old.html", 0);
+      const changes: string[] = [];
+      const watcher = createWatcher(
+        { onFileChange: (path) => changes.push(path), fs: fs.port },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        fire();
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        // listDir's mtime comes from the port's own lstat — no injected listing.
         expect(changes).toEqual([join("/tmp/dir", "fresh.html")]);
       } finally {
         watcher.close();
@@ -1174,6 +1374,11 @@ describe("createWatcher · ready reconcile edges", () => {
         "/tmp/dir/.keep": "",
         "/tmp/dir/sub/x.html": "x",
       });
+      // Pre-existing leaves: their stamps must precede the mount start, or the
+      // file-level reconcile could re-announce them — seededAt lands in the same
+      // millisecond as the mount on a fast machine.
+      fs.state.mtimes.set("/tmp/dir/.keep", 0);
+      fs.state.mtimes.set("/tmp/dir/sub/x.html", 0);
       const changes: string[] = [];
       const watcher = createWatcher(
         { onFileChange: (path) => changes.push(path), fs: fs.port },

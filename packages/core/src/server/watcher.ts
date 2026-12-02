@@ -31,6 +31,10 @@ export interface Watcher {
 /** One directory-listing entry for the ready-reconcile walk — Dirent-shaped. */
 interface WalkEntry {
   readonly name: string;
+  /** lstat mtime (ms) when the listing source knows it — the fresh-leaf stamp the
+   *  file-level reconcile compares against the mount's start. Absent on injected
+   *  listings that cannot stat: absent means "cannot prove it landed in the window". */
+  readonly mtimeMs?: number;
   readonly isDirectory: () => boolean;
 }
 
@@ -45,7 +49,7 @@ const listDirOf =
     return Promise.all(
       names.map(async (name) => {
         const stat = await fs.lstat(join(dir, name));
-        return { name, isDirectory: () => isDirStat(stat) };
+        return { name, mtimeMs: stat.mtimeMs, isDirectory: () => isDirStat(stat) };
       }),
     );
   };
@@ -59,6 +63,8 @@ interface WatcherInput {
   readonly listDir?: (dir: string) => Promise<readonly WalkEntry[]>;
   /** Entry budget for one ready-reconcile walk — tests inject a small number so the truncation path is covered without walking 50k entries. */
   readonly reconcileMaxEntries?: number;
+  /** Clock for the mount-start stamp the ready reconcile compares leaf mtimes against — tests inject a fixed instant; defaults to Date.now. */
+  readonly now?: () => number;
   /** Server diagnostics outlet — the same channel bind/daemon diagnostics use. */
   readonly diagnose?: (message: string) => void;
 }
@@ -267,7 +273,11 @@ const schedulerOf = (input: WatcherInput): Scheduler => {
  * applies the same ignore rules the source mount uses, attaches the top-most directories the source
  * never attached (a nested miss rides its missed ancestor's `add`, which re-scans the subtree), and
  * emits `add` through the normal event path for each leaf inside a missed dir so writes that already
- * landed are published once. Bounded by RECONCILE_MAX_ENTRIES, idempotent, never periodic.
+ * landed are published once. The same window exists at file level inside attached directories: a
+ * leaf written between its directory's scan and the watch arming is recorded as pre-existing — every
+ * leaf stamped at/after `startedAt` is emitted once too, and the runtime's revision/sha dedupe drops
+ * anything that did not really change. `seen` names what the source already delivered: no second
+ * frame. Bounded by RECONCILE_MAX_ENTRIES, idempotent, never periodic.
  */
 const reconcileMount = async (
   dir: string,
@@ -276,6 +286,8 @@ const reconcileMount = async (
   listDir: (dir: string) => Promise<readonly WalkEntry[]>,
   isLive: () => boolean,
   maxEntries: number,
+  startedAt: number,
+  seen: ReadonlySet<string>,
   diagnose: ((message: string) => void) | undefined,
 ): Promise<void> => {
   try {
@@ -285,6 +297,9 @@ const reconcileMount = async (
     if (!watched.has(dir)) return;
     const missedDirs = new Set<string>();
     const contents = new Map<string, string[]>();
+    // Window-stamped leaves anywhere in the tree: attached parents emit nothing
+    // without them, and a missed parent's replay already covers its own.
+    const fresh: string[] = [];
     const queue: string[] = [dir];
     let visited = 0;
     let truncatedAt: string | undefined;
@@ -311,7 +326,10 @@ const reconcileMount = async (
         // A symlinked dir lists isDirectory() false — it is a leaf, never descended.
         if (ignoredPath(dir, abs, isDir)) continue;
         if (isDir) queue.push(abs);
-        else files.push(abs);
+        else {
+          files.push(abs);
+          if (entry.mtimeMs !== undefined && entry.mtimeMs >= startedAt) fresh.push(abs);
+        }
       }
       contents.set(current, files);
       if (visited > maxEntries) break;
@@ -334,8 +352,16 @@ const reconcileMount = async (
     }
     for (const missed of missedDirs) {
       for (const file of contents.get(missed) ?? []) {
-        emit("add", relative(dir, file));
+        const name = relative(dir, file);
+        if (!seen.has(name)) emit("add", name);
       }
+    }
+    for (const file of fresh) {
+      // A missed parent's replay already emitted it — the fresh pass covers only
+      // leaves whose own directory stayed attached.
+      if (missedDirs.has(dirname(file))) continue;
+      const name = relative(dir, file);
+      if (!seen.has(name)) emit("add", name);
     }
   } catch {
     // Best-effort: any failure leaves the mount exactly as it was before ready.
@@ -365,6 +391,12 @@ export const createWatcher = (input: WatcherInput, watchFn: WatchFn = chokidarWa
           poll = undefined;
         }
       };
+      // In-window delivery ledger: names the source reported between mount and
+      // ready. The ready reconcile must not re-emit them — for an inactive path
+      // the runtime publishes library.changed unconditionally, so a re-emit would
+      // surface as a duplicate frame. File mounts don't reconcile: no ledger kept.
+      const seen = new Set<string>();
+      let collecting = file === undefined;
       const onEvent = (event: string, name: string | undefined): void => {
         if (!FILE_EVENTS.has(event)) return;
         // An empty name is a referent-less event like "the root dir itself": join(dir,"") would report the root as a file — swallow it.
@@ -372,8 +404,12 @@ export const createWatcher = (input: WatcherInput, watchFn: WatchFn = chokidarWa
         if (file !== undefined && name !== file) return;
         // A real event for the watched file arriving = the blind window has ended — the reconcile heartbeat stops (debounce still queues).
         stopPoll();
+        if (collecting) seen.add(name);
         scheduler.schedule(join(dir, name));
       };
+      // Stamped BEFORE the source attaches: any leaf whose mtime is at/after this
+      // instant landed inside the mount blind window and may have been swallowed.
+      const startedAt = input.now?.() ?? Date.now();
       const handle = watchFn(dir, onEvent, { recursive: file === undefined });
       watchers.set(key, { handle, stop: stopPoll });
       // Mount blind window: writes landing between watch() and source-ready are invisible to the source (the initial scan counts them as existing state).
@@ -405,6 +441,10 @@ export const createWatcher = (input: WatcherInput, watchFn: WatchFn = chokidarWa
       ) {
         handle.ready(() => {
           if (closed || !watchers.has(key)) return;
+          // The window closes here: the ledger stops growing and freezes into the
+          // reconcile's "already delivered" set — post-ready events arrive on the
+          // armed watch and never need its verdict.
+          collecting = false;
           void reconcileMount(
             dir,
             reconcile,
@@ -412,6 +452,8 @@ export const createWatcher = (input: WatcherInput, watchFn: WatchFn = chokidarWa
             listDir,
             () => watchers.has(key),
             input.reconcileMaxEntries ?? RECONCILE_MAX_ENTRIES,
+            startedAt,
+            seen,
             input.diagnose,
           );
         });
