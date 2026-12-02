@@ -84,7 +84,7 @@ const readOwnerPid = (root: string): number | undefined => {
   try {
     const owner: unknown = JSON.parse(readFileSync(join(root, SANDBOX_OWNER), "utf8"));
     if (typeof owner === "object" && owner !== null) {
-      const pid = Reflect.get(owner, "pid");
+      const pid: unknown = Reflect.get(owner, "pid");
       if (typeof pid === "number") return pid;
     }
   } catch {
