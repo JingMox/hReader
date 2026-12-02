@@ -216,23 +216,27 @@ const wrapPage = (inner: PuppeteerPage, session: CDPSession): Omit<Page, "consol
       const deadline = Date.now() + timeoutMs;
       const wrapped = `(() => { try { return (${expression}); } catch (error) { return false; } })()`;
       for (;;) {
-        const frame = frameOf(urlIncludes);
-        if (frame === undefined) return false;
         const remaining = deadline - Date.now();
         if (remaining <= 0) return false;
-        try {
-          const handle = await frame.waitForFunction(wrapped, {
-            polling: 60,
-            timeout: remaining,
-          });
-          const value: unknown = await handle.jsonValue();
-          await handle.dispose();
-          return value;
-        } catch (error: unknown) {
-          if (error instanceof TimeoutError) return false;
-          // Frame navigated (context destroyed): retry until the deadline.
-          await new Promise((resolve) => setTimeout(resolve, 120));
+        const frame = frameOf(urlIncludes);
+        if (frame !== undefined) {
+          try {
+            const handle = await frame.waitForFunction(wrapped, {
+              polling: 60,
+              timeout: remaining,
+            });
+            const value: unknown = await handle.jsonValue();
+            await handle.dispose();
+            return value;
+          } catch (error: unknown) {
+            if (error instanceof TimeoutError) return false;
+            // Frame navigated (context destroyed): retry until the deadline.
+          }
         }
+        // No matching frame yet — "not yet true", not false: the iframe mount
+        // and the /f/ navigation commit both lag behind any parent-side wait
+        // (a loaded box stretches that gap), so keep polling until the deadline.
+        await new Promise((resolve) => setTimeout(resolve, 120));
       }
     },
     drag: async (fromX, fromY, toX, toY, steps = 10) => {

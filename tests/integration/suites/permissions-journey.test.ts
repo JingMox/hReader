@@ -297,7 +297,9 @@ describe.skipIf(skip !== undefined)("permissions-journey", () => {
     // vector (parse-time scripts, the failing <img> onerror, the injected
     // .click()) resolves by then, and a postMessage would be queued to the
     // parent ahead of that same load. Polled inside the frame via CDP, so
-    // the opaque origin and this collector's install race cannot hide it.
+    // the opaque origin and this collector's install race cannot hide it;
+    // the wait also covers the frame's own commit — on a loaded box the /f/
+    // navigation lands after the parent-side mount wait above.
     const docLoaded = await page.frameWait("/f/", `document.readyState === 'complete'`, 20_000);
     assert(docLoaded === true, "the sneaky document never reached readyState complete");
     const leaks = (await msgs()).filter((m) => m.startsWith("sneaky:"));
