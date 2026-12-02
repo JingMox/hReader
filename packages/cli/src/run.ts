@@ -202,6 +202,7 @@ const runUndo = async (
     workspace: paths.workspace,
     json: intent.json,
     displayPath: display(intent.path),
+    display,
   });
 };
 

@@ -9,11 +9,16 @@ export interface UndoInput {
   readonly path: string;
   readonly workspace: string;
   readonly json: boolean;
-  /** Path printed in the receipt (user's view): falls back to the result's real path when not given. */
+  /** Path printed in the receipt (user's view): falls back to the displayed real path when not given. */
   readonly displayPath?: string | undefined;
+  /** The display rule for paths core discovers (`restoredFrom`) — the same rule `displayPath` was produced by. */
+  readonly display: (resolved: string) => string;
 }
 
 export const undoCommand = async (input: UndoInput): Promise<string> => {
   const result = await revertLast({ workspace: input.workspace, file: input.path }, nodePatchDeps);
-  return input.json ? dataUndo(result) : humanUndo(result, input.displayPath ?? result.path);
+  const displayPath = input.displayPath ?? input.display(result.path);
+  return input.json
+    ? dataUndo(result)
+    : humanUndo(result, displayPath, input.display(result.restoredFrom));
 };

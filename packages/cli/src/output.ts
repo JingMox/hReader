@@ -403,8 +403,10 @@ export const dataUndo = (result: UndoResult): string =>
     `{"path":${quote(result.path)},"bytes":${String(result.bytes)},"restoredFrom":${quote(result.restoredFrom)},"sha256":${quote(result.sha256)}}`,
   );
 
-export const humanUndo = (result: UndoResult, path: string = result.path): string =>
-  term(`undone ${path} (${String(result.bytes)} bytes, from ${result.restoredFrom})\n`);
+/** `restoredFrom` is program-discovered, not typed: the caller display-maps it like `path`, so the
+ * snapshot's absolute realpath under `.hreader/history/` can never reach the receipt. */
+export const humanUndo = (result: UndoResult, path: string, restoredFrom: string): string =>
+  term(`undone ${path} (${String(result.bytes)} bytes, from ${restoredFrom})\n`);
 
 /** `html` enters the JSON verbatim: the caller can byte-compare it against disk/`--out` directly. */
 export const dataNormalize = (result: NormalizeResult): string =>

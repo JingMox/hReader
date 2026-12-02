@@ -41,12 +41,15 @@ describe("undoCommand", () => {
       json: false,
     });
 
-    // `undo` speaks the same dialect as `patch`: the file is given as a workspace-relative path.
-    const human = await undoCommand({ path: "u1.html", workspace: dir, json: false });
+    // `undo` speaks the same dialect as `patch`: the file is given as a workspace-relative path,
+    // and the display rule maps core's realpaths back to workspace-relative spellings.
+    const display = (resolved: string): string =>
+      resolved.startsWith(`${dir}/`) ? resolved.slice(dir.length + 1) : resolved;
+    const human = await undoCommand({ path: "u1.html", workspace: dir, json: false, display });
     expect(human).toMatch(/^undone .*u1\.html \(\d+ bytes, from /u);
     // One snapshot undoes once: the second run must say "nothing to undo", not fake success.
     await expect(
-      undoCommand({ path: "u1.html", workspace: dir, json: false }),
+      undoCommand({ path: "u1.html", workspace: dir, json: false, display }),
     ).rejects.toMatchObject({
       code: "nothing_to_undo",
     });

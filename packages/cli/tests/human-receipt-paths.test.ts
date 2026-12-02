@@ -49,6 +49,7 @@ const WS = "/private/ws";
 const ABS = `${WS}/docs/a.html`;
 const SNAP = `${WS}/.hreader/history/snap-a.html`;
 const REL = "docs/a.html";
+const REL_SNAP = ".hreader/history/snap-a.html";
 
 const SPEC = {
   spec: { id: "s", name: "n", description: "", inheritsVisual: "v", language: {} },
@@ -59,9 +60,15 @@ const SPEC = {
 /** Every human receipt formatter, rendered once with absolutes planted in its result fields. */
 const RECEIPTS: readonly (readonly [name: string, render: () => string])[] = [
   // `html` is document content printed verbatim, not a path field — it stays benign.
-  ["humanExport", () => humanExport({ html: "<p>正文</p>" })],
+  [
+    "humanExport",
+    () => humanExport({ html: "<p>正文</p>", bytes: 10, droppedImages: 0, slides: false }),
+  ],
   ["humanExportWritten", () => humanExportWritten("exports/o.html", 10)],
-  ["humanPdf", () => humanPdf({ base64: "", bytes: 1, pages: 1, outline: 0, out: SNAP }, "exports/o.pdf")],
+  [
+    "humanPdf",
+    () => humanPdf({ base64: "", bytes: 1, pages: 1, outline: 0, out: SNAP }, "exports/o.pdf"),
+  ],
   [
     "humanPng",
     () =>
@@ -132,17 +139,18 @@ const RECEIPTS: readonly (readonly [name: string, render: () => string])[] = [
         REL,
       ),
   ],
-  ["humanLint", () => humanLint({ hits: [{ path: "hr-a", offset: 0, word: "w", excerpt: "e" }], truncated: false })],
+  [
+    "humanLint",
+    () =>
+      humanLint({ hits: [{ path: "hr-a", offset: 0, word: "w", excerpt: "e" }], truncated: false }),
+  ],
   ["humanTone", () => humanTone("prompt")],
   ["humanStyle", () => humanStyle({ path: ABS, bytes: 1, changed: true }, REL)],
   ["humanServe", () => humanServe({ port: 8123, token: "t", pid: 42, workspace: WS }, "docs")],
   [
     "humanUndo",
     () =>
-      humanUndo(
-        { path: ABS, bytes: 1, restoredFrom: SNAP, sha256: "a".repeat(64) },
-        REL,
-      ),
+      humanUndo({ path: ABS, bytes: 1, restoredFrom: SNAP, sha256: "a".repeat(64) }, REL, REL_SNAP),
   ],
   [
     "humanNormalizeWritten",
@@ -255,7 +263,9 @@ const RECEIPTS: readonly (readonly [name: string, render: () => string])[] = [
     () =>
       humanSearch({
         total: 1,
+        combine: "and",
         truncated: false,
+        diagnostics: [],
         results: [
           { path: REL, title: "t", kind: "doc", tags: [], score: 1, snippet: "s", highlights: [] },
         ],
@@ -264,7 +274,7 @@ const RECEIPTS: readonly (readonly [name: string, render: () => string])[] = [
 ];
 
 describe("human receipts · no host paths at the formatter boundary", () => {
-  it.each(RECEIPTS)("%s prints no absolute path", (_name, render) => {
+  it.each(RECEIPTS)("should print no absolute path in %s", (_name, render) => {
     const output = render();
     expect(output).not.toBe("");
     assertNoHostPaths(output, [WS]);
