@@ -246,6 +246,20 @@ describe("onDocument · document-level listeners", () => {
     expect(seen).toEqual(["frame-src"]);
   });
 
+  it("should unbind document-level handlers when the host is destroyed", () => {
+    const doc = createFakeDocument();
+    const host = createDomHost(doc);
+    const seen: (string | undefined)[] = [];
+    host.onDocument?.("securitypolicyviolation", (event) => {
+      seen.push(event.effectiveDirective);
+    });
+
+    host.destroy();
+    doc.fireDocument("securitypolicyviolation", { effectiveDirective: "frame-src" });
+
+    expect(seen).toEqual([]);
+  });
+
   it("should return a no-op unbinder when the document cannot listen", () => {
     const host = createDomHost({
       body: { getAttribute: () => null },
