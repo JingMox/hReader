@@ -116,7 +116,13 @@ describe("annotator run · hello and lifecycle", () => {
     const { env, seen } = envOf();
     runAnnotator(env);
     expect(seen.posted).toEqual([{ type: "hr-annotator/hello", version: 1 }]);
-    expect([...seen.docHandlers.keys()].sort()).toEqual(["click", "mouseup", "selectionchange"]);
+    expect([...seen.docHandlers.keys()].sort()).toEqual([
+      "click",
+      "keydown",
+      "mousedown",
+      "mouseup",
+      "selectionchange",
+    ]);
     expect([...seen.winHandlers.keys()]).toEqual(["message"]);
     // Firing again does not repeat hello.
     fireDoc(seen, "mouseup");
@@ -152,6 +158,7 @@ describe("annotator run · selection to anchor", () => {
       anchor: { exact: "mundo", prefix: "hola ", suffix: " tail", start: 5 },
       selector: "body > p > b",
       rect: { x: 1, y: 2, w: 3, h: 4 },
+      g: 0,
     });
   });
 
@@ -442,6 +449,103 @@ describe("annotator run · selection to anchor", () => {
     expect(rafQueue).toHaveLength(2);
     rafQueue[1]?.();
     expect(types(seen).filter((type) => type === "hr-annotator/selection")).toHaveLength(2);
+  });
+
+  it("should stamp each emit with the gesture counter that mousedown and keydown bump", () => {
+    // The reader treats every selection-family message as a fresh intent that
+    // resets the draft — with postMessage's async delivery a message emitted
+    // before a cancel can land after it. The gesture stamp lets the reader drop
+    // the whole dismissed gesture's stragglers, not just already-seen posts.
+    let collapsed = false;
+    const { env, seen } = selectionEnv({
+      getSelection: () => (collapsed ? selectionOf({ isCollapsed: true }) : selectionOf()),
+    });
+    runAnnotator(env);
+    fireDoc(seen, "mousedown");
+    collapsed = true;
+    fireDoc(seen, "selectionchange");
+    collapsed = false;
+    fireDoc(seen, "selectionchange");
+    fireDoc(seen, "keydown");
+    collapsed = true;
+    fireDoc(seen, "selectionchange");
+    const emitted = messages(seen).filter((m) => m["type"] !== "hr-annotator/hello");
+    expect(emitted.map((m) => m["type"])).toEqual([
+      "hr-annotator/selection-cleared",
+      "hr-annotator/selection",
+      "hr-annotator/selection-cleared",
+    ]);
+    expect(emitted.map((m) => m["g"])).toEqual([1, 1, 2]);
+  });
+
+  it("should not repost a selection identical to the gesture's start", () => {
+    // A click on already-selected text emits the range that was in place when
+    // the gesture began — Chrome can keep reporting it until the collapse
+    // lands, so the emit is a stale read, not a new intent.
+    const { env, seen } = selectionEnv({});
+    runAnnotator(env);
+    fireDoc(seen, "mouseup");
+    fireDoc(seen, "mousedown");
+    fireDoc(seen, "mouseup");
+    expect(types(seen).filter((type) => type === "hr-annotator/selection")).toHaveLength(1);
+  });
+
+  it("should repost the same selection once it moves off the gesture's start", () => {
+    // A re-drag over the identical text ends on an identical emit; the collapse
+    // in between moved the selection off the gesture's start, so the final emit
+    // is a genuine re-select and must post.
+    let collapsed = false;
+    const { env, seen } = selectionEnv({
+      getSelection: () => (collapsed ? selectionOf({ isCollapsed: true }) : selectionOf()),
+    });
+    runAnnotator(env);
+    fireDoc(seen, "mouseup");
+    fireDoc(seen, "mousedown");
+    collapsed = true;
+    fireDoc(seen, "selectionchange");
+    collapsed = false;
+    fireDoc(seen, "mouseup");
+    expect(types(seen).filter((type) => type === "hr-annotator/selection")).toHaveLength(2);
+  });
+
+  it("should treat a gesture begun without a readable selection as unmarked", () => {
+    // selectionMessageOf returns null — e.g. a frame without getSelection — so
+    // the gesture carries no start marker and nothing is suppressed for it.
+    const { env, seen } = selectionEnv({ getSelection: undefined });
+    runAnnotator(env);
+    fireDoc(seen, "mousedown");
+    fireDoc(seen, "mouseup");
+    expect(types(seen)).toEqual(["hr-annotator/hello"]);
+  });
+
+  it("should suppress a start-identical emit the dedupe key does not cover", () => {
+    // The new selection's queued emit was superseded by the next gesture's
+    // press, so it never posted and the dedupe key still holds an older
+    // message — only the gesture's start marker can tell the later identical
+    // emit is the stale read, not a fresh intent.
+    const rafQueue: (() => void)[] = [];
+    let mundo = false;
+    const body = bodyOf(BODY);
+    const pText = textNode(body, "p");
+    const bText = textNode(body, "b");
+    const { env, seen } = envOf({
+      body,
+      getSelection: () => selectionOf(),
+      rangeAt: () => (mundo ? rangeOf(bText, 0, 5) : rangeOf(pText, 0, 4)),
+      raf: (cb) => {
+        rafQueue.push(cb);
+      },
+    });
+    runAnnotator(env);
+    fireDoc(seen, "selectionchange");
+    rafQueue.shift()?.();
+    mundo = true;
+    fireDoc(seen, "selectionchange");
+    fireDoc(seen, "mousedown");
+    rafQueue.shift()?.();
+    fireDoc(seen, "selectionchange");
+    rafQueue.shift()?.();
+    expect(types(seen)).toEqual(["hr-annotator/hello", "hr-annotator/selection"]);
   });
 
   it("should never throw through a poisoned capture", () => {
