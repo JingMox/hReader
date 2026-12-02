@@ -2,7 +2,7 @@
 // tests (in-repo artifact paths, temp workspaces, polling waits); no business
 // logic.
 
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -43,6 +43,24 @@ export interface TestHome {
 }
 
 const live: string[] = [];
+
+const SANDBOX_PREFIX = "hr-it-";
+
+/**
+ * Reclaim `hr-it-*` sandboxes left by interrupted runs: any dir whose mtime
+ * predates `cutoffMs` is removed wholesale.
+ */
+export const sweepStaleSandboxes = (dir: string, cutoffMs: number): void => {
+  for (const name of readdirSync(dir)) {
+    if (!name.startsWith(SANDBOX_PREFIX)) continue;
+    const root = join(dir, name);
+    try {
+      if (statSync(root).mtimeMs < cutoffMs) rmSync(root, { recursive: true, force: true });
+    } catch {
+      // The dir was reclaimed by another process between scan and delete: not a failure.
+    }
+  }
+};
 
 /** Each case gets its own sandbox: tests (and parallel agents) isolate by path, not by port coordination. */
 export const sandbox = (name: string): TestHome => {
