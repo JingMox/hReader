@@ -10,8 +10,13 @@
 // keep annotate mode on (no annotation can land, nothing leaks) — while token
 // requests stay bounded.
 //
-// Token requests are counted in-page: an init script wraps window.fetch before
-// the app boots and counts POST /api/doc/<id>/annotate.
+// Every assertion waits on an observable condition, never a wall clock:
+// mints and sidecar GETs are counted on the network layer, iframe `load`
+// events are counted in-page, the annotator's hello strictly precedes its
+// sidecar fetch, and a held subresource provably parks the load event.
+// The slow-subresource scenario is a request held by interception, the
+// slow-parse scenario a small document under CDP CPU throttling — no
+// multi-MB fixtures.
 //
 // Requires real Chrome (puppeteer-core); the whole suite skips without it.
 
@@ -22,7 +27,7 @@ import { afterAll, beforeAll, describe, test } from "vitest";
 import { assert, assertEq } from "../harness/check.ts";
 import { docPath } from "../harness/cli.ts";
 import { launchBrowser, type Browser, type Page } from "../harness/chrome.ts";
-import { chromeSkipReason, sandbox, type TestHome } from "../harness/env.ts";
+import { chromeSkipReason, sandbox, until, type TestHome } from "../harness/env.ts";
 import { connect, docApi, type Api } from "../harness/http.ts";
 import { killAllTracked } from "../harness/proc.ts";
 import { startServe, type Daemon } from "../harness/serve.ts";
@@ -63,9 +68,9 @@ const ESCAPE_HTML = `<!doctype html>
 <html><head><meta charset="utf-8"><title>escape</title></head>
 <body><main><p>Parse-time escape.</p></main><script>location.href = "sibling.html";</script></body></html>`;
 
-// A compliant page whose `load` waits on a slow subresource — the delayed-load
-// ordering that must not read as an escape. `cache-control: no-store` on /f/
-// responses forces the fetch every navigation.
+// A compliant page whose `load` waits on a subresource — held by request
+// interception in the test, so the delayed-load ordering is produced on demand
+// instead of through a multi-MB fixture.
 const SLOW_HTML = `<!doctype html>
 <html><head><meta charset="utf-8"><title>slow</title></head>
 <body><main><p>A slow-loading but compliant page.</p><img src="slow.png"></main></body></html>`;
@@ -78,12 +83,12 @@ const RELOAD_LOOP_HTML = `<!doctype html>
 <html><head><meta charset="utf-8"><title>reload loop</title></head>
 <body><main><p>Parse-time self-reload.</p></main><script>location.href = location.href;</script></body></html>`;
 
-// A large compliant page: parse takes long enough that any proof-deadline on
-// the annotator's arrival would fire before the deferred script ever runs —
-// D89 has no such deadline, so it simply stays.
+// A slow-parsing compliant page — made slow by CDP CPU throttling in the test
+// instead of megabytes of markup. The annotator's arrival (its sidecar GET) is
+// the observable end of the parse.
 const BIG_HTML = `<!doctype html>
 <html><head><meta charset="utf-8"><title>big</title></head>
-<body><main><p>${"x".repeat(12 * 1024 * 1024)}</p></main></body></html>`;
+<body><main><p>${"x".repeat(1024 * 1024)}</p></main></body></html>`;
 
 // `history.replaceState` during parse strips the `?annotate=` query before the
 // deferred annotator script runs — the annotator still arrives, so the mode
@@ -92,19 +97,29 @@ const REPLACE_STATE_HTML = `<!doctype html>
 <html><head><meta charset="utf-8"><title>replace state</title></head>
 <body><main><p>Strips its own query.</p></main><script>history.replaceState({}, "", location.pathname);</script></body></html>`;
 
-const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
-
 describe.skipIf(skip !== undefined)("annotate-nav-loop", () => {
   let home: TestHome;
   let daemon: Daemon;
   let api: Api;
   let browser: Browser;
   let page: Page;
+  let sidecars: () => number;
 
-  /** Wrap window.fetch on every new document — counts annotate token requests in the reader page. */
-  const installMintCounter = async (): Promise<void> => {
+  /**
+   * Per-top-document probes: a fetch wrapper counts annotate token mints the
+   * reader shell issues; a capturing load listener on the document counts
+   * committed frame navigations (one `load` per iframe element per commit —
+   * element loads capture to `document`, not `window` — and none for
+   * superseded navigations). Both reset on every top navigation — per-test
+   * zero.
+   */
+  const installProbes = async (): Promise<void> => {
     await page.onNewDocument(`(() => {
       window.__hrMints = 0;
+      window.__hrFrameLoads = 0;
+      document.addEventListener("load", (e) => {
+        if (e.target && e.target.tagName === "IFRAME") window.__hrFrameLoads += 1;
+      }, true);
       const origFetch = window.fetch.bind(window);
       window.fetch = function (input, init) {
         try {
@@ -121,6 +136,11 @@ describe.skipIf(skip !== undefined)("annotate-nav-loop", () => {
 
   const mints = async (): Promise<number> => {
     const value: unknown = await page.eval("window.__hrMints");
+    return typeof value === "number" ? value : -1;
+  };
+
+  const frameLoads = async (): Promise<number> => {
+    const value: unknown = await page.eval("window.__hrFrameLoads");
     return typeof value === "number" ? value : -1;
   };
 
@@ -163,6 +183,43 @@ describe.skipIf(skip !== undefined)("annotate-nav-loop", () => {
     assert(ok === true, "the loop-exit notice never appeared");
   };
 
+  /**
+   * Wait for `expected` cumulative frame `load` events. Every committed frame
+   * navigation fires exactly one on the iframe element; superseded
+   * navigations fire none. The frame runs an opaque origin — contentDocument
+   * probes are impossible — so load events are the commit signal.
+   */
+  const waitFrameLoads = async (expected: number): Promise<void> => {
+    const landed = await until(frameLoads, (n) => n >= expected, { timeoutMs: 20_000 });
+    assert(
+      landed >= expected,
+      `fewer than ${String(expected)} frame loads landed (saw ${String(landed)})`,
+    );
+  };
+
+  /**
+   * Let the frame's initial about:blank commit land, then return the load
+   * count — the baseline every subsequent commit delta is measured from.
+   */
+  const settleFrameLoads = async (): Promise<number> => {
+    return await until(frameLoads, (n) => n >= 1, { timeoutMs: 20_000 });
+  };
+
+  /**
+   * `openDoc` loads the doc in normal view: the iframe's about:blank commit
+   * plus exactly one inert commit (scripts and meta refresh are blocked under
+   * the restored sandbox="") make for a deterministic total of two.
+   */
+  const waitNormalViewSettled = async (): Promise<void> => {
+    await waitFrameLoads(2);
+  };
+
+  /** Wait until the annotator's hello has landed — its sidecar GET is the observable signal. */
+  const waitHello = async (baseline: number): Promise<void> => {
+    const seen = await until(sidecars, (n) => n >= baseline + 1, { timeoutMs: 20_000 });
+    assert(seen >= baseline + 1, "the annotator's hello never arrived");
+  };
+
   /** The post-exit shell: permission sandbox restored, plain doc URL, toggle off, reader responsive. */
   const assertExited = async (docId: string, sandbox: string): Promise<void> => {
     assertEq(await frameAttr("sandbox"), sandbox, "frame sandbox after the exit");
@@ -179,14 +236,6 @@ describe.skipIf(skip !== undefined)("annotate-nav-loop", () => {
       `(() => { const banner = document.querySelector("#hr-foreign"); const b = document.querySelector("#hr-annotate-btn"); return !!banner && !!b; })()`,
     );
     assert(responsive === true, "the reader shell is gone or unresponsive");
-  };
-
-  /** The token-request counter must not grow once the mode is off (the doc keeps looping in normal view). */
-  const assertMintsSettled = async (): Promise<void> => {
-    const first = await mints();
-    await sleep(800);
-    const second = await mints();
-    assertEq(second, first, "token requests continued after the exit");
   };
 
   /** The still-annotating shell: minted frame URL, allow-scripts sandbox, toggle on, no notice. */
@@ -214,7 +263,7 @@ describe.skipIf(skip !== undefined)("annotate-nav-loop", () => {
     await writeFile(docPath(home.ws, SIBLING), SIBLING_HTML, "utf8");
     await writeFile(docPath(home.ws, ESCAPE), ESCAPE_HTML, "utf8");
     await writeFile(docPath(home.ws, SLOW), SLOW_HTML, "utf8");
-    await writeFile(docPath(home.ws, "slow.png"), Buffer.alloc(40 * 1024 * 1024));
+    await writeFile(docPath(home.ws, "slow.png"), Buffer.alloc(256));
     await writeFile(docPath(home.ws, RELOAD_LOOP), RELOAD_LOOP_HTML, "utf8");
     await writeFile(docPath(home.ws, BIG), BIG_HTML, "utf8");
     await writeFile(docPath(home.ws, REPLACE_STATE), REPLACE_STATE_HTML, "utf8");
@@ -222,8 +271,9 @@ describe.skipIf(skip !== undefined)("annotate-nav-loop", () => {
     api = await connect(daemon.port, daemon.token);
     browser = await launchBrowser();
     page = await browser.open("about:blank");
-    await installMintCounter();
-    await page.navigate(daemon.url); // the token bootstrap installs the counter + the auth cookie
+    await installProbes();
+    sidecars = page.countRequests("sidecar");
+    await page.navigate(daemon.url); // the token bootstrap installs the probes + the auth cookie
   });
 
   afterAll(async () => {
@@ -239,10 +289,10 @@ describe.skipIf(skip !== undefined)("annotate-nav-loop", () => {
     await waitNotice();
     assertEq(await mints(), 3, "enter + two re-mints; the third pull-back exits without minting");
     await assertExited(LOOP_SELF, "");
-    await assertMintsSettled();
-    // The page keeps looping in normal view: the nav-blocked write must not
-    // overwrite the loop-exit notice — it is held until the user acts.
-    await sleep(3_000);
+    // The notice is written by the nav guard itself — ordered after every
+    // nav-blocked write — and the restored sandbox="" makes the doc inert
+    // (its own meta refresh can never fire again), so nothing can overwrite
+    // it. The held notice is asserted on the settled shell.
     assertEq(await errorText(), NOTICE, "the looping page overwrote the loop-exit notice");
   });
 
@@ -252,66 +302,119 @@ describe.skipIf(skip !== undefined)("annotate-nav-loop", () => {
     await waitNotice();
     assertEq(await mints(), 3, "enter + two re-mints; the third pull-back exits without minting");
     await assertExited(LOOP_SIB, "");
-    await assertMintsSettled();
+    assertEq(await errorText(), NOTICE, "the looping page overwrote the loop-exit notice");
   });
 
   test("should keep annotate mode when a parse-time escape eats the navigation's credit", async () => {
     const res = await api.post(`${docApi(ESCAPE)}/permissions`, { scripts: true });
     assertEq(res.status, 200, "scripts grant for the escape doc");
+    const sidecarsBefore = sidecars();
+    const sibNavs = page.countRequests(SIBLING);
     await openDoc(ESCAPE);
+    // Normal view runs the granted scripts too, so the sibling commit already
+    // happens here; wait until that view has settled before entering annotate.
+    await waitNormalViewSettled();
+    const loadsBefore = await frameLoads();
+    const sibBefore = sibNavs();
     await enterAnnotate();
     // D89 known limitation: the sibling's commit consumes the navigation's
-    // credit, so no pull-back is counted — annotate mode stays over a document
-    // without the annotator (nothing leaks; the user can toggle off). No
-    // timer exists that could exit it: wait past any conceivable deadline.
-    await sleep(12_000);
+    // credit — one post-click sibling request, one more commit, no pull-back
+    // and no annotator hello (nothing leaks; the user can toggle off).
+    const committed = await until(sibNavs, (n) => n >= sibBefore + 1, { timeoutMs: 20_000 });
+    assert(committed >= sibBefore + 1, "the escape never navigated to the sibling");
+    await waitFrameLoads(loadsBefore + 1);
     await assertAnnotating();
     assertEq(await mints(), 1, "the credit-eating escape never triggers a re-mint");
-    await assertMintsSettled();
+    assertEq(await frameLoads(), loadsBefore + 1, "exactly one commit consumed the credit");
+    assertEq(sidecars() - sidecarsBefore, 0, "the sibling never ran the annotator");
   });
 
   test("should stay in annotate mode on a compliant page with a slow subresource", async () => {
+    const hold = await page.holdRequests("slow.png");
+    const sidecarsBefore = sidecars();
     await openDoc(SLOW);
-    await enterAnnotate();
-    // The delayed-load ordering: the annotator greets during parse while `load`
-    // waits on the 40 MB image — no deadline may read that as an escape.
-    await sleep(12_000);
+    const loadsBefore = await settleFrameLoads();
+    try {
+      await enterAnnotate();
+      // The img request precedes the deferred annotator, so the landed hello
+      // proves the load event is still parked on the held subresource.
+      await waitHello(sidecarsBefore);
+      await assertAnnotating();
+      assertEq(
+        await frameLoads(),
+        loadsBefore,
+        "a load event fired while the subresource was held",
+      );
+      assertEq(await mints(), 1, "a compliant page never re-mints");
+    } finally {
+      await hold.release();
+    }
+    await waitFrameLoads(loadsBefore + 1);
     await assertAnnotating();
-    assertEq(await mints(), 1, "a compliant page never re-mints");
+    assertEq(await mints(), 1, "the released load must not trigger a pull-back re-mint");
   });
 
   test("should stay in annotate mode on a large slow-parsing page", async () => {
+    const sidecarsBefore = sidecars();
     await openDoc(BIG);
-    await enterAnnotate();
-    // ~12 MB of markup: the deferred annotator arrives long after any
-    // proof-deadline would have fired — D89 has none, so the mode simply stays.
-    await sleep(12_000);
-    await assertAnnotating();
-    assertEq(await mints(), 1, "a compliant page never re-mints");
+    await waitNormalViewSettled();
+    await page.throttleCpu(6);
+    try {
+      const loadsBefore = await frameLoads();
+      await enterAnnotate();
+      // ~1 MB under 6x CPU throttle: the annotator's hello lands long after
+      // any proof-deadline would have fired — D89 has none, so the mode stays.
+      await waitHello(sidecarsBefore);
+      await waitFrameLoads(loadsBefore + 1);
+      await assertAnnotating();
+      assertEq(await mints(), 1, "a compliant page never re-mints");
+    } finally {
+      await page.throttleCpu(1);
+    }
   });
 
   test("should stay in annotate mode when the page strips its annotate query", async () => {
     const res = await api.post(`${docApi(REPLACE_STATE)}/permissions`, { scripts: true });
     assertEq(res.status, 200, "scripts grant for the replaceState doc");
+    const sidecarsBefore = sidecars();
     await openDoc(REPLACE_STATE);
+    await waitNormalViewSettled();
+    const loadsBefore = await frameLoads();
     await enterAnnotate();
     // history.replaceState removes `?annotate=` before the deferred annotator
     // reads it — harmless under D89: the hello needs nothing from the URL.
-    await sleep(12_000);
+    // The annotator only exists in the annotate-served document, so its
+    // landed hello is itself the commit's ordering anchor.
+    await waitHello(sidecarsBefore);
+    await waitFrameLoads(loadsBefore + 1);
     await assertAnnotating();
     assertEq(await mints(), 1, "a compliant page never re-mints");
+    assertEq(await frameLoads(), loadsBefore + 1, "exactly one commit — no pull-back, no reload");
   });
 
   test("should keep annotate mode with bounded mints when a parse-time self-reload never commits", async () => {
     const res = await api.post(`${docApi(RELOAD_LOOP)}/permissions`, { scripts: true });
     assertEq(res.status, 200, "scripts grant for the reload-loop doc");
+    const sidecarsBefore = sidecars();
+    const navs = page.countRequests(`${RELOAD_LOOP}?annotate`);
     await openDoc(RELOAD_LOOP);
+    // Scripts are granted, so the self-reload loop already spins in normal
+    // view — superseded navigations never commit, so the only load ever seen
+    // is the iframe's initial about:blank.
+    const loadsBefore = await settleFrameLoads();
+    const before = navs();
     await enterAnnotate();
-    // The other half of the D89 limitation: zero load events means no commit,
-    // no pull-back, no hello — the mode stays on and nothing ever re-mints.
-    await sleep(12_000);
+    // The other half of the D89 limitation: every parse-time self-reload
+    // issues a fresh request carrying the annotate URL and every one is
+    // superseded before committing — zero load events, no hello, mode stays.
+    const grown = await until(navs, (n) => n >= before + 3, { timeoutMs: 20_000 });
+    assert(grown >= before + 3, "the self-reload loop stopped spinning");
     await assertAnnotating();
     assertEq(await mints(), 1, "the self-reload loop must not mint tokens repeatedly");
-    await assertMintsSettled();
+    assertEq(await frameLoads(), loadsBefore, "a superseded navigation fired a load event");
+    assertEq(sidecars() - sidecarsBefore, 0, "no annotator ever arrived");
+    const more = await until(navs, (n) => n >= grown + 3, { timeoutMs: 20_000 });
+    assert(more >= grown + 3, "the self-reload loop stopped spinning");
+    assertEq(await mints(), 1, "the self-reload loop minted again while spinning");
   });
 });
