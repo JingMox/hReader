@@ -16,6 +16,12 @@
 //     the initial pending load and consumes the mount credit — a one-hop
 //     blind spot, but it can only land on a credentialless 401 dead page;
 //     the evidence test pins it as observable-but-harmless.
+//   - A re-mount's src write can be swallowed by the veto's own error-page
+//     commit: while the chrome-error navigation is still in flight, a new
+//     src write may never commit a navigation (the doc never parses, no veto
+//     follows, and the frame still emits a load event for the error page).
+//     Every committed self-nav does produce exactly one veto, so vetoes can
+//     legitimately trail src writes — the bound must be read on the writes.
 // `nav-target.html` is the beacon: it postMessages 'landed' only when it
 // truly runs; the 401 dead page can never send it.
 // Requires real Chrome (puppeteer-core); the whole suite skips without it,
@@ -365,13 +371,51 @@ describe.skipIf(skip !== undefined)("foreign-nav-guard", () => {
     const before = ext.hits.length;
     await page.navigate(urlOf("nav-loop-xo.html"));
     await waitFrame();
-    // The storm is self-limiting: every mounted copy self-navs once, so the
-    // veto count tracks the mount count exactly — 3 vetoes inside the window
-    // hold the mount, and src writes stop at mount + 2 re-mounts.
-    const stormed = await page.wait(`window.__vetoes >= 3`, 20_000);
-    assert(stormed === true, `veto storm never ran (vetoes=${String(await vetoCount())})`);
+    // The storm is real — every committed mount self-navigates once and
+    // produces exactly one frame-src veto. But "one mount == one veto" does
+    // not hold: a re-mount's src write racing the veto's own error-page commit
+    // can be swallowed before the navigation ever commits (no parse, no
+    // self-nav, no veto). The observable contract is the write bound instead:
+    // at most `mount + 2` src writes per 10 s window.
+    const ran = await page.wait(`window.__vetoes >= 1`, 20_000);
+    assert(ran === true, `veto storm never ran (vetoes=${String(await vetoCount())})`);
     await waitBlocked();
-    assertEq(await srcWrites(), 3, "the veto re-mount loop was not bounded");
+    /**
+     * Positive control for "the loop stopped": a synthetic frame-src veto
+     * drives the real listener — it re-mounts iff the window still has
+     * budget, so the first probe that produces no src write proves the cap
+     * actively held. The re-mount write lands synchronously inside
+     * dispatchEvent; the MutationObserver counter updates at the microtask
+     * checkpoint, which one task-queue drain always crosses.
+     */
+    const probeHeld = async (): Promise<boolean> => {
+      const held = await page.eval(`(async () => {
+        const before = window.__srcWrites;
+        document.dispatchEvent(new SecurityPolicyViolationEvent("securitypolicyviolation", {
+          effectiveDirective: "frame-src",
+          violatedDirective: "frame-src",
+          blockedURI: "https://probe.invalid/veto",
+          documentURI: location.href,
+          originalPolicy: "frame-src 'self'",
+          bubbles: true,
+        }));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        return window.__srcWrites === before;
+      })()`);
+      return held === true;
+    };
+    /** Each probe spends one unit of window budget: three always fill it. */
+    const probeUntilHeld = async (): Promise<void> => {
+      for (let i = 0; i < 3; i += 1) {
+        if (await probeHeld()) return;
+      }
+      assert(false, "the veto re-mount window never held");
+    };
+    // Once the window held, every write that could land already has: the
+    // count is exactly mount + 2 re-mounts.
+    await probeUntilHeld();
+    const firstStormWrites = await srcWrites();
+    assertEq(firstStormWrites, 3, "the veto re-mount loop was not bounded");
     const src = await frameSrc();
     assert(frameUrlRe("nav-loop-xo.html").test(src), `src=${src}`);
     assertEq(
@@ -380,18 +424,25 @@ describe.skipIf(skip !== undefined)("foreign-nav-guard", () => {
       "a cross-origin self-nav reached the outside (shell frame-src should have vetoed)",
     );
     // A fresh document load by the reader (doc.changed via the file watcher)
-    // resets the window: the storm runs its 3 vetoes once more — 4th src write
-    // is the refresh's tagged navigation — then holds again.
+    // resets the window: the tagged refresh write lands, the storm gets its
+    // full bound again, and the same probe proves it stopped once more. The
+    // window is filled within a few eval round-trips, so no expiry can slide
+    // the budget between probes.
     await writeDoc(
       "nav-loop-xo.html",
       `<!DOCTYPE html><html><body><em>again</em><script>addEventListener('load', () => { location.href = '{{EXT}}/loop-xo-again'; });</script></body></html>`,
     );
-    const reset = await page.wait(`window.__vetoes >= 6`, 20_000);
+    const refreshed = await page.wait(`window.__srcWrites > ${String(firstStormWrites)}`, 20_000);
     assert(
-      reset === true,
-      `the re-mount window did not reset on a reader reload (vetoes=${String(await vetoCount())}, srcWrites=${String(await srcWrites())})`,
+      refreshed === true,
+      `the reader reload never re-mounted the frame (srcWrites=${String(await srcWrites())})`,
     );
-    assertEq(await srcWrites(), 6, "the second storm was not bounded the same way");
+    await probeUntilHeld();
+    assertEq(
+      await srcWrites(),
+      firstStormWrites + 3,
+      "the second storm was not bounded the same way",
+    );
     const live = await page.wait(
       `document.querySelector('#hr-conn')?.getAttribute('data-conn') === 'live'`,
       15_000,
