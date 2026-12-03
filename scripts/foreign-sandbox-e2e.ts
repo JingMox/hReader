@@ -13,14 +13,10 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 
+import { CHROME_CANDIDATES } from "../packages/cli/src/chrome/candidates.ts";
 import { skipLineOf, skipReasonOf } from "../packages/cli/src/commands/print-skip.ts";
 
-const CANDIDATES = [
-  process.env["CHROME_BIN"],
-  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-  "/usr/bin/google-chrome",
-  "/usr/bin/chromium",
-];
+const CANDIDATES = [process.env["CHROME_BIN"], ...CHROME_CANDIDATES];
 
 const chromeEnvOf = (
   env: Readonly<Record<string, string | undefined>>,

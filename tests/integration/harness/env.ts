@@ -18,6 +18,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { CHROME_CANDIDATES as SYSTEM_CANDIDATES } from "../../../packages/cli/src/chrome/candidates.ts";
+
 /** Repo root: three levels up from `tests/integration/harness/env.ts`. */
 export const REPO_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 
@@ -31,9 +33,7 @@ export const DESKTOP_DEBUG_BIN = join(
 
 export const CHROME_CANDIDATES: readonly (string | undefined)[] = [
   process.env["CHROME_BIN"],
-  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-  "/usr/bin/google-chrome",
-  "/usr/bin/chromium",
+  ...SYSTEM_CANDIDATES,
 ];
 
 export const chromePath = (): string | undefined =>
