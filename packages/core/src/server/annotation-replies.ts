@@ -26,9 +26,12 @@ const bytesOf = (ctx: HandlerContext, target: ResolvedTarget): Promise<Uint8Arra
  * the collapsed domain where every run of the model's `\s` counts as a single
  * space (`matchAnchorInCollapsed` via `resolveAnchor` here, via `docRelocatorOf`
  * in the sidecar view). The model's `node.text` is already collapsed+trimmed,
- * so running the same matcher over it is literally the same operation. What
- * stays different is scope: this view still judges only the annotation's own
- * block — an `exact` found elsewhere in the body reads lost here by design.
+ * so running the same matcher over it is literally the same operation. D97:
+ * the body domain also counts each `<br>`/block-enter boundary as one of those
+ * positions (`bodyMapOf` reports them as `breaks`), so an `exact` spelled with
+ * the rendered whitespace reads the same on both sides. What stays different is
+ * scope: this view still judges only the annotation's own block — an `exact`
+ * found elsewhere in the body reads lost here by design.
  */
 const lostOf = (model: DocumentModel, annotations: readonly Annotation[]): readonly string[] => {
   const nodes = flattenOf(model);

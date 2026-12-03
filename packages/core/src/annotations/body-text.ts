@@ -4,6 +4,8 @@
 
 import type { HtmlElementNode, HtmlNode, ParsedHtml } from "../html/constants";
 import { drainStack } from "../html/stack";
+import { isBlockElement } from "../model/attrs";
+import { BR_TAG } from "../model/constants";
 import { elementsOf } from "./meta-insert";
 
 /**
@@ -34,6 +36,15 @@ export interface BodySpan {
 export interface BodyTextMap {
   readonly text: string;
   readonly spans: ReadonlyMap<HtmlElementNode, BodySpan>;
+  /**
+   * Raw offsets where the model's text domain carries a synthetic separator
+   * (D97): a `<br>` and a block-level element boundary each render as a line
+   * break, which `separateBlock` records as a space in `node.text`. They are
+   * MATCHING-only positions — `text` never carries them, so every real char
+   * keeps its raw offset; `collapsedTextOf(text, breaks)` inserts the matching
+   * whitespace into the collapsed view alone. Sorted ascending.
+   */
+  readonly breaks: readonly number[];
 }
 
 /**
@@ -43,9 +54,10 @@ export interface BodyTextMap {
  */
 export const bodyMapOf = (parsed: ParsedHtml): BodyTextMap => {
   const body = elementsOf(parsed.root).find((element) => element.tag === "body");
-  if (body === undefined) return { text: "", spans: new Map() };
+  if (body === undefined) return { text: "", spans: new Map(), breaks: [] };
   const parts: string[] = [];
   const spans = new Map<HtmlElementNode, { start: number; end: number }>();
+  const breaks: number[] = [];
   let length = 0;
   type Frame =
     | { readonly kind: "enter"; readonly node: HtmlNode }
@@ -64,6 +76,9 @@ export const bodyMapOf = (parsed: ParsedHtml): BodyTextMap => {
       continue;
     }
     if (node.kind !== "element" || TEXT_SKIP_TAGS.has(node.tag)) continue;
+    // Mirror the model's `separateBlock`: a `<br>` and a block-enter boundary
+    // each count as one whitespace position at the current text end.
+    if (node.tag === BR_TAG || isBlockElement(node)) breaks.push(length);
     spans.set(node, { start: length, end: length });
     stack.push({ kind: "exit", element: node });
     for (let index = node.children.length - 1; index >= 0; index -= 1) {
@@ -71,7 +86,7 @@ export const bodyMapOf = (parsed: ParsedHtml): BodyTextMap => {
       if (child !== undefined) stack.push({ kind: "enter", node: child });
     }
   }
-  return { text: parts.join(""), spans };
+  return { text: parts.join(""), spans, breaks };
 };
 
 /**

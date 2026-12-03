@@ -36,13 +36,35 @@ export interface CollapsedText {
  * One left→right pass over the raw code units: each whitespace run emits a
  * single " ", anything else passes through unchanged. No regex runs over the
  * input and no backtracking exists — the pass is strictly O(n).
+ *
+ * `breaks` (D97): SORTED raw offsets that count as whitespace positions for
+ * matching only — the `<br>`/block boundaries `bodyMapOf` reports. A break at
+ * k is the LAST collapsed char of `raw.slice(0, k)`: it emits before char k and
+ * before `lengthBefore[k]` is stamped, so a span ending at k covers it while a
+ * span starting at k does not — mirroring the model's enter-only `separateBlock`.
+ * Inside an open whitespace run a break merges into the run's single " "; alone
+ * it emits a " " whose span is the zero-width `{k, k}` — no real char is claimed.
  */
-export const collapsedTextOf = (raw: string): CollapsedText => {
+export const collapsedTextOf = (raw: string, breaks?: readonly number[]): CollapsedText => {
   const chars: string[] = [];
   const spans: { start: number; end: number }[] = [];
   const lengthBefore: number[] = new Array<number>(raw.length + 1).fill(0);
   let openSpace: { start: number; end: number } | undefined;
+  let pendingBreak = 0;
+  const emitBreaks = (limit: number): void => {
+    for (;;) {
+      const at = breaks?.[pendingBreak];
+      if (at === undefined || at > limit) return;
+      if (openSpace === undefined) {
+        openSpace = { start: at, end: at };
+        chars.push(" ");
+        spans.push(openSpace);
+      }
+      pendingBreak += 1;
+    }
+  };
   for (let index = 0; index < raw.length; index += 1) {
+    emitBreaks(index);
     lengthBefore[index] = chars.length;
     const char = raw.charAt(index);
     if (WHITESPACE.test(char)) {
@@ -61,6 +83,7 @@ export const collapsedTextOf = (raw: string): CollapsedText => {
       spans.push({ start: index, end: index + 1 });
     }
   }
+  emitBreaks(raw.length);
   lengthBefore[raw.length] = chars.length;
   if (openSpace !== undefined) openSpace.end = raw.length;
   return { text: chars.join(""), spans, lengthBefore };

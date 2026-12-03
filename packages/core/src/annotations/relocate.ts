@@ -325,7 +325,10 @@ export const docRelocatorOf = (
     elements,
     model,
     body,
-    collapsed: collapsedTextOf(body.text),
+    // D97: <br>/block-enter offsets count as whitespace positions for MATCHING
+    // only — `body.text` keeps every real char at its raw offset, while the
+    // collapsed domain now spells boundaries the way `node.text` does.
+    collapsed: collapsedTextOf(body.text, body.breaks),
   };
   return (annotation) => relocate(view, annotation);
 };
