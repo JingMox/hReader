@@ -113,6 +113,40 @@ describe("GET annotations · lost computation", () => {
     });
   });
 
+  it("should not mark an annotation lost when its fused spelling crosses a <br> boundary (D97)", async () => {
+    // The annotator's `exact` is a raw slice: a selection across a <br> carries
+    // no space for it. The boundary is OPTIONAL whitespace — "第一行第二行" hits
+    // its own block's "第一行 第二行", so `lost` stays empty.
+    const doc = [
+      "<!doctype html>",
+      "<html><body>",
+      '<article data-hr-id="hr-a"><p data-hr-id="hr-c">第一行<br>第二行</p></article>',
+      "</body></html>",
+    ].join("\r\n");
+    await withServer(
+      async (ctx) => {
+        const created = await postTo(ctx, `/api/doc/${ctx.docId}/annotations`, {
+          nodeId: "hr-c",
+          anchor: { exact: "第一行第二行", prefix: "", suffix: "", start: 0 },
+        });
+        expect(created.status).toBe(201);
+
+        const body = jsonBodyOf(
+          await httpCall(ctx.port, {
+            path: `/api/doc/${ctx.docId}/annotations`,
+            headers: { Cookie: cookieOf(ctx.token) },
+          }),
+        );
+
+        expect(fieldOf(body, "lost")).toEqual([]);
+      },
+      (workspace) => {
+        writeFileSync(join(workspace, "doc.html"), doc, "utf8");
+        writeFileSync(join(workspace, "other.html"), doc, "utf8");
+      },
+    );
+  });
+
   it("should judge lost with the same whitespace-insensitive rule the relocator uses (D93)", async () => {
     // One matching rule across both views: a run of the model's whitespace set
     // counts as a single space in the anchor AND the haystack. The raw-spaced

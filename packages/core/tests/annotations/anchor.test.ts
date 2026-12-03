@@ -191,3 +191,54 @@ describe("resolveAnchor · context mismatch", () => {
     expect(result).toEqual({ ok: false, reason: "ambiguous" });
   });
 });
+
+describe("resolveAnchor · optional boundary spaces (D97)", () => {
+  it("should let the fused spelling skip a marked boundary space", () => {
+    const result = resolveAnchor(noteOf(anchorOf({ exact: "第一行第二行" })), {
+      text: "第一行 第二行",
+      nodeIds: ["hr-a"],
+      optional: [3],
+    });
+
+    expect(result).toEqual({ ok: true, start: 0, end: 7 });
+  });
+
+  it("should keep refusing the fused spelling when the space is NOT marked", () => {
+    const result = resolveAnchor(noteOf(anchorOf({ exact: "第一行第二行" })), {
+      text: "第一行 第二行",
+      nodeIds: ["hr-a"],
+    });
+
+    expect(result).toEqual({ ok: false, reason: "anchor_lost" });
+  });
+
+  it("should still let a needle space consume the marked position", () => {
+    const result = resolveAnchor(noteOf(anchorOf({ exact: "第一行 第二行" })), {
+      text: "第一行 第二行",
+      nodeIds: ["hr-a"],
+      optional: [3],
+    });
+
+    expect(result).toEqual({ ok: true, start: 0, end: 7 });
+  });
+
+  it("should keep context disambiguation working across skipped boundaries", () => {
+    // Two "乙" hits: the first's prefix ("x") does not fit; the second sits right
+    // after a boundary, so the fused prefix "甲" reaches across the marked space.
+    const result = resolveAnchor(
+      noteOf(anchorOf({ exact: "乙", prefix: "甲" })),
+      { text: "x乙 甲 乙", nodeIds: ["hr-a"], optional: [4] },
+    );
+
+    expect(result).toEqual({ ok: true, start: 5, end: 6 });
+  });
+
+  it("should let a suffix reach across a marked boundary the same way", () => {
+    const result = resolveAnchor(
+      noteOf(anchorOf({ exact: "乙", suffix: "甲" })),
+      { text: "乙 甲 乙 甲", nodeIds: ["hr-a"], optional: [1] },
+    );
+
+    expect(result).toEqual({ ok: true, start: 0, end: 1 });
+  });
+});

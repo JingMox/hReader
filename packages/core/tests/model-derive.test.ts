@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { HrError, injectNodeIds, parseHtml, toDocumentModel } from "../src/index";
 import type { DocumentModel } from "../src/index";
+import { toMarkedModel } from "../src/model/derive";
 import { catchThrown } from "./html-support";
 
 // The model is a read-only projection of ParsedHtml. This file only hits "the derived shape":
@@ -186,5 +187,87 @@ describe("toDocumentModel · unrecoverable problems throw invalid_document", () 
 
     expect(root.id).toBe("root-article");
     expect(childrenOf(root).map((node) => node.tag)).toEqual([]);
+  });
+});
+
+describe("toMarkedModel · boundary marks (D97)", () => {
+  it("should mark the space a <br> inserts as a boundary position", () => {
+    const { model, boundaryMarks } = toMarkedModel(
+      parseHtml('<article data-hr-id="hr-a"><p data-hr-id="hr-b">a<br>b</p></article>'),
+    );
+    const p = child(model, 0);
+
+    expect(p.text).toBe("a b");
+    expect(boundaryMarks.get(p)).toEqual([1]);
+  });
+
+  it("should mark each folded block's enter boundary and drop the trimmed edge ones", () => {
+    // Unidentified <p>s fold into the identified blockquote: leading separator
+    // is trimmed away (no mark), the interior one marks the space it became.
+    const { model, boundaryMarks } = toMarkedModel(
+      parseHtml(
+        '<article data-hr-id="hr-a"><blockquote data-hr-id="hr-b"><p>x</p><p>y</p></blockquote></article>',
+      ),
+    );
+    const block = child(model, 0);
+
+    expect(block.text).toBe("x y");
+    expect(boundaryMarks.get(block)).toEqual([1]);
+  });
+
+  it("should mark a boundary even when it merges into a real whitespace run", () => {
+    const { model, boundaryMarks } = toMarkedModel(
+      parseHtml('<article data-hr-id="hr-a"><p data-hr-id="hr-b">a <br>b</p></article>'),
+    );
+    const p = child(model, 0);
+
+    expect(p.text).toBe("a b");
+    expect(boundaryMarks.get(p)).toEqual([1]);
+  });
+
+  it("should report one mark per run — repeated <br> collapse into the same position", () => {
+    const { model, boundaryMarks } = toMarkedModel(
+      parseHtml('<article data-hr-id="hr-a"><p data-hr-id="hr-b">a<br><br>b</p></article>'),
+    );
+    const p = child(model, 0);
+
+    expect(p.text).toBe("a b");
+    expect(boundaryMarks.get(p)).toEqual([1]);
+  });
+
+  it("should not mark plain whitespace — real spaces are not boundaries", () => {
+    const { model, boundaryMarks } = toMarkedModel(
+      parseHtml('<article data-hr-id="hr-a"><p data-hr-id="hr-b">a  b</p></article>'),
+    );
+    const p = child(model, 0);
+
+    expect(p.text).toBe("a b");
+    expect(boundaryMarks.get(p)).toEqual([]);
+  });
+
+  it("should drop a boundary that the trim swallows at the text's edge", () => {
+    const { model, boundaryMarks } = toMarkedModel(
+      parseHtml('<article data-hr-id="hr-a"><p data-hr-id="hr-b"><br>a</p></article>'),
+    );
+    const p = child(model, 0);
+
+    expect(p.text).toBe("a");
+    expect(boundaryMarks.get(p)).toEqual([]);
+  });
+
+  it("should key marks by node so identified nested blocks keep their own", () => {
+    const { model, boundaryMarks } = toMarkedModel(
+      parseHtml(
+        '<article data-hr-id="hr-a"><p data-hr-id="hr-b">x<br>y</p><p data-hr-id="hr-c">z</p></article>',
+      ),
+    );
+    const b = child(model, 0);
+    const c = child(model, 1);
+
+    expect(boundaryMarks.get(b)).toEqual([1]);
+    expect(boundaryMarks.get(c)).toEqual([]);
+    // The parent's own text carries the children's enter boundaries.
+    expect(model.text).toBe("");
+    expect(boundaryMarks.get(model)).toEqual([]);
   });
 });

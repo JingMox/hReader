@@ -59,7 +59,7 @@ describe("collapsedTextOf · the collapsed text domain", () => {
   });
 
   it("should produce an empty view for empty input and a lone space for all-whitespace input", () => {
-    expect(collapsedTextOf("")).toEqual({ text: "", spans: [], lengthBefore: [0] });
+    expect(collapsedTextOf("")).toEqual({ text: "", spans: [], lengthBefore: [0], optional: [] });
     const padded = collapsedTextOf(" \t\n ");
 
     expect(padded.text).toBe(" ");
@@ -76,7 +76,7 @@ describe("collapseRuns · context normalization", () => {
 
 describe("collapsedTextOf · boundary breaks (D97)", () => {
   it("should emit a whitespace position per break while every real character keeps its raw offset", () => {
-    const view = collapsedTextOf("第一行第二行", [3]);
+    const view = collapsedTextOf("第一行第二行", { breaks: [3] });
 
     expect(view.text).toBe("第一行 第二行");
     // The synthetic space carries a ZERO-WIDTH span: no real byte is claimed by it.
@@ -94,13 +94,13 @@ describe("collapsedTextOf · boundary breaks (D97)", () => {
 
   it("should merge a break into an open whitespace run — still a single space", () => {
     // The break sits before, inside, and after real whitespace; the run stays one " ".
-    expect(collapsedTextOf("A  B", [1]).text).toBe("A B");
-    expect(collapsedTextOf("A  B", [2]).text).toBe("A B");
-    expect(collapsedTextOf("A  B", [3]).text).toBe("A B");
+    expect(collapsedTextOf("A  B", { breaks: [1] }).text).toBe("A B");
+    expect(collapsedTextOf("A  B", { breaks: [2] }).text).toBe("A B");
+    expect(collapsedTextOf("A  B", { breaks: [3] }).text).toBe("A B");
   });
 
   it("should collapse adjacent breaks into one position, like the model's repeated separateBlock", () => {
-    const view = collapsedTextOf("AB", [1, 1]);
+    const view = collapsedTextOf("AB", { breaks: [1, 1] });
 
     expect(view.text).toBe("A B");
     expect(view.spans[1]).toEqual({ start: 1, end: 1 });
@@ -110,34 +110,91 @@ describe("collapsedTextOf · boundary breaks (D97)", () => {
     // A break at k is the last collapsed char of raw.slice(0, k): an element's
     // span [s, e) then excludes the separator its own open tag emitted at s but
     // covers a trailing <br> at e — mirroring the model's enter-only rule.
-    const view = collapsedTextOf("AB", [1]);
+    const view = collapsedTextOf("AB", { breaks: [1] });
 
     expect(view.lengthBefore).toEqual([0, 2, 3]);
   });
 
   it("should let a boundary at the very start or end emit the edge space", () => {
-    expect(collapsedTextOf("AB", [0]).text).toBe(" AB");
-    expect(collapsedTextOf("AB", [2]).text).toBe("AB ");
-    expect(collapsedTextOf("AB", [0, 2]).text).toBe(" AB ");
+    expect(collapsedTextOf("AB", { breaks: [0] }).text).toBe(" AB");
+    expect(collapsedTextOf("AB", { breaks: [2] }).text).toBe("AB ");
+    expect(collapsedTextOf("AB", { breaks: [0, 2] }).text).toBe(" AB ");
   });
 
-  it("should match an anchor spelled with the boundary whitespace — and refuse the fused spelling", () => {
-    const view = collapsedTextOf("第一行第二行", [3]);
+  it("should match an anchor spelled either way across a boundary — it is OPTIONAL whitespace", () => {
+    const view = collapsedTextOf("第一行第二行", { breaks: [3] });
 
+    // `optional` marks exactly the break positions: there the haystack matches
+    // both "" and a single space, so the annotator's fused spelling and the
+    // rendered-whitespace spelling land on the same raw range.
+    expect(view.optional).toEqual([false, false, false, true, false, false, false]);
     expect(matchAnchorInCollapsed(view, anchorOf("第一行 第二行"))).toEqual({
       ok: true,
       start: 0,
       end: 6,
     });
-    // Both views now carry the boundary: the collapsed needle without it must not hit.
+    expect(matchAnchorInCollapsed(view, anchorOf("第一行第二行"))).toEqual({
+      ok: true,
+      start: 0,
+      end: 6,
+    });
+  });
+
+  it("should not let a fused needle skip a plain space — optionality is boundary-only", () => {
+    // The " " here is real text, not a boundary: "第一行第二行" must not hit.
+    const view = collapsedTextOf("第一行 第二行");
+
+    expect(view.optional).toEqual([false, false, false, false, false, false, false]);
     expect(matchAnchorInCollapsed(view, anchorOf("第一行第二行"))).toEqual({
       ok: false,
       reason: "anchor_lost",
     });
   });
 
+  it("should mark a run that swallowed a break as optional — fused still skips it", () => {
+    // "甲 <br> 乙" reads "甲 乙" collapsed; the merged position is both real
+    // whitespace AND a boundary, so "" and " " must both match there.
+    const view = collapsedTextOf("甲  乙", { breaks: [2] });
+
+    expect(view.optional).toEqual([false, true, false]);
+    expect(matchAnchorInCollapsed(view, anchorOf("甲乙"))).toEqual({
+      ok: true,
+      start: 0,
+      end: 4,
+    });
+    expect(matchAnchorInCollapsed(view, anchorOf("甲 乙"))).toEqual({
+      ok: true,
+      start: 0,
+      end: 4,
+    });
+  });
+
+  it("should treat `optional` raw offsets as boundary marks on existing runs (the model-side path)", () => {
+    // A node.text space marked as a boundary: same matching surface as a break —
+    // both spellings hit, and the span keeps covering the real chars.
+    const view = collapsedTextOf("第一行 第二行", { optional: [3] });
+
+    expect(view.optional).toEqual([false, false, false, true, false, false, false]);
+    expect(matchAnchorInCollapsed(view, anchorOf("第一行第二行"))).toEqual({
+      ok: true,
+      start: 0,
+      end: 7,
+    });
+    expect(matchAnchorInCollapsed(view, anchorOf("第一行 第二行"))).toEqual({
+      ok: true,
+      start: 0,
+      end: 7,
+    });
+  });
+
+  it("should ignore an `optional` mark that lands outside whitespace", () => {
+    const view = collapsedTextOf("第一行 第二行", { optional: [2, 5] });
+
+    expect(view.optional).toEqual([false, false, false, false, false, false, false]);
+  });
+
   it("should keep a boundary outside the region of the element it precedes", () => {
-    const view = collapsedTextOf("甲乙", [1]);
+    const view = collapsedTextOf("甲乙", { breaks: [1] });
     // The separator before "乙" belongs to the preceding text: "乙" alone still
     // lands inside its element's region, but a needle spanning the boundary does not.
     expect(matchAnchorInCollapsed(view, anchorOf("乙"), [{ start: 1, end: 2 }])).toEqual({
@@ -149,7 +206,11 @@ describe("collapsedTextOf · boundary breaks (D97)", () => {
       ok: false,
       reason: "anchor_lost",
     });
-    expect(matchAnchorInCollapsed(view, anchorOf("甲 乙"), [{ start: 0, end: 2 }])).toEqual({
+    expect(matchAnchorInCollapsed(view, anchorOf("甲乙"), [{ start: 1, end: 2 }])).toEqual({
+      ok: false,
+      reason: "anchor_lost",
+    });
+    expect(matchAnchorInCollapsed(view, anchorOf("甲乙"), [{ start: 0, end: 2 }])).toEqual({
       ok: true,
       start: 0,
       end: 2,
@@ -157,9 +218,14 @@ describe("collapsedTextOf · boundary breaks (D97)", () => {
   });
 
   it("should map a hit covering a boundary back to the raw span of the real characters", () => {
-    const view = collapsedTextOf("AB CD", [2]);
+    const view = collapsedTextOf("AB CD", { breaks: [2] });
 
     expect(matchAnchorInCollapsed(view, anchorOf("B C"))).toEqual({
+      ok: true,
+      start: 1,
+      end: 4,
+    });
+    expect(matchAnchorInCollapsed(view, anchorOf("BC"))).toEqual({
       ok: true,
       start: 1,
       end: 4,

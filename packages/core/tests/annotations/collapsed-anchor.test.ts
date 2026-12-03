@@ -7,13 +7,13 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
 import { matchAnchorInText, resolveAnchor } from "../../src/annotations/anchor";
-import { bodyTextOf } from "../../src/annotations/body-text";
+import { bodyMapOf, bodyTextOf } from "../../src/annotations/body-text";
 import type { Annotation, TextAnchor } from "../../src/annotations/model";
 import { docRelocatorOf } from "../../src/annotations/relocate";
 import type { SidecarAnnotation } from "../../src/annotations/sidecar-model";
 import { parseHtml } from "../../src/html/parse";
 import { normalizeWhitespace } from "../../src/html/text";
-import { toDocumentModel } from "../../src/model/derive";
+import { toDocumentModel, toMarkedModel } from "../../src/model/derive";
 
 const anchorOf = (exact: string, patch: Partial<TextAnchor> = {}): TextAnchor => ({
   exact,
@@ -183,23 +183,28 @@ describe("anchor matching · the lost view stays block-scoped", () => {
 });
 
 describe("anchor matching · the two domains agree on <br>/block boundaries (D97)", () => {
-  it("should give the same found/lost verdict on both sides of a <br> for either spelling", () => {
+  it("should give the same found verdict on both sides of a <br> for either spelling", () => {
     const doc =
       '<html><body><article data-hr-id="hr-a"><p data-hr-id="hr-b">第一行<br>第二行</p>' +
       '<p data-hr-id="hr-c">乙</p></article></body></html>';
-    const block = toDocumentModel(parseHtml(doc)).children[0];
+    const { model, boundaryMarks } = toMarkedModel(parseHtml(doc));
+    const block = model.children[0];
     const nodeIds = ["hr-a", "hr-b", "hr-c"];
 
-    // The block's model text carries the synthetic space at the <br>; the body
-    // matching domain now treats the same position as whitespace.
+    // The block's model text carries the synthetic space at the <br>, marked as
+    // OPTIONAL whitespace: both spellings match — the fused one skips the
+    // position, the spaced one consumes it.
     expect(block?.text).toBe("第一行 第二行");
+    expect(block === undefined ? [] : (boundaryMarks.get(block) ?? [])).toEqual([3]);
 
     const spaced = anchorOf("第一行 第二行");
-    expect(resolveAnchor(noteOf(spaced, "hr-b"), { text: block?.text ?? "", nodeIds })).toEqual({
-      ok: true,
-      start: 0,
-      end: 7,
-    });
+    expect(
+      resolveAnchor(noteOf(spaced, "hr-b"), {
+        text: block?.text ?? "",
+        nodeIds,
+        optional: block === undefined ? [] : (boundaryMarks.get(block) ?? []),
+      }),
+    ).toEqual({ ok: true, start: 0, end: 7 });
     expect(docRelocatorOf(doc)(sidecarOf(spaced, { nodeId: "hr-b" }))).toEqual({
       ok: true,
       start: 0,
@@ -208,14 +213,107 @@ describe("anchor matching · the two domains agree on <br>/block boundaries (D97
     });
 
     const fused = anchorOf("第一行第二行");
-    expect(resolveAnchor(noteOf(fused, "hr-b"), { text: block?.text ?? "", nodeIds })).toEqual({
-      ok: false,
-      reason: "anchor_lost",
-    });
+    expect(
+      resolveAnchor(noteOf(fused, "hr-b"), {
+        text: block?.text ?? "",
+        nodeIds,
+        optional: block === undefined ? [] : (boundaryMarks.get(block) ?? []),
+      }),
+    ).toEqual({ ok: true, start: 0, end: 7 });
     expect(docRelocatorOf(doc)(sidecarOf(fused, { nodeId: "hr-b" }))).toEqual({
-      ok: false,
-      reason: "anchor_lost",
-      via: "body",
+      ok: true,
+      start: 0,
+      end: 6,
+      via: "node",
+    });
+  });
+});
+
+describe("anchor matching · the annotator's fused spelling across boundaries (D97)", () => {
+  // Replicates packages/app/src/annotator/run.ts's `exact = map.text.slice(start, end)`:
+  // its `map.text` is the DOM twin of `bodyMapOf` — byte-identical raw body text,
+  // so this slice is exactly what the annotator stores for a selection over the range.
+  const annotatorExactOf = (doc: string, start: number, end: number): string =>
+    bodyMapOf(parseHtml(doc)).text.slice(start, end);
+
+  it("should find a selection across a <br> in both views", () => {
+    const doc =
+      '<html><body><article data-hr-id="hr-a"><p data-hr-id="hr-b">第一行<br>第二行</p>' +
+      "</article></body></html>";
+    const { model, boundaryMarks } = toMarkedModel(parseHtml(doc));
+    const block = model.children[0];
+    const exact = annotatorExactOf(doc, 0, 6);
+
+    // The annotator's raw slice never contains the boundary space — "第一行第二行".
+    expect(exact).toBe("第一行第二行");
+    const anchor = anchorOf(exact);
+    expect(
+      resolveAnchor(noteOf(anchor, "hr-b"), {
+        text: block?.text ?? "",
+        nodeIds: ["hr-a", "hr-b"],
+        optional: block === undefined ? [] : (boundaryMarks.get(block) ?? []),
+      }),
+    ).toEqual({ ok: true, start: 0, end: 7 });
+    expect(docRelocatorOf(doc)(sidecarOf(anchor, { nodeId: "hr-b" }))).toEqual({
+      ok: true,
+      start: 0,
+      end: 6,
+      via: "node",
+    });
+  });
+
+  it("should find a selection across </p><p> in both views", () => {
+    // Unidentified <p>s carry no model node of their own: their text folds into
+    // the identified container's own text with a separator each — one node, so
+    // the block-scoped lost view and the relocator judge the same quote.
+    const doc =
+      '<html><body><article data-hr-id="hr-a"><blockquote data-hr-id="hr-b">' +
+      "<p>第一行</p><p>第二行</p></blockquote></article></body></html>";
+    const { model, boundaryMarks } = toMarkedModel(parseHtml(doc));
+    const block = model.children[0];
+    const exact = annotatorExactOf(doc, 0, 6);
+
+    expect(block?.text).toBe("第一行 第二行");
+    expect(exact).toBe("第一行第二行");
+    const anchor = anchorOf(exact);
+    expect(
+      resolveAnchor(noteOf(anchor, "hr-b"), {
+        text: block?.text ?? "",
+        nodeIds: ["hr-a", "hr-b"],
+        optional: block === undefined ? [] : (boundaryMarks.get(block) ?? []),
+      }),
+    ).toEqual({ ok: true, start: 0, end: 7 });
+    expect(docRelocatorOf(doc)(sidecarOf(anchor, { nodeId: "hr-b" }))).toEqual({
+      ok: true,
+      start: 0,
+      end: 6,
+      via: "node",
+    });
+  });
+
+  it("should find a selection across a nested block's enter boundary in both views", () => {
+    const doc =
+      '<html><body><article data-hr-id="hr-a"><blockquote data-hr-id="hr-b">' +
+      "第一行<section>第二行</section>第三行</blockquote></article></body></html>";
+    const { model, boundaryMarks } = toMarkedModel(parseHtml(doc));
+    const block = model.children[0];
+    const exact = annotatorExactOf(doc, 0, 6);
+
+    expect(block?.text).toBe("第一行 第二行第三行");
+    expect(exact).toBe("第一行第二行");
+    const anchor = anchorOf(exact);
+    expect(
+      resolveAnchor(noteOf(anchor, "hr-b"), {
+        text: block?.text ?? "",
+        nodeIds: ["hr-a", "hr-b"],
+        optional: block === undefined ? [] : (boundaryMarks.get(block) ?? []),
+      }),
+    ).toEqual({ ok: true, start: 0, end: 7 });
+    expect(docRelocatorOf(doc)(sidecarOf(anchor, { nodeId: "hr-b" }))).toEqual({
+      ok: true,
+      start: 0,
+      end: 6,
+      via: "node",
     });
   });
 });

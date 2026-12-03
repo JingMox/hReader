@@ -399,13 +399,30 @@ describe("docRelocatorOf · block and <br> boundaries are whitespace positions (
     ).toEqual({ ok: true, start: 0, end: 6, via: "node" });
   });
 
-  it("should refuse the fused spelling — both domains now carry the boundary", () => {
+  it("should relocate the annotator's fused spelling — the boundary is OPTIONAL whitespace", () => {
     const relocate = docRelocatorOf(
       '<html><body><article data-hr-id="hr-a"><p data-hr-id="hr-b">第一行<br>第二行</p></article></body></html>',
     );
 
-    // "第一行第二行" cannot hit a domain where the <br> is a space — the same
-    // verdict the model's "第一行 第二行" block text gives for it.
+    // The annotator's raw slice across a <br> never contains the boundary space:
+    // "第一行第二行" skips the optional position and lands on the same raw span
+    // the spaced spelling takes.
+    expect(
+      relocate(
+        note({
+          nodeId: "hr-b",
+          anchor: { exact: "第一行第二行", prefix: "", suffix: "", start: 0 },
+        }),
+      ),
+    ).toEqual({ ok: true, start: 0, end: 6, via: "node" });
+  });
+
+  it("should still refuse a fused spelling where the space is real text, not a boundary", () => {
+    const relocate = docRelocatorOf(
+      '<html><body><article data-hr-id="hr-a"><p data-hr-id="hr-b">第一行 第二行</p></article></body></html>',
+    );
+
+    // A real " " is not skippable: only <br>/block-enter positions are optional.
     expect(
       relocate(
         note({
