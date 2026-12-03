@@ -1,6 +1,11 @@
 // This layer: capture model vocabulary (request, result, capacity limits); pure data types
 // and constants, no logic, no IO.
 
+import { TMP_SUFFIX_MAX } from "../io/create";
+
+/** ext4/APFS NAME_MAX — the byte cap a single path segment may occupy on disk. */
+const NAME_MAX_BYTES = 255;
+
 /**
  * Hard capacity caps for one capture call. `totalBytes` counts the UTF-8 `html`
  * plus every asset's decoded `bytes`; violations fail with `too_large` before a
@@ -13,6 +18,14 @@ export const CAPTURE_LIMITS = {
   assets: 2000,
   /** Per-asset relative path length, in UTF-8 bytes. */
   assetPathBytes: 512,
+  /**
+   * One asset path segment's UTF-8 byte cap: NAME_MAX minus the longest tail
+   * `createNewFile` staging can append to the leaf name (`TMP_SUFFIX_MAX` —
+   * a `.NNNNNNNNN` link-staging tmp that writeFileAtomic itself re-stages
+   * under `.<uint32 hash>`). Anything past it passes the lexical gates yet
+   * lands `io_failure` mid-write on a real fs that a fake fs would accept.
+   */
+  assetSegmentBytes: NAME_MAX_BYTES - TMP_SUFFIX_MAX,
   /** Slug derived from the title is capped at this many code points. */
   slugCodePoints: 48,
   /** Slug UTF-8 byte cap — leaves room for the `-9999` collision suffix inside `dirSegmentBytes`. */
@@ -22,7 +35,7 @@ export const CAPTURE_LIMITS = {
   /** One `dir` path segment's length cap in code points (NAME_MAX and hostile-input bound). */
   dirSegmentCodePoints: 64,
   /** One `dir` path segment's length cap in UTF-8 bytes (ext4/APFS NAME_MAX is 255). */
-  dirSegmentBytes: 255,
+  dirSegmentBytes: NAME_MAX_BYTES,
   /** `dir` total length cap in code points. */
   dirCodePoints: 240,
   /** `dir` nesting cap in path segments. */

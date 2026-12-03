@@ -93,6 +93,10 @@ const WINDOWS_ILLEGAL_ASSET_CHAR = /[<>:"|?*\u0000-\u001f\u007f]/u;
  * trailing spaces and dots — is a reserved device name (`con .txt` and
  * `aux. .css` still fold to the device); and a segment ending in `.` or ` `
  * (Windows strips the trailer, so `a.png.` and `a.png ` both name `a.png`).
+ * Every segment is also byte-capped below NAME_MAX
+ * (`CAPTURE_LIMITS.assetSegmentBytes`): the leaf's `createNewFile` staging
+ * appends a tmp suffix — and writeFileAtomic another — that together push a
+ * longer name past the kernel's 255-byte cap into `io_failure` mid-write.
  */
 const assetSegmentsOf = (path: string): readonly string[] | undefined => {
   if (path.includes("\0") || path.includes("\\") || path.startsWith("/")) return undefined;
@@ -100,6 +104,7 @@ const assetSegmentsOf = (path: string): readonly string[] | undefined => {
   const segments = path.split("/");
   for (const segment of segments) {
     if (segment === "" || segment === "." || segment === "..") return undefined;
+    if (encodeUtf8(segment).length > CAPTURE_LIMITS.assetSegmentBytes) return undefined;
     if (WINDOWS_ILLEGAL_ASSET_CHAR.test(segment)) return undefined;
     const stemEnd = segment.indexOf(".");
     const stem = stemEnd === -1 ? segment : segment.slice(0, stemEnd);

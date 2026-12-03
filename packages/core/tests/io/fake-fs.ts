@@ -53,6 +53,34 @@ export interface FakeFs {
 }
 
 export const systemError = (code: string): Error => Object.assign(new Error(code), { code });
+
+/** ext4/APFS NAME_MAX — the kernel refuses to mint a path component longer than this, in UTF-8 bytes. */
+const NAME_MAX_BYTES = 255;
+const nameEncoder = new TextEncoder();
+
+/**
+ * Ops that mint a new on-disk name; NAME_MAX applies to every component of the
+ * resolved path. Lookup/removal ops are exempt: state is seeded directly, so
+ * the model can hold names a foreign fs stores but this kernel never mints
+ * (e.g. NTFS's 255 UTF-16 units can exceed 255 UTF-8 bytes).
+ */
+const MINT_METHODS: ReadonlySet<FsMethod> = new Set([
+  "writeFile",
+  "writeFileAtomic",
+  "open",
+  "handleWrite",
+  "rename",
+  "link",
+  "mkdir",
+]);
+
+/** Minting a name checks every component first: an over-long one fails `ENAMETOOLONG` before the op itself runs. */
+const assertNamesFit = (path: string): void => {
+  for (const segment of path.split("/")) {
+    if (nameEncoder.encode(segment).length > NAME_MAX_BYTES) throw systemError("ENAMETOOLONG");
+  }
+};
+
 export const seedFakeFs = (seed: Readonly<Record<string, string>>): FakeState => ({
   files: new Map(
     Object.entries(seed).map(([path, text]) => [path, new TextEncoder().encode(text)]),
@@ -79,6 +107,7 @@ const guard = (state: FakeState, method: FsMethod, path: string): void => {
   state.log.push(`${method}:${path}`);
   const failure = takeFailure(state, method, path);
   if (failure !== undefined) throw failure.error;
+  if (MINT_METHODS.has(method)) assertNamesFit(path);
 };
 
 const runHooks = (state: FakeState, method: FsMethod, path: string): void => {
@@ -215,6 +244,7 @@ const writeMethodsOf = (
   },
   rename: (from, to) => {
     guard(state, "rename", from);
+    assertNamesFit(to);
     const resolvedFrom = resolveLinks(state, from);
     // Directory rename: re-home every file/link/dir under the old prefix (real fs moves the inode).
     if (state.dirs.has(resolvedFrom)) {
@@ -249,6 +279,7 @@ const writeMethodsOf = (
   },
   link: (from, to) => {
     guard(state, "link", from);
+    assertNamesFit(to);
     if (state.files.has(to) || state.dirs.has(to)) throw systemError("EEXIST");
     state.files.set(to, new Uint8Array(readFileOf(state, from)));
     return Promise.resolve();
