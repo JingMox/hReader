@@ -7,7 +7,7 @@
 
 import { Window } from "happy-dom";
 import fc from "fast-check";
-import { parse as parse5, parseFragment } from "parse5";
+import { parse as parse5, serialize as serialize5 } from "parse5";
 import type { DefaultTreeAdapterTypes } from "parse5";
 import { describe, expect, it } from "vitest";
 
@@ -455,11 +455,7 @@ const attrsMap = (el: P5Element): Map<string, string> =>
 const styleTextOf = (el: P5Element): string =>
   el.childNodes.map((c) => ("value" in c ? c.value : "")).join("");
 
-/**
- * The expected spec comes from re-parsing what the DOM serializes to — a
- * generated `<p><div></p>` IS a sibling pair to an HTML parser, so the spec
- * must model the parsed shape, not the generated one.
- */
+/** A parse5 node as a spec: tag/attrs verbatim, children recursive (template bodies live under `content`). */
 const specOf = (node: P5Node): SpecNode | undefined => {
   if ("tagName" in node) {
     const kids = "content" in node ? node.content.childNodes : node.childNodes;
@@ -475,14 +471,33 @@ const specOf = (node: P5Node): SpecNode | undefined => {
   return undefined;
 };
 
+/**
+ * The expected body spec comes from what a REAL parser makes of the body's
+ * serialized DOM. The DOM is built programmatically, so it can hold nesting no
+ * HTML parser reproduces (a `<form>` inside a `<form>` gets dropped, a `<tr>`
+ * leaves its table) — and the pipeline parses the serialized page, re-serializes,
+ * and the assertion parses THAT, so the oracle runs the same
+ * parse5 → serialize5 → parse5 round trip (G90: a single parseFragment pass
+ * undercounts — a nested `<form>` that survives the first parse is dropped by
+ * the second, and the emitted bytes are what the final parse sees).
+ * Attr values stay the SOURCE ones (`body.innerHTML`, before the serializer's
+ * url rewriting) — `expectedAttrs` models the rewrite itself.
+ */
 const specOfBody = (doc: DomDocument): readonly SpecNode[] => {
-  const body = (doc as unknown as { querySelector(s: string): DomElement | null }).querySelector(
+  const bodyEl = (doc as unknown as { querySelector(s: string): DomElement | null }).querySelector(
     "body",
   );
-  const inner = (body as unknown as { innerHTML: string }).innerHTML;
-  return parseFragment(inner)
-    .childNodes.map(specOf)
-    .filter((n): n is SpecNode => n !== undefined);
+  const inner = (bodyEl as unknown as { innerHTML: string }).innerHTML;
+  const reparsed = parse5(
+    serialize5(parse5(`<!doctype html><html><body>${inner}</body></html>`, {
+      scriptingEnabled: true,
+    })),
+  );
+  const htmlEl = elementsOf(reparsed).find((e) => e.tagName === "html");
+  const body =
+    htmlEl === undefined ? undefined : elementsOf(htmlEl).find((e) => e.tagName === "body");
+  if (body === undefined) return [];
+  return body.childNodes.map(specOf).filter((n): n is SpecNode => n !== undefined);
 };
 
 const checkCssTokens = (expected: string, emitted: string, where: string): void => {
@@ -573,45 +588,58 @@ const run = async (kids: readonly SpecNode[], styleCss: readonly string[]) => {
 
 // ---------------------------------------------------------------------------
 
+/** One generated page through the pipeline: structure, url values, and the fail-closed audit. */
+const checkPage = async ([kids, styleCss]: readonly [
+  readonly SpecNode[],
+  readonly string[],
+]): Promise<void> => {
+  const { html, spec } = await run(kids, styleCss);
+  // (c) the fail-closed audit must pass on every page.
+  expect(unsafeOutputReason(html)).toBeUndefined();
+  const out = parse5(html);
+  const htmlEl = elementsOf(out).find((e) => e.tagName === "html");
+  const head =
+    htmlEl === undefined ? undefined : elementsOf(htmlEl).find((e) => e.tagName === "head");
+  const body =
+    htmlEl === undefined ? undefined : elementsOf(htmlEl).find((e) => e.tagName === "body");
+  if (htmlEl === undefined || head === undefined || body === undefined) {
+    expect.unreachable("output must carry html/head/body");
+  }
+  // The head carries exactly the injected charset meta — nothing else is
+  // allowed to appear there.
+  const headElements = elementsOf(head);
+  expect(headElements.map((e) => e.tagName)).toEqual(["meta", "title"]);
+  const specKids: readonly SpecNode[] = specKidsOf({
+    tag: "body",
+    attrs: [],
+    kids: spec,
+  });
+  const outKids = kidsOf(body);
+  expect(outKids.length).toBe(specKids.length);
+  for (const [i, s] of specKids.entries()) {
+    const o = outKids[i];
+    expect(o).toBeDefined();
+    if ("text" in s) {
+      expect(o !== undefined && "value" in o ? o.value : "").toBe(s.text);
+      continue;
+    }
+    expect(o !== undefined && "tagName" in o).toBe(true);
+    if (o !== undefined && "tagName" in o) checkElement(s, o);
+  }
+};
+
 describe("differential property · random pages through the whole pipeline", () => {
   it("should keep the structure, rewrite every url to its expected value, and stay clean", async () => {
-    await fc.assert(
-      fc.asyncProperty(pageArb, async ([kids, styleCss]) => {
-        const { html, spec } = await run(kids, styleCss);
-        // (c) the fail-closed audit must pass on every page.
-        expect(unsafeOutputReason(html)).toBeUndefined();
-        const out = parse5(html);
-        const htmlEl = elementsOf(out).find((e) => e.tagName === "html");
-        const head =
-          htmlEl === undefined ? undefined : elementsOf(htmlEl).find((e) => e.tagName === "head");
-        const body =
-          htmlEl === undefined ? undefined : elementsOf(htmlEl).find((e) => e.tagName === "body");
-        if (htmlEl === undefined || head === undefined || body === undefined) {
-          expect.unreachable("output must carry html/head/body");
-        }
-        // The head carries exactly the injected charset meta — nothing else is
-        // allowed to appear there.
-        const headElements = elementsOf(head);
-        expect(headElements.map((e) => e.tagName)).toEqual(["meta", "title"]);
-        const specKids: readonly SpecNode[] = specKidsOf({
-          tag: "body",
-          attrs: [],
-          kids: spec,
-        });
-        const outKids = kidsOf(body);
-        expect(outKids.length).toBe(specKids.length);
-        for (const [i, s] of specKids.entries()) {
-          const o = outKids[i];
-          expect(o).toBeDefined();
-          if ("text" in s) {
-            expect(o !== undefined && "value" in o ? o.value : "").toBe(s.text);
-            continue;
-          }
-          expect(o !== undefined && "tagName" in o).toBe(true);
-          if (o !== undefined && "tagName" in o) checkElement(s, o);
-        }
-      }),
-      { numRuns: 300 },
-    );
+    await fc.assert(fc.asyncProperty(pageArb, checkPage), { numRuns: 300 });
+  });
+
+  it("should keep the structure for the nested-<form> page that broke the one-pass oracle (G90)", async () => {
+    // Seed -76662747 generates `form > div > (form, form)` — a DOM no HTML
+    // parser reproduces; the spec must model the pipeline's own
+    // parse→serialize→parse, which drops the nested forms pass by pass.
+    await fc.assert(fc.asyncProperty(pageArb, checkPage), {
+      numRuns: 300,
+      seed: -76662747,
+    });
   });
 });
