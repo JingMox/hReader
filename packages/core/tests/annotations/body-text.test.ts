@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { bodyTextOf } from "../../src/annotations/body-text";
+import { bodyMapOf, bodyTextOf } from "../../src/annotations/body-text";
 import { docRelocatorOf } from "../../src/annotations/relocate";
 import type { SidecarAnnotation } from "../../src/annotations/sidecar-model";
 import { parseHtml } from "../../src/html/parse";
@@ -90,6 +90,34 @@ describe("bodyTextOf · domain", () => {
     );
 
     expect(bodyTextOf(parsed)).toBe("");
+  });
+});
+
+describe("bodyMapOf · matching boundaries (D97)", () => {
+  it("should report <br> and block-enter positions as breaks while text and spans stay raw", () => {
+    const parsed = parseHtml(
+      '<html><body><article data-hr-id="hr-a"><p>第一行<br>第二行</p>' +
+        '<div><p>三</p></div><div data-hr-component="kpi-bento">四</div><h5>五</h5>' +
+        "</article></body></html>",
+    );
+
+    const map = bodyMapOf(parsed);
+    expect(map.text).toBe("第一行第二行三四五");
+    // p-enter, the <br>, the nested p-enter, the component-div-enter — but NOT the
+    // plain div (not a model block) and NOT h5 (outside BLOCK_TAGS).
+    expect(map.breaks).toEqual([0, 3, 6, 7]);
+  });
+
+  it("should report no breaks inside skipped subtrees", () => {
+    const parsed = parseHtml(
+      "<html><body><p>kept</p><script><br></script><template><section></section></template></body></html>",
+    );
+
+    expect(bodyMapOf(parsed).breaks).toEqual([0]);
+  });
+
+  it("should report an empty breaks array for a body-less document", () => {
+    expect(bodyMapOf(parseHtml("")).breaks).toEqual([]);
   });
 });
 

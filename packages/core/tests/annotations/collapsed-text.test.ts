@@ -74,6 +74,113 @@ describe("collapseRuns · context normalization", () => {
   });
 });
 
+describe("collapsedTextOf · boundary breaks (D97)", () => {
+  it("should emit a whitespace position per break while every real character keeps its raw offset", () => {
+    const view = collapsedTextOf("第一行第二行", [3]);
+
+    expect(view.text).toBe("第一行 第二行");
+    // The synthetic space carries a ZERO-WIDTH span: no real byte is claimed by it.
+    expect(view.spans).toEqual([
+      { start: 0, end: 1 },
+      { start: 1, end: 2 },
+      { start: 2, end: 3 },
+      { start: 3, end: 3 },
+      { start: 3, end: 4 },
+      { start: 4, end: 5 },
+      { start: 5, end: 6 },
+    ]);
+    expect(view.lengthBefore).toEqual([0, 1, 2, 4, 5, 6, 7]);
+  });
+
+  it("should merge a break into an open whitespace run — still a single space", () => {
+    // The break sits before, inside, and after real whitespace; the run stays one " ".
+    expect(collapsedTextOf("A  B", [1]).text).toBe("A B");
+    expect(collapsedTextOf("A  B", [2]).text).toBe("A B");
+    expect(collapsedTextOf("A  B", [3]).text).toBe("A B");
+  });
+
+  it("should collapse adjacent breaks into one position, like the model's repeated separateBlock", () => {
+    const view = collapsedTextOf("AB", [1, 1]);
+
+    expect(view.text).toBe("A B");
+    expect(view.spans[1]).toEqual({ start: 1, end: 1 });
+  });
+
+  it("should count a boundary toward the text ending at its offset, not the one starting there", () => {
+    // A break at k is the last collapsed char of raw.slice(0, k): an element's
+    // span [s, e) then excludes the separator its own open tag emitted at s but
+    // covers a trailing <br> at e — mirroring the model's enter-only rule.
+    const view = collapsedTextOf("AB", [1]);
+
+    expect(view.lengthBefore).toEqual([0, 2, 3]);
+  });
+
+  it("should let a boundary at the very start or end emit the edge space", () => {
+    expect(collapsedTextOf("AB", [0]).text).toBe(" AB");
+    expect(collapsedTextOf("AB", [2]).text).toBe("AB ");
+    expect(collapsedTextOf("AB", [0, 2]).text).toBe(" AB ");
+  });
+
+  it("should match an anchor spelled with the boundary whitespace — and refuse the fused spelling", () => {
+    const view = collapsedTextOf("第一行第二行", [3]);
+
+    expect(matchAnchorInCollapsed(view, anchorOf("第一行 第二行"))).toEqual({
+      ok: true,
+      start: 0,
+      end: 6,
+    });
+    // Both views now carry the boundary: the collapsed needle without it must not hit.
+    expect(matchAnchorInCollapsed(view, anchorOf("第一行第二行"))).toEqual({
+      ok: false,
+      reason: "anchor_lost",
+    });
+  });
+
+  it("should keep a boundary outside the region of the element it precedes", () => {
+    const view = collapsedTextOf("甲乙", [1]);
+    // The separator before "乙" belongs to the preceding text: "乙" alone still
+    // lands inside its element's region, but a needle spanning the boundary does not.
+    expect(
+      matchAnchorInCollapsed(view, anchorOf("乙"), [{ start: 1, end: 2 }]),
+    ).toEqual({ ok: true, start: 1, end: 2 });
+    expect(
+      matchAnchorInCollapsed(view, anchorOf("甲 乙"), [{ start: 1, end: 2 }]),
+    ).toEqual({ ok: false, reason: "anchor_lost" });
+    expect(
+      matchAnchorInCollapsed(view, anchorOf("甲 乙"), [{ start: 0, end: 2 }]),
+    ).toEqual({ ok: true, start: 0, end: 2 });
+  });
+
+  it("should map a hit covering a boundary back to the raw span of the real characters", () => {
+    const view = collapsedTextOf("AB CD", [2]);
+
+    expect(matchAnchorInCollapsed(view, anchorOf("B C"))).toEqual({
+      ok: true,
+      start: 1,
+      end: 4,
+    });
+  });
+});
+
+describe("matchAnchorInCollapsed · closestAt tie-breaking", () => {
+  it("should pick the candidate whose raw start is closest to a non-zero recorded start", () => {
+    // Two candidates survive context-free disambiguation; the collapsed hits map
+    // to raw starts 0 and 4, and the recorded start decides between them.
+    const view = collapsedTextOf("ab  ab");
+
+    expect(matchAnchorInCollapsed(view, anchorOf("ab", { start: 3 }))).toEqual({
+      ok: true,
+      start: 4,
+      end: 6,
+    });
+    expect(matchAnchorInCollapsed(view, anchorOf("ab", { start: 1 }))).toEqual({
+      ok: true,
+      start: 0,
+      end: 2,
+    });
+  });
+});
+
 describe("matchAnchorInCollapsed · region-scoped matching", () => {
   it("should count only occurrences that lie fully inside a region", () => {
     const view = collapsedTextOf("ABxxAB");

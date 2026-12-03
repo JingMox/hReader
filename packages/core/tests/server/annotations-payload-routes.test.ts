@@ -91,6 +91,28 @@ describe("GET annotations · lost computation", () => {
     });
   });
 
+  it("should report in lost the exact id of an annotation whose anchor only exists in another block", async () => {
+    await withServer(async (ctx) => {
+      // "正文二" lives only in hr-d's block — the lost view is block-scoped, so an
+      // annotation nailed to hr-b reads lost even though the quote exists.
+      const created = await postTo(ctx, `/api/doc/${ctx.docId}/annotations`, {
+        nodeId: "hr-b",
+        anchor: { exact: "正文二", prefix: "", suffix: "", start: 0 },
+      });
+      expect(created.status).toBe(201);
+      const id = fieldOf(jsonBodyOf(created), "id");
+
+      const body = jsonBodyOf(
+        await httpCall(ctx.port, {
+          path: `/api/doc/${ctx.docId}/annotations`,
+          headers: { Cookie: cookieOf(ctx.token) },
+        }),
+      );
+
+      expect(fieldOf(body, "lost")).toEqual([id]);
+    });
+  });
+
   it("should judge lost with the same whitespace-insensitive rule the relocator uses (D93)", async () => {
     // One matching rule across both views: a run of the model's whitespace set
     // counts as a single space in the anchor AND the haystack. The raw-spaced

@@ -182,6 +182,44 @@ describe("anchor matching · the lost view stays block-scoped", () => {
   });
 });
 
+describe("anchor matching · the two domains agree on <br>/block boundaries (D97)", () => {
+  it("should give the same found/lost verdict on both sides of a <br> for either spelling", () => {
+    const doc =
+      '<html><body><article data-hr-id="hr-a"><p data-hr-id="hr-b">第一行<br>第二行</p>' +
+      '<p data-hr-id="hr-c">乙</p></article></body></html>';
+    const block = toDocumentModel(parseHtml(doc)).children[0];
+    const nodeIds = ["hr-a", "hr-b", "hr-c"];
+
+    // The block's model text carries the synthetic space at the <br>; the body
+    // matching domain now treats the same position as whitespace.
+    expect(block?.text).toBe("第一行 第二行");
+
+    const spaced = anchorOf("第一行 第二行");
+    expect(resolveAnchor(noteOf(spaced, "hr-b"), { text: block?.text ?? "", nodeIds })).toEqual({
+      ok: true,
+      start: 0,
+      end: 7,
+    });
+    expect(docRelocatorOf(doc)(sidecarOf(spaced, { nodeId: "hr-b" }))).toEqual({
+      ok: true,
+      start: 0,
+      end: 6,
+      via: "node",
+    });
+
+    const fused = anchorOf("第一行第二行");
+    expect(resolveAnchor(noteOf(fused, "hr-b"), { text: block?.text ?? "", nodeIds })).toEqual({
+      ok: false,
+      reason: "anchor_lost",
+    });
+    expect(docRelocatorOf(doc)(sidecarOf(fused, { nodeId: "hr-b" }))).toEqual({
+      ok: false,
+      reason: "anchor_lost",
+      via: "body",
+    });
+  });
+});
+
 describe("anchor matching · hostile inputs", () => {
   const HOSTILE_IDS = ["__proto__", "constructor", "prototype", "hasOwnProperty"];
 
