@@ -366,6 +366,225 @@ describe("annotate widget · popover", () => {
     expect(attrsOf(rig, POP, "hidden").at(-1)).toBe("");
   });
 
+  it("should ignore a selection message emitted before the popover was dismissed", async () => {
+    // postMessage delivery is asynchronous: the drag emits a stream of distinct
+    // partials plus the final selection, and any of them can land after the
+    // cancel and re-show the popover the user just closed. The annotator stamps
+    // each emit with the gesture counter; the whole dismissed gesture's
+    // stragglers — not just the last delivered one — are stale.
+    const rig = rigOf();
+    await enterWithList(rig);
+    rig.send({ ...SELECTION, g: 1 });
+    expect(attrsOf(rig, POP, "hidden").at(-1)).toBe("<removed>");
+    rig.fake.fire(CANCEL, "click", {});
+    expect(attrsOf(rig, POP, "hidden").at(-1)).toBe("");
+    rig.send({
+      ...SELECTION,
+      anchor: { ...SELECTION.anchor, exact: "mundo ampliado" },
+      g: 1,
+    });
+    expect(attrsOf(rig, POP, "hidden").at(-1)).toBe("");
+  });
+
+  it("should reopen the popover on a selection emitted after the dismiss", async () => {
+    const rig = rigOf();
+    await enterWithList(rig);
+    rig.send({ ...SELECTION, g: 1 });
+    rig.fake.fire(CANCEL, "click", {});
+    rig.send({ ...SELECTION, g: 2 });
+    expect(attrsOf(rig, POP, "hidden").at(-1)).toBe("<removed>");
+  });
+
+  it("should still honor a selection without a gesture stamp", async () => {
+    // Forged messages carry no stamp (accepted risk D13): they must keep
+    // working — staleness tracking can only apply to stamped emitters.
+    const rig = rigOf();
+    await enterWithList(rig);
+    rig.send({ ...SELECTION, g: 1 });
+    rig.fake.fire(CANCEL, "click", {});
+    rig.send(SELECTION);
+    expect(attrsOf(rig, POP, "hidden").at(-1)).toBe("<removed>");
+  });
+
+  it("should not let a stale cleared erase the pending selection", async () => {
+    const rig = rigOf();
+    await enterWithList(rig);
+    rig.send({ ...SELECTION, g: 1 });
+    rig.fake.fire(CANCEL, "click", {});
+    rig.send({ ...SELECTION, g: 2 });
+    // The stale cleared must not clear the fresh pending selection.
+    rig.send({ type: "hr-annotator/selection-cleared", g: 1 });
+    rig.fake.fire(DRAFT, "input", { value: "still pending" });
+    rig.fake.fire(SAVE, "click", {});
+    await tick();
+    expect(rig.added).toHaveLength(1);
+  });
+
+  it("should reset the staleness watermark when a new session says hello", async () => {
+    // Each annotate mount restarts the gesture counter from 0; the hello that
+    // announces the new mount must re-arm tracking or every emit would look
+    // stale forever.
+    const rig = rigOf();
+    await enterWithList(rig);
+    rig.send({ ...SELECTION, g: 1 });
+    rig.fake.fire(CANCEL, "click", {});
+    rig.send({ type: "hr-annotator/hello", version: 1 });
+    rig.send({ ...SELECTION, g: 1 });
+    expect(attrsOf(rig, POP, "hidden").at(-1)).toBe("<removed>");
+  });
+
+  it("should not let a dismiss before any stamped emit eat the first gesture", async () => {
+    // The tracking sentinels sit below every real gesture stamp, so a dismiss
+    // that lands before the first stamped post arms the watermark at "nothing
+    // seen" and the user's next selection still opens the popover.
+    const rig = rigOf();
+    mountAnnotate(rig.deps);
+    await enterActive(rig);
+    rig.send({ type: "hr-annotator/selection-cleared" });
+    rig.send({ ...SELECTION, g: 1 });
+    expect(attrsOf(rig, POP, "hidden").at(-1)).toBe("<removed>");
+    rig.send({ type: "hr-annotator/hello", version: 1 });
+    rig.send({ type: "hr-annotator/selection-cleared" });
+    rig.send({ ...SELECTION, g: 1 });
+    expect(attrsOf(rig, POP, "hidden").at(-1)).toBe("<removed>");
+  });
+
+  it("should drop a too-long hint stamped by the dismissed gesture", async () => {
+    // The staleness gate covers every selection-family post: a too-long hint
+    // emitted inside the dismissed gesture is just as stale as an anchor.
+    const rig = rigOf();
+    await enterWithList(rig);
+    rig.send({ ...SELECTION, g: 1 });
+    rig.fake.fire(CANCEL, "click", {});
+    rig.send({ type: "hr-annotator/selection-too-long", g: 1 });
+    expect(attrsOf(rig, POP, "hidden").at(-1)).toBe("");
+    rig.send({ type: "hr-annotator/selection-too-long", g: 2 });
+    expect(attrsOf(rig, POP, "hidden").at(-1)).toBe("<removed>");
+  });
+
+  it("should reopen on a re-select inside the gesture a cleared collapsed", async () => {
+    // A mid-gesture collapse emits the protocol cleared — it hides the popover
+    // but is not a user dismissal, so it must not arm the watermark: the same
+    // gesture's re-drag posts carry that very stamp and must still show.
+    const rig = rigOf();
+    await enterWithList(rig);
+    rig.send({ ...SELECTION, g: 1 });
+    expect(attrsOf(rig, POP, "hidden").at(-1)).toBe("<removed>");
+    rig.send({ type: "hr-annotator/selection-cleared", g: 1 });
+    expect(attrsOf(rig, POP, "hidden").at(-1)).toBe("");
+    rig.send({
+      ...SELECTION,
+      anchor: { ...SELECTION.anchor, exact: "mundo ampliado" },
+      g: 1,
+    });
+    expect(attrsOf(rig, POP, "hidden").at(-1)).toBe("<removed>");
+  });
+
+  it("should not let a forged stamped cleared lock out genuine posts", async () => {
+    // A hostile page can stamp any g, but cleared is not a user dismissal — it
+    // must never arm the watermark, or one forged post would suppress the whole
+    // gesture counter for the rest of the session.
+    const rig = rigOf();
+    await enterWithList(rig);
+    rig.send({ type: "hr-annotator/selection-cleared", g: 5 });
+    rig.send({ ...SELECTION, g: 1 });
+    expect(attrsOf(rig, POP, "hidden").at(-1)).toBe("<removed>");
+  });
+
+  it("should not let a forged ahead-of-counter stamp suppress genuine posts", async () => {
+    // The watermark drops only the dismissed gesture's own stamp: a forged
+    // post with a g far ahead of the real counter sets the seen watermark but
+    // cannot make later genuine emits look stale — they carry a different g.
+    const rig = rigOf();
+    await enterWithList(rig);
+    rig.send({ ...SELECTION, g: 99 });
+    rig.fake.fire(CANCEL, "click", {});
+    rig.send({ ...SELECTION, g: 2 });
+    expect(attrsOf(rig, POP, "hidden").at(-1)).toBe("<removed>");
+  });
+
+  it("should still drop the dismissed gesture's stragglers by exact stamp", async () => {
+    // postMessage from one source is FIFO: once a post of a newer gesture is
+    // seen, every straggler of the dismissed one has already been delivered —
+    // so dropping only the exact dismissed stamp loses no protection, while
+    // posts of the older gesture that precede it are still caught.
+    const rig = rigOf();
+    await enterWithList(rig);
+    rig.send({ ...SELECTION, g: 1 });
+    rig.fake.fire(CANCEL, "click", {});
+    rig.send({
+      ...SELECTION,
+      anchor: { ...SELECTION.anchor, exact: "mundo ampliado" },
+      g: 1,
+    });
+    expect(attrsOf(rig, POP, "hidden").at(-1)).toBe("");
+    rig.send({ type: "hr-annotator/selection-cleared", g: 1 });
+    expect(attrsOf(rig, POP, "hidden").at(-1)).toBe("");
+  });
+
+  it("should keep a replay of gesture 0 hidden after a dismissal", async () => {
+    // Gesture 0 is a real stamp: pre-first-press emits carry it. A sentinel one
+    // higher would arm the watermark past the replay's own stamp and let it
+    // reopen the popover the user just closed — before hello and after it.
+    const rig = rigOf();
+    mountAnnotate(rig.deps);
+    await enterActive(rig);
+    rig.send({ ...SELECTION, g: 0 });
+    expect(attrsOf(rig, POP, "hidden").at(-1)).toBe("<removed>");
+    rig.fake.fire(CANCEL, "click", {});
+    expect(attrsOf(rig, POP, "hidden").at(-1)).toBe("");
+    rig.send({ ...SELECTION, g: 0 });
+    expect(attrsOf(rig, POP, "hidden").at(-1)).toBe("");
+    // After hello the sentinels must sit below 0 again, not above it.
+    rig.send({ type: "hr-annotator/hello", version: 1 });
+    rig.send({ ...SELECTION, g: 0 });
+    expect(attrsOf(rig, POP, "hidden").at(-1)).toBe("<removed>");
+    rig.fake.fire(CANCEL, "click", {});
+    rig.send({ ...SELECTION, g: 0 });
+    expect(attrsOf(rig, POP, "hidden").at(-1)).toBe("");
+  });
+
+  it("should reopen on a replay of a stamp seen out of order", async () => {
+    // The watermark drops only the dismissed gesture's own stamp: a g:1 post
+    // arriving after g:2 leaves seen at 2, so the dismissal arms 2 and a replay
+    // of g:1 carries a different stamp — it is not a straggler and must show.
+    const rig = rigOf();
+    await enterWithList(rig);
+    rig.send({ ...SELECTION, g: 2 });
+    rig.send({
+      ...SELECTION,
+      anchor: { ...SELECTION.anchor, exact: "mundo ampliado" },
+      g: 1,
+    });
+    expect(attrsOf(rig, POP, "hidden").at(-1)).toBe("<removed>");
+    rig.fake.fire(CANCEL, "click", {});
+    expect(attrsOf(rig, POP, "hidden").at(-1)).toBe("");
+    rig.send({
+      ...SELECTION,
+      anchor: { ...SELECTION.anchor, exact: "mundo ampliado" },
+      g: 1,
+    });
+    expect(attrsOf(rig, POP, "hidden").at(-1)).toBe("<removed>");
+  });
+
+  it("should open the popover for a selection stamped with gesture 0", async () => {
+    // Gesture 0 is a real stamp — the proto must parse it or the first stamped
+    // emit is dropped entirely.
+    const rig = rigOf();
+    await enterWithList(rig);
+    rig.send({ ...SELECTION, g: 0 });
+    expect(attrsOf(rig, POP, "hidden").at(-1)).toBe("<removed>");
+  });
+
+  it("should show the too-long hint for a stamped post", async () => {
+    // The stamped too-long path parses `g` alongside the type key — a strict
+    // key list that forgets `g` drops the hint silently.
+    const rig = rigOf();
+    await enterWithList(rig);
+    rig.send({ type: "hr-annotator/selection-too-long", g: 2 });
+    expect(attrsOf(rig, HINT, "hidden").at(-1)).toBe("<removed>");
+  });
+
   it("should show the too-long hint and the empty-note hint", async () => {
     const rig = rigOf();
     await enterWithList(rig);

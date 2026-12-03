@@ -44,7 +44,7 @@ describe.skipIf(skip !== undefined)("version-journey", () => {
 
   test("should show the package.json version in the status bar", async () => {
     const shown = await page.wait(
-      `(() => { const el = document.querySelector('#hr-version'); return el && el.textContent !== '' ? el.textContent : false; })()`,
+      `(() => { const el = document.querySelector('#hr-version'); return el && el.textContent === ${JSON.stringify(`v${version}`)} ? el.textContent : false; })()`,
     );
     assertEq(shown, `v${version}`, "#hr-version text");
   });

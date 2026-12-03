@@ -181,7 +181,8 @@ describe("runtime · active document fails to load", () => {
       await runtime.remember("doc.html");
       writeFileSync(join(workspace, "doc.html"), Buffer.from([0x61, 0xff, 0xfe, 0x62]));
       for (const mount of mounts.mounts) mount.emit("change", "doc.html");
-      await tap.next((event) => event.type === "doc.error");
+      const errorFrame = await tap.next((event) => event.type === "doc.error");
+      expect(errorFrame.payload).toEqual({ path: "doc.html" });
       const types = ring.since(0).events.map((event) => event.type);
       expect(types).toContain("doc.error");
       expect(types).not.toContain("doc.changed");
@@ -202,10 +203,10 @@ describe("runtime · in-flight events vs concurrent writes", () => {
     writeFileSync(join(workspace, "doc.html"), DOC, "utf8");
     const { ring, hub, tap } = ringOf();
     const mounts = mountLog(watcherLike);
-    // The gate: park the chain's second armed readFile (the load read inside
-    // loadOfPath — its last fs step), leaving noteWrite a deterministic window
-    // to cut in. `reached` resolves when the read is actually held — the chain's
-    // position is proven, not guessed.
+    // The gate: park the chain's single armed readFile (the sha-gate read —
+    // the only fs step in the event chain), leaving noteWrite a deterministic
+    // window to cut in. `reached` resolves when the read is actually held —
+    // the chain's position is proven, not guessed.
     let armed = false;
     let reads = 0;
     let release: (() => void) | undefined;
@@ -221,7 +222,7 @@ describe("runtime · in-flight events vs concurrent writes", () => {
           const bytes = await nodePatchDeps.fs.readFile(path);
           if (armed) {
             reads += 1;
-            if (reads === 2) {
+            if (reads === 1) {
               arrived?.();
               await new Promise<void>((resolve) => {
                 release = resolve;
@@ -257,16 +258,16 @@ describe("runtime · in-flight events vs concurrent writes", () => {
         changedNodes: [],
       });
       release?.();
-      // One macrotask boundary drains the chain's remaining microtasks (parse →
-      // last-mile dedupe verdict): the frame count below is final, not sampled
+      // One macrotask boundary drains the chain's remaining microtasks (sha
+      // check → dedupe verdict): the frame count below is final, not sampled
       // mid-flight.
       await new Promise<void>((resolve) => {
         setImmediate(resolve);
       });
       await tap.next((event) => event.type === "doc.changed");
       const types = ring.since(0).events.map((event) => event.type);
-      // Only the noteWrite one: the in-flight fs event is deduped at publish by
-      // same-sha, so no second event goes out.
+      // Only the noteWrite one: the in-flight fs event's bytes sha-check equal
+      // to the revision noteWrite already adopted, so no second event goes out.
       expect(types.filter((type) => type === "doc.changed")).toHaveLength(1);
     } finally {
       runtime.close();

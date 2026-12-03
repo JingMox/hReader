@@ -5,7 +5,7 @@
 
 import type { AnnotatorEnv } from "./caps.ts";
 import { parseAnnotatorCommand, type HighlightItem } from "./proto.ts";
-import type { DomRangeLike } from "./shapes.ts";
+import type { DomElementLike, DomRangeLike, DomSelectionLike } from "./shapes.ts";
 import {
   domBodyMapOf,
   elementOfPoint,
@@ -62,22 +62,18 @@ interface SelectionSnapshot {
   readonly tooLong: boolean;
 }
 
-/** Convert the live selection into a text-domain snapshot, or undefined when empty/outside. */
+/** Convert the live selection into a text-domain snapshot, or undefined when outside. */
 const snapshotOf = (
   env: AnnotatorEnv,
+  body: DomElementLike,
+  selection: DomSelectionLike,
+  rangeAt: NonNullable<AnnotatorEnv["rangeAt"]>,
   map: DomTextMap,
 ): SelectionSnapshot | "empty" | undefined => {
-  if (env.getSelection === undefined || env.rangeAt === undefined) return undefined;
-  const selection = env.getSelection();
-  if (selection === null) return "empty";
-  const count = selection.rangeCount;
-  const collapsed = selection.isCollapsed;
-  if (typeof count !== "number" || typeof collapsed !== "boolean") return undefined;
-  if (collapsed || count < 1) return "empty";
-  const range = env.rangeAt(selection, 0);
-  if (range === undefined || env.body === null) return undefined;
+  const range = rangeAt(selection, 0);
+  if (range === undefined) return undefined;
   const { startContainer, startOffset, endContainer, endOffset } = range;
-  if (!insideBody(env.body, startContainer) || !insideBody(env.body, endContainer)) {
+  if (!insideBody(body, startContainer) || !insideBody(body, endContainer)) {
     return "empty";
   }
   const start = map.offsetOfPoint(startContainer, startOffset);
@@ -106,20 +102,26 @@ const snapshotOf = (
   };
 };
 
-const emitSelection = (env: AnnotatorEnv): void => {
+const clearedMessage = (): Record<string, unknown> => ({
+  type: "hr-annotator/selection-cleared",
+});
+
+const selectionMessageOf = (env: AnnotatorEnv): Record<string, unknown> | null => {
   try {
-    if (env.body === null) return;
-    const map = domBodyMapOf(env.body);
-    const snapshot = snapshotOf(env, map);
-    if (snapshot === "empty") {
-      env.post({ type: "hr-annotator/selection-cleared" });
-      return;
-    }
-    if (snapshot === undefined) return;
-    if (snapshot.tooLong) {
-      env.post({ type: "hr-annotator/selection-too-long" });
-      return;
-    }
+    // Cheap guards first: gesture presses and collapse emits flow through here
+    // constantly, so the whole-body text map only builds for a live selection.
+    const { body, getSelection, rangeAt } = env;
+    if (body === null || getSelection === undefined || rangeAt === undefined) return null;
+    const selection = getSelection();
+    if (selection === null) return clearedMessage();
+    const count = selection.rangeCount;
+    const collapsed = selection.isCollapsed;
+    if (typeof count !== "number" || typeof collapsed !== "boolean") return null;
+    if (collapsed || count < 1) return clearedMessage();
+    const snapshot = snapshotOf(env, body, selection, rangeAt, domBodyMapOf(body));
+    if (snapshot === "empty") return clearedMessage();
+    if (snapshot === undefined) return null;
+    if (snapshot.tooLong) return { type: "hr-annotator/selection-too-long" };
     const message: Record<string, unknown> = {
       type: "hr-annotator/selection",
       version: 1,
@@ -127,9 +129,10 @@ const emitSelection = (env: AnnotatorEnv): void => {
       rect: rectPayload(snapshot.rect),
     };
     if (snapshot.selector !== undefined) message["selector"] = snapshot.selector;
-    env.post(message);
+    return message;
   } catch {
     // A poisoned capture must degrade silently — never throw through the page's stack.
+    return null;
   }
 };
 
@@ -235,13 +238,46 @@ export const runAnnotator = (env: AnnotatorEnv): void => {
   const applied: AppliedTable = { byId: new Map(), list: [] };
   installStyles(env);
 
+  // Identical consecutive emits post once: the host treats every selection
+  // message as a fresh intent (it resets the draft), so a duplicate would only
+  // re-show a cancelled popover or wipe a note mid-typing. Any different
+  // message in between — cleared, too-long, another anchor — re-arms it.
+  let lastEmit = "";
+  // `g` stamps each post with the current gesture: postMessage delivery is
+  // asynchronous, so the reader tells a straggler from the dismissed gesture
+  // from a genuinely new selection by the stamp — it never joins the dedupe key.
+  let gesture = 0;
+  // The emit the selection would produce at the gesture's start: Chrome can keep
+  // reporting the previous range until the collapse lands, so an emit identical
+  // to it is a stale read, not a new intent — a click on an annotated highlight
+  // must not reopen the popover the save just closed. Any different emit clears
+  // the marker: the selection moved off its start, so a later identical emit is
+  // a genuine re-select.
+  let gestureStart = "";
+  const postOnce = (message: Record<string, unknown>): void => {
+    const key = JSON.stringify(message);
+    if (key === lastEmit) return;
+    lastEmit = key;
+    message["g"] = gesture;
+    env.post(message);
+  };
+  const emitCurrentSelection = (): void => {
+    const message = selectionMessageOf(env);
+    if (message === null) return;
+    if (JSON.stringify(message) === gestureStart) return;
+    gestureStart = "";
+    postOnce(message);
+  };
+
   let scheduled = false;
+  let ticket = 0;
   const queueSelection = (): void => {
     if (scheduled) return;
     scheduled = true;
+    const mine = ++ticket;
     const flush = (): void => {
       scheduled = false;
-      emitSelection(env);
+      if (mine === ticket) emitCurrentSelection();
     };
     if (env.raf === undefined) flush();
     else env.raf(flush);
@@ -250,9 +286,31 @@ export const runAnnotator = (env: AnnotatorEnv): void => {
   env.onDocument("selectionchange", () => {
     queueSelection();
   });
+  // The selection is complete at mouseup, so the emit posts in the event's own
+  // task: a throttled or non-intersecting frame can starve rAF for seconds and
+  // the popover would never open. Bumping the ticket supersedes a still-queued
+  // coalesced flush — its late emit would post a stale selection that resets
+  // the widget's draft mid-typing.
   env.onDocument("mouseup", () => {
-    queueSelection();
+    ticket += 1;
+    scheduled = false;
+    emitCurrentSelection();
   });
+  // A press starts a new gesture: bump the stamp and supersede a flush still
+  // queued by the previous gesture's tail, and remember the emit the selection
+  // would produce right now — the collapse Chrome is about to apply means the
+  // first emit of the gesture must come from a selection made inside it. A
+  // keydown does the same so a keyboard-made selection in an already-focused
+  // frame also opens the popover.
+  const newGesture = (): void => {
+    gesture += 1;
+    ticket += 1;
+    scheduled = false;
+    const start = selectionMessageOf(env);
+    gestureStart = start === null ? "" : JSON.stringify(start);
+  };
+  env.onDocument("mousedown", newGesture);
+  env.onDocument("keydown", newGesture);
   env.onDocument("click", (event) => {
     if (typeof event.clientX !== "number" || typeof event.clientY !== "number") return;
     openAt(env, applied, event.clientX, event.clientY);

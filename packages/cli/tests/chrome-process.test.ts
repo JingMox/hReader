@@ -147,7 +147,7 @@ describe("chromeDepsOf · killGroup and grandchildren", () => {
         },
       });
       await waitForOf(() => existsSync(marker));
-      // The marker file is created by the grandchild's appendFileSync: file exists = at least one byte written, ticking>0 is settled.
+      // The marker lands by tmp+rename: file exists = at least one byte written, ticking>0 is settled.
       const ticking = readFileSync(marker, "utf8").length;
       const exited = waitForExitOf(child);
       child.killGroup("SIGTERM");

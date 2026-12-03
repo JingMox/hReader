@@ -71,7 +71,7 @@ describe.skipIf(skip !== undefined)("managed-loop", () => {
     const ready = await page.wait(`document.querySelector('#hr-doc [data-hr-id]') !== null`);
     assert(ready !== false, "the reader rendered no data-hr-id block within 20s");
     const conn = await page.wait(
-      `(() => { const el = document.querySelector('#hr-conn'); return el && el.textContent !== '' ? el.textContent : false; })()`,
+      `(() => { const el = document.querySelector('#hr-conn'); return el && el.textContent.includes('已同步') ? el.textContent : false; })()`,
     );
     assertIncludes(String(conn), "已同步", "status bar connection state");
   });

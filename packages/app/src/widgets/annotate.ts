@@ -129,6 +129,14 @@ export const mountAnnotate = (deps: AnnotateDeps): AnnotateHandle => {
   let mode: Mode = "edit";
   let draft = "";
   let draftFocused = false;
+  // Selection-family emits carry a gesture stamp: postMessage delivery is
+  // asynchronous, so a message emitted during the dismissed gesture can land
+  // after the dismiss — including the drag's own final emit when an earlier
+  // partial already passed the wait. Anything stamped at or under the
+  // watermark is a straggler — a fresh gesture always carries a higher stamp.
+  // Unstamped (forged) messages pass.
+  let seenGesture = -1;
+  let staleGesture = -1;
   let lastCls: "foreign" | "normalizable" = "foreign";
   let pendingSelection: { readonly anchor: WireAnchor; readonly selector?: string } | undefined;
   /** A `focusAnnotation` request waiting for the next list render (mint in flight / just entered). */
@@ -190,6 +198,18 @@ export const mountAnnotate = (deps: AnnotateDeps): AnnotateHandle => {
     // A hidden popover must not keep the draft's focus (#54 rule): the next Esc
     // would otherwise target a display:none element and be swallowed.
     releaseFocusInside(host, POP);
+  };
+
+  // Only a dismissal the user actually made arms the staleness watermark —
+  // never the protocol's cleared (a mid-gesture collapse, or a forged post):
+  // arming there would drop the very gesture still in flight. The watermark is
+  // the gesture current at the dismissal; posts are dropped only when their
+  // stamp equals it (the stream from one frame is FIFO, so stragglers of the
+  // dismissed gesture all carry that stamp and no older one can arrive late),
+  // which keeps a forged g from ever locking out the genuine counter.
+  const dismissPop = (): void => {
+    staleGesture = seenGesture;
+    hidePop();
   };
 
   const paintMode = (): void => {
@@ -302,7 +322,7 @@ export const mountAnnotate = (deps: AnnotateDeps): AnnotateHandle => {
     resetLoopState();
     pendingSelection = undefined;
     panel?.close();
-    hidePop();
+    dismissPop();
     deps.frame.setSandbox(deps.sandboxOff());
     deps.frame.navigate(deps.docSrc());
     paint();
@@ -329,7 +349,7 @@ export const mountAnnotate = (deps: AnnotateDeps): AnnotateHandle => {
         if (dead) return;
         pendingSelection = undefined;
         draft = "";
-        hidePop();
+        dismissPop();
         refreshHighlights();
       },
       (cause: unknown) => {
@@ -347,8 +367,19 @@ export const mountAnnotate = (deps: AnnotateDeps): AnnotateHandle => {
     const message = parseFrameMessage(raw.data);
     if (message === undefined) return;
     if (message.kind === "hello") {
+      // A new mount restarts the gesture counter — the hello re-arms tracking.
+      seenGesture = -1;
+      staleGesture = -1;
       refreshHighlights();
       return;
+    }
+    const gesture =
+      message.kind === "selection" || message.kind === "cleared" || message.kind === "tooLong"
+        ? message.g
+        : undefined;
+    if (gesture !== undefined) {
+      if (gesture === staleGesture) return;
+      if (gesture > seenGesture) seenGesture = gesture;
     }
     if (message.kind === "selection") {
       pendingSelection =
@@ -384,7 +415,7 @@ export const mountAnnotate = (deps: AnnotateDeps): AnnotateHandle => {
   const offCancel = host.on(CANCEL, "click", () => {
     pendingSelection = undefined;
     draft = "";
-    hidePop();
+    dismissPop();
   });
   const offDraft = host.on(DRAFT, "input", (target) => {
     draft = (target.value ?? "").slice(0, NOTE_LIMIT);
@@ -399,7 +430,7 @@ export const mountAnnotate = (deps: AnnotateDeps): AnnotateHandle => {
     if (target.key !== "Escape") return;
     pendingSelection = undefined;
     draft = "";
-    hidePop();
+    dismissPop();
   });
 
   return {
@@ -453,7 +484,7 @@ export const mountAnnotate = (deps: AnnotateDeps): AnnotateHandle => {
       offBlur();
       offKey();
       panel?.destroy();
-      hidePop();
+      dismissPop();
       host.attr(BTN, "hidden", "");
       releaseFocusInside(host, BTN);
     },

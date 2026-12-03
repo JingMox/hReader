@@ -78,6 +78,41 @@ describe("annotate-proto · parseFrameMessage", () => {
     expect(parseFrameMessage({ ...base, rect: "rect" })).toBeUndefined();
   });
 
+  it("should carry an optional gesture stamp on selection-family messages", () => {
+    const base = { type: "hr-annotator/selection", version: 1, anchor: ANCHOR, rect: RECT };
+    expect(parseFrameMessage({ ...base, g: 3 })).toEqual({
+      kind: "selection",
+      anchor: ANCHOR,
+      selector: undefined,
+      rect: RECT,
+      g: 3,
+    });
+    expect(parseFrameMessage({ ...base, g: "3" })).toBeUndefined();
+    expect(parseFrameMessage({ ...base, g: 1.5 })).toBeUndefined();
+    expect(parseFrameMessage({ ...base, g: -1 })).toBeUndefined();
+    // Zero is a real stamp — pre-first-press emits carry gesture 0.
+    expect(parseFrameMessage({ ...base, g: 0 })).toEqual({
+      kind: "selection",
+      anchor: ANCHOR,
+      selector: undefined,
+      rect: RECT,
+      g: 0,
+    });
+    expect(parseFrameMessage({ type: "hr-annotator/selection-cleared", g: 2 })).toEqual({
+      kind: "cleared",
+      g: 2,
+    });
+    expect(parseFrameMessage({ type: "hr-annotator/selection-cleared", g: "2" })).toBeUndefined();
+    expect(parseFrameMessage({ type: "hr-annotator/selection-too-long", g: 4 })).toEqual({
+      kind: "tooLong",
+      g: 4,
+    });
+    expect(parseFrameMessage({ type: "hr-annotator/selection-too-long", g: 0 })).toEqual({
+      kind: "tooLong",
+      g: 0,
+    });
+  });
+
   it("should parse cleared, too-long and open messages", () => {
     expect(parseFrameMessage({ type: "hr-annotator/selection-cleared" })).toEqual({
       kind: "cleared",

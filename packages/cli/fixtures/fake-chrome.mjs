@@ -8,11 +8,14 @@ import { spawn } from "node:child_process";
 const pidFile = process.env.FAKE_CHROME_PID_FILE;
 if (pidFile !== undefined) writeFileSync(pidFile, String(process.pid));
 
-// `FAKE_CHROME_GRANDCHILD=1`: forks one grandchild (same process group) that appends a byte to a marker file every 40 ms.
+// `FAKE_CHROME_GRANDCHILD=1`: forks one grandchild (same process group) that rewrites a marker file every 40 ms.
+// Each tick writes a tmp file and renames it into place, so an existing marker always has content (appendFileSync
+// creates an empty file before the first write lands — existence alone proved nothing about the payload). The
+// payload grows one byte per tick, so a still-alive grandchild keeps lengthening the file.
 // Killing the process group takes it down too; killing only the main pid leaves it ticking — that is the distinguishing check.
 const markerFile = process.env.FAKE_CHROME_MARKER_FILE;
 if (process.env.FAKE_CHROME_GRANDCHILD === "1" && markerFile !== undefined) {
-  const script = `setInterval(() => require("node:fs").appendFileSync(${JSON.stringify(markerFile)}, "x"), 40)`;
+  const script = `const fs = require("node:fs"); let ticks = 0; setInterval(() => { ticks += 1; fs.writeFileSync(${JSON.stringify(`${markerFile}.tmp`)}, "x".repeat(ticks)); fs.renameSync(${JSON.stringify(`${markerFile}.tmp`)}, ${JSON.stringify(markerFile)}); }, 40)`;
   spawn(process.execPath, ["-e", script], { stdio: "ignore" });
 }
 
