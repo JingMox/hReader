@@ -354,19 +354,19 @@ fn scan_dir(dir: &Path, rel: &str, depth: usize, budget: &mut ScanBudget) -> Dir
     });
 
     let html_count = html_files.len();
-    // A sole HTML file claims its node before ANY resource — subdirectory or
-    // loose file — can take budget: claimed entries are the page's assets, so
-    // an asset flood truncates the listing, it must not evict the document.
-    let page_fits = html_count == 1 && budget.remaining > 0;
-    if page_fits {
-        budget.remaining -= 1;
-    }
+    // A directory's own pages claim their nodes before ANY resource —
+    // subdirectory or loose file — can take budget: claimed entries may fold
+    // into a page's assets, so an asset flood truncates the listing, it must
+    // not evict the documents. When the budget cannot fit every page, the
+    // first pages in sort order survive and the scan is flagged incomplete.
+    let pages_fit = html_count.min(budget.remaining);
+    budget.remaining -= pages_fit;
 
     // Each subdirectory is scanned exactly once; the emitted node is then
     // either kept as a child or moved into a page's asset list.
     let mut scanned: Vec<DirScan> = Vec::with_capacity(subdirs.len());
     let mut sub_names: Vec<String> = Vec::with_capacity(subdirs.len());
-    let mut complete = true;
+    let mut complete = pages_fit == html_count;
     for (name, path, entry_rel) in subdirs {
         if budget.remaining == 0 {
             complete = false;
@@ -401,7 +401,7 @@ fn scan_dir(dir: &Path, rel: &str, depth: usize, budget: &mut ScanBudget) -> Dir
             page_assets.push(file_node(fname, frel, true, Vec::new()));
         }
         page_assets.sort_by(compare_tree_nodes);
-        if !page_fits {
+        if pages_fit < html_count {
             complete = false;
         } else if is_index_page(&name) && children.is_empty() {
             // The whole directory is one page plus its resources: collapse it.
@@ -424,9 +424,12 @@ fn scan_dir(dir: &Path, rel: &str, depth: usize, budget: &mut ScanBudget) -> Dir
         }
     } else {
         // 0 or 2+ HTML files: named `<stem>_files`/`<stem>.assets` directories
-        // still fold into their page; everything else keeps its place.
+        // still fold into their page; everything else keeps its place. The
+        // page node budget was already claimed before the subdirectory
+        // scans, so only the `pages_fit` survivors take part here — a dropped
+        // page's named directory keeps its place like any other.
         let mut sub_owner: Vec<Option<usize>> = vec![None; scanned.len()];
-        for (hidx, (name, _path, _rel)) in html_files.iter().enumerate() {
+        for (hidx, (name, _path, _rel)) in html_files.iter().take(pages_fit).enumerate() {
             let stem = file_stem_of(name);
             for (idx, scan) in scanned.iter().enumerate() {
                 if sub_owner[idx].is_none()
@@ -437,12 +440,7 @@ fn scan_dir(dir: &Path, rel: &str, depth: usize, budget: &mut ScanBudget) -> Dir
                 }
             }
         }
-        for (hidx, (name, _path, entry_rel)) in html_files.iter().enumerate() {
-            if budget.remaining == 0 {
-                complete = false;
-                break;
-            }
-            budget.remaining -= 1;
+        for (hidx, (name, _path, entry_rel)) in html_files.iter().take(pages_fit).enumerate() {
             let mut page_assets: Vec<TreeNode> = Vec::new();
             for (idx, scan) in scanned.iter_mut().enumerate() {
                 if sub_owner[idx] == Some(hidx) {
@@ -1083,10 +1081,7 @@ mod tests {
         let tree = scan_workspace_tree(&dir);
         let victim_node = tree.iter().find(|n| n.name == "victim").expect("victim");
         // The first two pages in sort order keep their nodes; c.html drops.
-        assert_eq!(
-            tree_names(&victim_node.children),
-            vec!["a.html", "b.html"]
-        );
+        assert_eq!(tree_names(&victim_node.children), vec!["a.html", "b.html"]);
         let files = list_html_files(&dir);
         assert_eq!(files.len(), MAX_TREE_NODES - 1);
         assert!(files.contains(&"victim/a.html".to_string()));
