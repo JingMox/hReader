@@ -235,5 +235,4 @@ export const toMarkedModel = (parsed: ParsedHtml): MarkedModel => {
   return { model: state.root, boundaryMarks: state.marks };
 };
 
-export const toDocumentModel = (parsed: ParsedHtml): DocumentModel =>
-  toMarkedModel(parsed).model;
+export const toDocumentModel = (parsed: ParsedHtml): DocumentModel => toMarkedModel(parsed).model;

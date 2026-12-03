@@ -107,7 +107,12 @@ const collapsedBoundOf = (view: CollapsedText, offset: number): number => {
  * OPTIONAL positions skip there too, so a boundary the needle's context doesn't
  * carry can't poison disambiguation (D97).
  */
-const fitsContext = (view: CollapsedText, at: number, end: number, anchor: PreparedAnchor): boolean => {
+const fitsContext = (
+  view: CollapsedText,
+  at: number,
+  end: number,
+  anchor: PreparedAnchor,
+): boolean => {
   // The prefix compares right-to-left from `at`, the suffix left-to-right from `end`.
   let prefixOk = true;
   for (let i = at - 1, j = anchor.prefix.length - 1; i >= 0 && j >= 0;) {
@@ -137,7 +142,11 @@ const fitsContext = (view: CollapsedText, at: number, end: number, anchor: Prepa
 };
 
 /** With several fitting hits, the one whose RAW start is closest to `anchor.start` wins; ties go to the earlier hit (deterministic). */
-const closestAt = (fitting: readonly CollapsedHit[], view: CollapsedText, start: number): CollapsedHit =>
+const closestAt = (
+  fitting: readonly CollapsedHit[],
+  view: CollapsedText,
+  start: number,
+): CollapsedHit =>
   fitting.reduce((best, hit) =>
     Math.abs(spanAt(view, hit.start).start - start) <
     Math.abs(spanAt(view, best.start).start - start)
@@ -208,10 +217,7 @@ export const matchAnchorInText = (text: string, anchor: TextAnchor): AnchorResul
 export const resolveAnchor = (annotation: Annotation, doc: AnchorDocument): AnchorResult => {
   if (!doc.nodeIds.includes(annotation.nodeId)) return { ok: false, reason: "orphaned" };
   return matchAnchorInCollapsed(
-    collapsedTextOf(
-      doc.text,
-      doc.optional === undefined ? undefined : { optional: doc.optional },
-    ),
+    collapsedTextOf(doc.text, doc.optional === undefined ? undefined : { optional: doc.optional }),
     annotation.anchor,
   );
 };

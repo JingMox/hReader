@@ -225,19 +225,21 @@ describe("resolveAnchor · optional boundary spaces (D97)", () => {
   it("should keep context disambiguation working across skipped boundaries", () => {
     // Two "乙" hits: the first's prefix ("x") does not fit; the second sits right
     // after a boundary, so the fused prefix "甲" reaches across the marked space.
-    const result = resolveAnchor(
-      noteOf(anchorOf({ exact: "乙", prefix: "甲" })),
-      { text: "x乙 甲 乙", nodeIds: ["hr-a"], optional: [4] },
-    );
+    const result = resolveAnchor(noteOf(anchorOf({ exact: "乙", prefix: "甲" })), {
+      text: "x乙 甲 乙",
+      nodeIds: ["hr-a"],
+      optional: [4],
+    });
 
     expect(result).toEqual({ ok: true, start: 5, end: 6 });
   });
 
   it("should let a suffix reach across a marked boundary the same way", () => {
-    const result = resolveAnchor(
-      noteOf(anchorOf({ exact: "乙", suffix: "甲" })),
-      { text: "乙 甲 乙 甲", nodeIds: ["hr-a"], optional: [1] },
-    );
+    const result = resolveAnchor(noteOf(anchorOf({ exact: "乙", suffix: "甲" })), {
+      text: "乙 甲 乙 甲",
+      nodeIds: ["hr-a"],
+      optional: [1],
+    });
 
     expect(result).toEqual({ ok: true, start: 0, end: 1 });
   });
