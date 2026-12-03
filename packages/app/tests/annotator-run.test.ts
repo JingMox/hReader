@@ -542,7 +542,9 @@ describe("annotator run · selection to anchor", () => {
     fireDoc(seen, "selectionchange");
     fireDoc(seen, "mouseup");
     expect(walks).toBe(0);
-    expect(types(seen)).toEqual(["hr-annotator/hello", "hr-annotator/selection-cleared"]);
+    // The gesture began already collapsed, so its cleared emits match the
+    // start marker and are suppressed like always — just without the walk.
+    expect(types(seen)).toEqual(["hr-annotator/hello"]);
   });
 
   it("should not let a superseded flush emit a later selection", () => {

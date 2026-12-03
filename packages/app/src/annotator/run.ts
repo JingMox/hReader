@@ -5,7 +5,7 @@
 
 import type { AnnotatorEnv } from "./caps.ts";
 import { parseAnnotatorCommand, type HighlightItem } from "./proto.ts";
-import type { DomRangeLike } from "./shapes.ts";
+import type { DomElementLike, DomRangeLike, DomSelectionLike } from "./shapes.ts";
 import {
   domBodyMapOf,
   elementOfPoint,
@@ -62,22 +62,18 @@ interface SelectionSnapshot {
   readonly tooLong: boolean;
 }
 
-/** Convert the live selection into a text-domain snapshot, or undefined when empty/outside. */
+/** Convert the live selection into a text-domain snapshot, or undefined when outside. */
 const snapshotOf = (
   env: AnnotatorEnv,
+  body: DomElementLike,
+  selection: DomSelectionLike,
+  rangeAt: NonNullable<AnnotatorEnv["rangeAt"]>,
   map: DomTextMap,
 ): SelectionSnapshot | "empty" | undefined => {
-  if (env.getSelection === undefined || env.rangeAt === undefined) return undefined;
-  const selection = env.getSelection();
-  if (selection === null) return "empty";
-  const count = selection.rangeCount;
-  const collapsed = selection.isCollapsed;
-  if (typeof count !== "number" || typeof collapsed !== "boolean") return undefined;
-  if (collapsed || count < 1) return "empty";
-  const range = env.rangeAt(selection, 0);
-  if (range === undefined || env.body === null) return undefined;
+  const range = rangeAt(selection, 0);
+  if (range === undefined) return undefined;
   const { startContainer, startOffset, endContainer, endOffset } = range;
-  if (!insideBody(env.body, startContainer) || !insideBody(env.body, endContainer)) {
+  if (!insideBody(body, startContainer) || !insideBody(body, endContainer)) {
     return "empty";
   }
   const start = map.offsetOfPoint(startContainer, startOffset);
@@ -106,12 +102,24 @@ const snapshotOf = (
   };
 };
 
+const clearedMessage = (): Record<string, unknown> => ({
+  type: "hr-annotator/selection-cleared",
+});
+
 const selectionMessageOf = (env: AnnotatorEnv): Record<string, unknown> | null => {
   try {
-    if (env.body === null) return null;
-    const map = domBodyMapOf(env.body);
-    const snapshot = snapshotOf(env, map);
-    if (snapshot === "empty") return { type: "hr-annotator/selection-cleared" };
+    // Cheap guards first: gesture presses and collapse emits flow through here
+    // constantly, so the whole-body text map only builds for a live selection.
+    const { body, getSelection, rangeAt } = env;
+    if (body === null || getSelection === undefined || rangeAt === undefined) return null;
+    const selection = getSelection();
+    if (selection === null) return clearedMessage();
+    const count = selection.rangeCount;
+    const collapsed = selection.isCollapsed;
+    if (typeof count !== "number" || typeof collapsed !== "boolean") return null;
+    if (collapsed || count < 1) return clearedMessage();
+    const snapshot = snapshotOf(env, body, selection, rangeAt, domBodyMapOf(body));
+    if (snapshot === "empty") return clearedMessage();
     if (snapshot === undefined) return null;
     if (snapshot.tooLong) return { type: "hr-annotator/selection-too-long" };
     const message: Record<string, unknown> = {
