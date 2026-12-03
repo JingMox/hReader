@@ -518,6 +518,116 @@ describe("annotator run · selection to anchor", () => {
     expect(types(seen)).toEqual(["hr-annotator/hello"]);
   });
 
+  it("should not walk the body for a gesture begun without a live selection", () => {
+    // Every press refreshes the gesture's start marker, including key repeats —
+    // but with nothing selected the marker can only be the cleared key, so the
+    // whole-body snapshot must not run at all.
+    let walks = 0;
+    const body = EL({
+      nodeType: 1,
+      localName: "body",
+      get childNodes() {
+        walks += 1;
+        return [];
+      },
+    });
+    const { env, seen } = envOf({
+      body,
+      getSelection: () => selectionOf({ isCollapsed: true, rangeCount: 0 }),
+      rangeAt: () => undefined,
+    });
+    runAnnotator(env);
+    fireDoc(seen, "mousedown");
+    fireDoc(seen, "keydown");
+    fireDoc(seen, "selectionchange");
+    fireDoc(seen, "mouseup");
+    expect(walks).toBe(0);
+    expect(types(seen)).toEqual(["hr-annotator/hello", "hr-annotator/selection-cleared"]);
+  });
+
+  it("should not let a superseded flush emit a later selection", () => {
+    // The queued raf callback belongs to the gesture it was scheduled in: once
+    // a press supersedes it, firing it late must not post whatever selection
+    // the frame happens to show by then.
+    const rafQueue: (() => void)[] = [];
+    let mundo = false;
+    const body = bodyOf(BODY);
+    const pText = textNode(body, "p");
+    const bText = textNode(body, "b");
+    const { env, seen } = envOf({
+      body,
+      getSelection: () => selectionOf(),
+      rangeAt: () => (mundo ? rangeOf(bText, 0, 5) : rangeOf(pText, 0, 4)),
+      raf: (cb) => {
+        rafQueue.push(cb);
+      },
+    });
+    runAnnotator(env);
+    fireDoc(seen, "selectionchange");
+    fireDoc(seen, "mousedown");
+    mundo = true;
+    rafQueue.shift()?.();
+    expect(types(seen)).toEqual(["hr-annotator/hello"]);
+  });
+
+  it("should keep a mouseup-superseded flush dead through later queues", () => {
+    // The ticket only ever moves forward: the mouseup emit invalidates the
+    // queued flush permanently — no later queue may resurrect it, and firing
+    // it late still produces nothing even when the selection moved on.
+    const rafQueue: (() => void)[] = [];
+    let phase = 0;
+    const body = bodyOf(BODY);
+    const pText = textNode(body, "p");
+    const bText = textNode(body, "b");
+    const { env, seen } = envOf({
+      body,
+      getSelection: () => selectionOf(),
+      rangeAt: () =>
+        phase === 0
+          ? rangeOf(pText, 0, 4)
+          : phase === 1
+            ? rangeOf(bText, 0, 5)
+            : rangeOf(bText, 0, 3),
+      raf: (cb) => {
+        rafQueue.push(cb);
+      },
+    });
+    runAnnotator(env);
+    fireDoc(seen, "selectionchange");
+    phase = 1;
+    fireDoc(seen, "mouseup");
+    phase = 2;
+    fireDoc(seen, "selectionchange");
+    rafQueue.shift()?.();
+    expect(types(seen)).toEqual(["hr-annotator/hello", "hr-annotator/selection"]);
+  });
+
+  it("should keep a press-superseded flush dead through later queues", () => {
+    // Same permanent invalidation when a mousedown supersedes the queued
+    // flush: the next queue gets a fresh ticket and the old callback can never
+    // match the counter again.
+    const rafQueue: (() => void)[] = [];
+    let mundo = false;
+    const body = bodyOf(BODY);
+    const pText = textNode(body, "p");
+    const bText = textNode(body, "b");
+    const { env, seen } = envOf({
+      body,
+      getSelection: () => selectionOf(),
+      rangeAt: () => (mundo ? rangeOf(bText, 0, 3) : rangeOf(pText, 0, 4)),
+      raf: (cb) => {
+        rafQueue.push(cb);
+      },
+    });
+    runAnnotator(env);
+    fireDoc(seen, "selectionchange");
+    fireDoc(seen, "mousedown");
+    mundo = true;
+    fireDoc(seen, "selectionchange");
+    rafQueue.shift()?.();
+    expect(types(seen)).toEqual(["hr-annotator/hello"]);
+  });
+
   it("should suppress a start-identical emit the dedupe key does not cover", () => {
     // The new selection's queued emit was superseded by the next gesture's
     // press, so it never posted and the dedupe key still holds an older
@@ -556,6 +666,31 @@ describe("annotator run · selection to anchor", () => {
     });
     runAnnotator(env);
     expect(() => {
+      fireDoc(seen, "mouseup");
+    }).not.toThrow();
+    expect(types(seen)).toEqual(["hr-annotator/hello"]);
+  });
+
+  it("should emit nothing for a selection whose shape is not a selection", () => {
+    const { env, seen } = selectionEnv({
+      getSelection: () => SEL({ rangeCount: 1, isCollapsed: "no" }),
+    });
+    runAnnotator(env);
+    fireDoc(seen, "mouseup");
+    expect(types(seen)).toEqual(["hr-annotator/hello"]);
+  });
+
+  it("should never throw through a capture that poisons past the cheap check", () => {
+    // The fast path sees a live selection and falls through — the throw lands
+    // inside the full snapshot and must degrade just as silently.
+    const { env, seen } = selectionEnv({
+      rangeAt: () => {
+        throw new Error("poisoned");
+      },
+    });
+    runAnnotator(env);
+    expect(() => {
+      fireDoc(seen, "mousedown");
       fireDoc(seen, "mouseup");
     }).not.toThrow();
     expect(types(seen)).toEqual(["hr-annotator/hello"]);
