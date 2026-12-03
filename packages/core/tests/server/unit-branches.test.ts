@@ -698,15 +698,15 @@ describe("startServer · port busy", () => {
 
 describe("http-io · errorReply's three mappings", () => {
   it("should map an unexpected Error to a 500 with a fixed public message", () => {
-    const reply = errorReply(new Error("内部细节不要泄露"));
+    const reply = errorReply(new Error("private internals must not leak"));
 
     expect(reply.status).toBe(500);
     expect(reply.body).toContain('"code":"io_failure"');
-    expect(reply.body).not.toContain("内部细节");
+    expect(reply.body).not.toContain("private internals");
   });
 
   it("should prefer the frozen message of a known HrError code", () => {
-    const reply = errorReply(new HrError("node_not_found", "细节"));
+    const reply = errorReply(new HrError("node_not_found", "private internals"));
 
     expect(reply.status).toBe(404);
     expect(reply.body).toContain('"code":"node_not_found"');
@@ -1481,7 +1481,7 @@ describe("facade · unit-testable widgets still work", () => {
 
 describe("busy · the only locked→409 translation point", () => {
   it("should translate an HrError locked into busy", async () => {
-    const cause = new HrError("locked", "文件被占用");
+    const cause = new HrError("locked", "file is locked");
 
     const failure = await busy(() => Promise.reject(cause)).then(
       () => undefined,
@@ -1572,7 +1572,7 @@ describe("http-io · error receipts and the type table's remaining literals", ()
   });
 
   it("should answer the frozen io_failure message and the generic 500 fallback", () => {
-    const fixed = errorReply(new HrError("io_failure", "内部细节 /tmp/x"));
+    const fixed = errorReply(new HrError("io_failure", "private internals /tmp/x"));
     expect(JSON.parse(fixed.body as string)).toEqual({
       code: "io_failure",
       message: "服务端暂时不可用",

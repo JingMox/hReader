@@ -205,7 +205,7 @@ describe("log", () => {
 describe("absolute-path folding", () => {
   it("should leave the message untouched when the root is the filesystem root", () => {
     // With `root === "/"` the root is a prefix of **every** absolute path: folding it only mangles the text.
-    expect(elidedOf("找不到风格：/x.yaml", ["/"])).toBe("找不到风格：/x.yaml");
+    expect(elidedOf("style not found: /x.yaml", ["/"])).toBe("style not found: /x.yaml");
   });
 
   it("should not touch a sibling directory that merely starts with the root", () => {
@@ -295,7 +295,7 @@ describe("JSON-RPC routing", () => {
 
 describe("JSON-RPC exit", () => {
   it("should keep the fine code in data, and fold the path only where we ask it to", () => {
-    const error = new HrError("unknown_style", `找不到风格：${process.cwd()}/x.yaml`);
+    const error = new HrError("unknown_style", `style not found: ${process.cwd()}/x.yaml`);
 
     // The host subdivides on `data.code`; `code` is only the JSON-RPC coarse switch.
     const rpc = rpcErrorOf(error);
