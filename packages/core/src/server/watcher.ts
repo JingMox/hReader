@@ -27,6 +27,13 @@ export const RECONCILE_MS = 250;
  *  cadence. A safety net, not a poll: passes never overlap and never stat leaves. */
 const RECONCILE_SWEEP_MS = 30_000;
 
+/** Fresh-stamp slack under the mount-start instant: `Date.now` is wall-clock ms, but some
+ *  filesystems store mtimes at a far coarser quantum — FAT-era 2 s, HFS+ 1 s, fuse/overlay
+ *  rounding — so a write landing inside the blind window can stamp a tick BEFORE the mount
+ *  start, and a bare `>=` drops it forever. The slack only widens which leaves the ready
+ *  pass re-emits; a leaf stamped on the wrong side costs one re-read that sha dedupe drops. */
+const FRESH_STAMP_SLACK_MS = 2_000;
+
 export interface Watcher {
   /** `file` undefined watches the whole directory (the library dir); otherwise only that file name matters. */
   readonly add: (dir: string, file: string | undefined) => void;
@@ -364,7 +371,11 @@ const reconcileMount = async (
         if (isDir) queue.push(abs);
         else {
           files.push(abs);
-          if (startedAt !== undefined && entry.mtimeMs !== undefined && entry.mtimeMs >= startedAt)
+          if (
+            startedAt !== undefined &&
+            entry.mtimeMs !== undefined &&
+            entry.mtimeMs >= startedAt - FRESH_STAMP_SLACK_MS
+          )
             fresh.push(abs);
         }
       }
