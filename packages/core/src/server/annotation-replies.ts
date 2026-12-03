@@ -9,7 +9,7 @@ import { jsonObject } from "../schema";
 import type { DocumentModel } from "../model/constants";
 import { addAnnotation, listAnnotations, resolveAnnotation } from "../ops/annotation-ops";
 import { revertLast } from "../ops/revert-op";
-import { blockBasisOf, flattenOf, modelOf } from "./annotation-basis";
+import { blockBasisOf, flattenOf, markedModelOf, modelOf } from "./annotation-basis";
 import { integer, optionalString, parseBody, requiredString } from "./body";
 import type { AnnotationDiffBody, Reply } from "./contracts";
 import { busy, jsonReply, targetOf, type HandlerContext, type Written } from "./handlers";
@@ -27,24 +27,38 @@ const bytesOf = (ctx: HandlerContext, target: ResolvedTarget): Promise<Uint8Arra
  * space (`matchAnchorInCollapsed` via `resolveAnchor` here, via `docRelocatorOf`
  * in the sidecar view). The model's `node.text` is already collapsed+trimmed,
  * so running the same matcher over it is literally the same operation. D97:
- * the body domain also counts each `<br>`/block-enter boundary as one of those
- * positions (`bodyMapOf` reports them as `breaks`), so an `exact` spelled with
- * the rendered whitespace reads the same on both sides. What stays different is
- * scope: this view still judges only the annotation's own block — an `exact`
- * found elsewhere in the body reads lost here by design.
+ * `<br>`/block-enter boundaries are OPTIONAL whitespace — the needle may
+ * consume or skip them — and each side learns them its own way: the body
+ * domain via `bodyMapOf`'s `breaks`, this view via `boundaryMarks` recorded
+ * while the model was derived, so an `exact` spelled either way reads the
+ * same on both sides. What stays different is scope: this view still judges
+ * only the annotation's own block — an `exact` found elsewhere in the body
+ * reads lost here by design.
  */
-const lostOf = (model: DocumentModel, annotations: readonly Annotation[]): readonly string[] => {
+const lostOf = (
+  model: DocumentModel,
+  annotations: readonly Annotation[],
+  boundaryMarks: ReadonlyMap<DocumentModel, readonly number[]>,
+): readonly string[] => {
   const nodes = flattenOf(model);
   const ids = nodes.map((node) => node.id);
   return annotations
     .filter((annotation) => {
       // Block gone → `text` is empty (the natural `join` result), and `resolveAnchor` uses `nodeIds` to judge `orphaned`;
       // block present → match against **only this block's** text — the same sentence appearing elsewhere can't resurrect it.
-      const text = nodes
-        .filter((node) => node.id === annotation.nodeId)
-        .map((node) => node.text)
-        .join("");
-      return !resolveAnchor(annotation, { text, nodeIds: ids }).ok;
+      // (Duplicate ids join their texts; marks rebase onto the joined offsets.)
+      const fragments = nodes.filter((node) => node.id === annotation.nodeId);
+      const optional: number[] = [];
+      let offset = 0;
+      for (const node of fragments) {
+        for (const mark of boundaryMarks.get(node) ?? []) optional.push(mark + offset);
+        offset += node.text.length;
+      }
+      return !resolveAnchor(annotation, {
+        text: fragments.map((node) => node.text).join(""),
+        nodeIds: ids,
+        optional,
+      }).ok;
     })
     .map((annotation) => annotation.id);
 };
@@ -56,7 +70,10 @@ export const annotationsReply = async (ctx: HandlerContext, docId: string): Prom
   return jsonReply(200, {
     revision: revisionOf(bytes),
     annotations: listed.annotations,
-    lost: lostOf(modelOf(bytes, target.realPath), listed.annotations),
+    lost: (() => {
+      const marked = markedModelOf(bytes, target.realPath);
+      return lostOf(marked.model, listed.annotations, marked.boundaryMarks);
+    })(),
     diagnostics: listed.diagnostics,
   });
 };

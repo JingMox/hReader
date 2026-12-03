@@ -325,10 +325,11 @@ export const docRelocatorOf = (
     elements,
     model,
     body,
-    // D97: <br>/block-enter offsets count as whitespace positions for MATCHING
-    // only — `body.text` keeps every real char at its raw offset, while the
-    // collapsed domain now spells boundaries the way `node.text` does.
-    collapsed: collapsedTextOf(body.text, body.breaks),
+    // D97: <br>/block-enter offsets count as OPTIONAL whitespace positions for
+    // MATCHING only — `body.text` keeps every real char at its raw offset,
+    // while the collapsed domain lets the needle spell a boundary as "" or " ",
+    // the same way the lost view reads `node.text` with `boundaryMarks`.
+    collapsed: collapsedTextOf(body.text, { breaks: body.breaks }),
   };
   return (annotation) => relocate(view, annotation);
 };

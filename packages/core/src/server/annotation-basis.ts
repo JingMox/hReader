@@ -9,11 +9,15 @@ import { historyDirOf } from "../io/paths";
 import type { ResolvedTarget } from "../io/paths";
 import { parseHtml } from "../html/parse";
 import type { DocumentModel } from "../model/constants";
-import { toDocumentModel } from "../model/derive";
+import { toMarkedModel } from "../model/derive";
+import type { MarkedModel } from "../model/derive";
 import type { HandlerContext } from "./handlers";
 
+export const markedModelOf = (bytes: Uint8Array, label: string): MarkedModel =>
+  toMarkedModel(parseHtml(decodeUtf8(bytes, label)));
+
 export const modelOf = (bytes: Uint8Array, label: string): DocumentModel =>
-  toDocumentModel(parseHtml(decodeUtf8(bytes, label)));
+  markedModelOf(bytes, label).model;
 
 /** A model node + its nesting depth (root = 0). */
 interface FlatNode {

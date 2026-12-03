@@ -5,10 +5,12 @@ import { normalizeWhitespace } from "../html/text";
 import { collapseRuns, collapsedTextOf, type CollapsedText } from "./collapsed-text";
 import type { Annotation, TextAnchor } from "./model";
 
-/** The document side only needs two things: the whole text and the set of live block ids. */
+/** The document side only needs three things: the whole text, the set of live block ids, and which whitespace positions are optional boundaries (D97). */
 export interface AnchorDocument {
   readonly text: string;
   readonly nodeIds: readonly string[];
+  /** Sorted raw offsets inside whitespace runs that are OPTIONAL boundaries — the needle may consume such a position as " " or skip it as "". The lost view feeds `separateBlock` positions here; absent means every space is required. */
+  readonly optional?: readonly number[];
 }
 
 export type AnchorFailure = "anchor_lost" | "orphaned" | "ambiguous";
@@ -23,16 +25,44 @@ export interface AnchorRegion {
   readonly end: number;
 }
 
-// Callers guarantee a non-empty `needle` (an empty one would match at every index).
-const occurrenceStarts = (text: string, needle: string): number[] => {
-  const starts: number[] = [];
-  let from = 0;
-  for (;;) {
-    const at = text.indexOf(needle, from);
-    if (at === -1) return starts;
-    starts.push(at);
-    from = at + 1; // self-overlap allowed ("aa" occurs twice in "aaa"), so disambiguation isn't eaten by overlap
+/** A `[start, end)` hit in the collapsed domain — `end` follows the LAST consumed position (skipped optional positions sit strictly inside). */
+interface CollapsedHit {
+  readonly start: number;
+  readonly end: number;
+}
+
+/**
+ * Every position where the needle hits, in collapsed-domain `[start, end)` form.
+ * One left→right scan per candidate start, strictly linear, no backtracking:
+ * a candidate start must land on a consumed char (needle[0]), then at each
+ * position the rule is consume equal chars, skip OPTIONAL whitespace the needle
+ * doesn't carry, fail otherwise — so a `<br>`/block boundary (D97) matches both
+ * "" and a single space while every other whitespace still demands a needle " ".
+ * Self-overlap is preserved ("aa" occurs twice in "aaa"), so disambiguation
+ * isn't eaten by overlap.
+ */
+const occurrencesOf = (view: CollapsedText, needle: string): CollapsedHit[] => {
+  const text = view.text;
+  const hits: CollapsedHit[] = [];
+  for (let start = 0; start + needle.length <= text.length; start += 1) {
+    // A hit always covers at least `needle.length` positions, so the bound also
+    // ends the scan; a candidate start must land on a consumed char (needle[0]).
+    if (text[start] !== needle[0]) continue;
+    let at = start;
+    let j = 0;
+    while (at < text.length && j < needle.length) {
+      if (text[at] === needle[j]) {
+        at += 1;
+        j += 1;
+      } else if (view.optional[at] === true) {
+        at += 1;
+      } else {
+        break;
+      }
+    }
+    if (j === needle.length) hits.push({ start, end: at });
   }
+  return hits;
 };
 
 /**
@@ -56,9 +86,9 @@ const preparedOf = (anchor: TextAnchor): PreparedAnchor => ({
 
 /**
  * Collapsed index → the raw `[start, end)` its char (or whitespace run) came
- * from. Call sites pass `indexOf` hits on `view.text` — the map covers every
- * collapsed index — so `noUncheckedIndexedAccess`'s `| undefined` can never
- * materialize and the assertion is the honest way to say so.
+ * from. Call sites pass `occurrencesOf` hits on `view.text` — the map covers
+ * every collapsed index — so `noUncheckedIndexedAccess`'s `| undefined` can
+ * never materialize and the assertion is the honest way to say so.
  */
 const spanAt = (view: CollapsedText, index: number): { start: number; end: number } =>
   view.spans[index] as { start: number; end: number };
@@ -70,34 +100,57 @@ const collapsedBoundOf = (view: CollapsedText, offset: number): number => {
   return view.lengthBefore[clamped] as number;
 };
 
-/** Prefix/suffix matching: an empty pattern counts as "not part of disambiguation"; out of bounds only compares the segment that **actually exists** (out of bounds is not a mismatch). Both sides compare in the collapsed domain. */
-const fitsContext = (text: string, at: number, end: number, anchor: PreparedAnchor): boolean => {
-  const prefixFrom = Math.max(0, at - anchor.prefix.length);
-  const prefixShown = text.slice(prefixFrom, at);
-  const prefixOk =
-    anchor.prefix === "" ||
-    prefixShown === anchor.prefix.slice(anchor.prefix.length - prefixShown.length);
-  const suffixShown = text.slice(end, end + anchor.suffix.length);
-  const suffixOk =
-    anchor.suffix === "" || suffixShown === anchor.suffix.slice(0, suffixShown.length);
+/**
+ * Prefix/suffix matching: an empty pattern counts as "not part of disambiguation";
+ * out of bounds only compares the segment that **actually exists** (out of
+ * bounds is not a mismatch). Both sides compare in the collapsed domain — and
+ * OPTIONAL positions skip there too, so a boundary the needle's context doesn't
+ * carry can't poison disambiguation (D97).
+ */
+const fitsContext = (view: CollapsedText, at: number, end: number, anchor: PreparedAnchor): boolean => {
+  // The prefix compares right-to-left from `at`, the suffix left-to-right from `end`.
+  let prefixOk = true;
+  for (let i = at - 1, j = anchor.prefix.length - 1; i >= 0 && j >= 0;) {
+    if (view.text[i] === anchor.prefix[j]) {
+      i -= 1;
+      j -= 1;
+    } else if (view.optional[i] === true) {
+      i -= 1;
+    } else {
+      prefixOk = false;
+      break;
+    }
+  }
+  let suffixOk = true;
+  for (let i = end, j = 0; i < view.text.length && j < anchor.suffix.length;) {
+    if (view.text[i] === anchor.suffix[j]) {
+      i += 1;
+      j += 1;
+    } else if (view.optional[i] === true) {
+      i += 1;
+    } else {
+      suffixOk = false;
+      break;
+    }
+  }
   return prefixOk && suffixOk;
 };
 
 /** With several fitting hits, the one whose RAW start is closest to `anchor.start` wins; ties go to the earlier hit (deterministic). */
-const closestAt = (fitting: readonly number[], view: CollapsedText, start: number): number =>
-  fitting.reduce((best, at) =>
-    Math.abs(spanAt(view, at).start - start) < Math.abs(spanAt(view, best).start - start)
-      ? at
+const closestAt = (fitting: readonly CollapsedHit[], view: CollapsedText, start: number): CollapsedHit =>
+  fitting.reduce((best, hit) =>
+    Math.abs(spanAt(view, hit.start).start - start) <
+    Math.abs(spanAt(view, best.start).start - start)
+      ? hit
       : best,
   );
-
-/** Call sites already guarantee `list.length === 1`: `reduce` without an initial value returns the only element (no `?? 0` fallback needed). */
-const onlyOf = (list: readonly number[]): number => list.reduce((first) => first);
 
 /**
  * The ONE matching rule both annotation views share (D93): `exact`/`prefix`/`suffix`
  * and the haystack all compare in the whitespace-collapsed domain — every run of
  * the model's `\s` counts as a single space, everything else compares exactly.
+ * D97: a position the view marks `optional` (a `<br>`/block-enter boundary) is
+ * whitespace the needle may consume or skip — both spellings match there.
  * `regions` — raw-domain `[start, end)` slices — restrict where an occurrence may
  * land (its collapsed range must lie fully inside one region's collapsed range);
  * prefix/suffix and the closest-to-`start` verdict still read the whole text.
@@ -122,19 +175,18 @@ export const matchAnchorInCollapsed = (
           start: collapsedBoundOf(view, region.start),
           end: collapsedBoundOf(view, region.end),
         }));
-  const starts = occurrenceStarts(view.text, needle).filter(
-    (at) =>
+  const hits = occurrencesOf(view, needle).filter(
+    (hit) =>
       bounds === undefined ||
-      bounds.some((region) => at >= region.start && at + needle.length <= region.end),
+      bounds.some((region) => hit.start >= region.start && hit.end <= region.end),
   );
-  if (starts.length === 0) return { ok: false, reason: "anchor_lost" };
-  const lastOf = (at: number): number => at + needle.length - 1;
-  const rawRange = (at: number): { start: number; end: number } => ({
-    start: spanAt(view, at).start,
-    end: spanAt(view, lastOf(at)).end,
+  if (hits.length === 0) return { ok: false, reason: "anchor_lost" };
+  const rawRange = (hit: CollapsedHit): { start: number; end: number } => ({
+    start: spanAt(view, hit.start).start,
+    end: spanAt(view, hit.end - 1).end,
   });
-  if (starts.length === 1) return { ok: true, ...rawRange(onlyOf(starts)) };
-  const fitting = starts.filter((at) => fitsContext(view.text, at, at + needle.length, prepared));
+  if (hits.length === 1) return { ok: true, ...rawRange(hits[0] as CollapsedHit) };
+  const fitting = hits.filter((hit) => fitsContext(view, hit.start, hit.end, prepared));
   if (fitting.length === 0) return { ok: false, reason: "ambiguous" };
   return { ok: true, ...rawRange(closestAt(fitting, view, anchor.start)) };
 };
@@ -155,5 +207,11 @@ export const matchAnchorInText = (text: string, anchor: TextAnchor): AnchorResul
  */
 export const resolveAnchor = (annotation: Annotation, doc: AnchorDocument): AnchorResult => {
   if (!doc.nodeIds.includes(annotation.nodeId)) return { ok: false, reason: "orphaned" };
-  return matchAnchorInText(doc.text, annotation.anchor);
+  return matchAnchorInCollapsed(
+    collapsedTextOf(
+      doc.text,
+      doc.optional === undefined ? undefined : { optional: doc.optional },
+    ),
+    annotation.anchor,
+  );
 };

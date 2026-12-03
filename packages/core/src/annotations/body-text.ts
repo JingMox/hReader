@@ -41,8 +41,9 @@ export interface BodyTextMap {
    * (D97): a `<br>` and a block-level element boundary each render as a line
    * break, which `separateBlock` records as a space in `node.text`. They are
    * MATCHING-only positions — `text` never carries them, so every real char
-   * keeps its raw offset; `collapsedTextOf(text, breaks)` inserts the matching
-   * whitespace into the collapsed view alone. Sorted ascending.
+   * keeps its raw offset; `collapsedTextOf(text, { breaks })` marks them
+   * OPTIONAL in the collapsed view — the needle may consume or skip them.
+   * Sorted ascending.
    */
   readonly breaks: readonly number[];
 }
