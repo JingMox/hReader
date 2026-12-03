@@ -18,28 +18,13 @@
 // Skip contract: same as the other chrome tests — no Chrome prints SKIPPED
 // and skips (never silent).
 
-import { existsSync } from "node:fs";
-
 import { launch, type Browser, type Page } from "puppeteer-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { skipLineOf, skipReasonOf } from "../../packages/cli/src/commands/print-skip.ts";
 import { scrubCss } from "../../packages/core/src/css/scrub.ts";
 import { killPid, registerChild } from "../leak-guard/registry.ts";
-
-const SYSTEM_CHROME = [
-  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-  "/usr/bin/google-chrome",
-  "/usr/bin/chromium",
-];
-
-const chromeFoundOf = (): string | undefined => {
-  const override = process.env["HREADER_CHROME"];
-  if (override !== undefined && override !== "") {
-    return existsSync(override) ? override : undefined;
-  }
-  return SYSTEM_CHROME.find((path) => existsSync(path));
-};
+import { chromeFoundOf } from "./chrome-probe.ts";
 
 const SKIP_REASON = skipReasonOf({ ...process.env, CHROME_BIN: chromeFoundOf() ?? "" });
 if (SKIP_REASON !== null) process.stdout.write(skipLineOf(SKIP_REASON));

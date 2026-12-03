@@ -114,13 +114,13 @@ const describeTimeout = (input: {
   readonly deadlineMs: number;
 }): string => {
   const { frames, arrivals, subscriptionAt, subject, deadlineMs } = input;
-  const head = `SSE 等待超时：${subject}未出现（deadline ${String(deadlineMs)}ms，订阅建立于 ${new Date(subscriptionAt).toISOString()}，已收到 ${String(frames.length)} 帧）`;
+  const head = `SSE wait timed out: ${subject} never arrived (deadline ${String(deadlineMs)}ms, subscribed at ${new Date(subscriptionAt).toISOString()}, received ${String(frames.length)} frames)`;
   const detail = frames.map((frame, index) => {
     const at = arrivals[index] ?? subscriptionAt;
-    return `  #${String(index + 1)} +${String(at - subscriptionAt)}ms event=${frame.event} id=${frame.id === undefined ? "无" : String(frame.id)} data=${frame.data}`;
+    return `  #${String(index + 1)} +${String(at - subscriptionAt)}ms event=${frame.event} id=${frame.id === undefined ? "none" : String(frame.id)} data=${frame.data}`;
   });
   const seen = [...new Set(frames.map((frame) => frame.event))].map(
-    (event) => `但曾收到 event=${event}`,
+    (event) => `but event=${event} was received`,
   );
   return [head, ...detail, ...seen].join("\n");
 };
@@ -169,10 +169,10 @@ const waitUntil = <T extends SseFrame | SseFrame[]>(
       if (context.isClosed()) {
         done();
         const reason = context.closeReason();
-        const why = reason === "" ? "" : `（${reason}）`;
+        const why = reason === "" ? "" : ` (${reason})`;
         reject(
           new Error(
-            `连接已关闭${why}：${subject}未出现（已收到 ${String(context.frames.length)} 帧）`,
+            `connection closed${why}: ${subject} never arrived (received ${String(context.frames.length)} frames)`,
           ),
         );
       }
@@ -202,7 +202,7 @@ const waitersOf = (
     waitUntil(
       context,
       () => (context.frames.length >= count ? context.frames : undefined),
-      `第 ${String(count)} 帧`,
+      `frame #${String(count)}`,
       timeoutMs,
     ),
   waitForEvent: (event, deadlineMs = timeoutMs) =>
@@ -233,10 +233,10 @@ interface SseHandlers {
 const wireSse = (socket: Socket, handlers: SseHandlers): void => {
   socket.on("data", handlers.onChunk);
   socket.on("error", (error: Error) => {
-    handlers.shutdown(`socket 错误：${error.message}`);
+    handlers.shutdown(`socket error: ${error.message}`);
   });
   socket.on("close", () => {
-    handlers.shutdown("socket 已关闭");
+    handlers.shutdown("socket closed");
   });
 };
 

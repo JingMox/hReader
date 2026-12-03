@@ -44,7 +44,8 @@ const isChunk = (value: unknown): value is TextChunk => {
 /** The chunk array in the response: if the shape is wrong it explodes here, not in a pile of `as` casts at the assert site. */
 const chunksOf = (body: unknown): readonly TextChunk[] => {
   const raw = fieldOf(body, "chunks");
-  if (!Array.isArray(raw) || !raw.every(isChunk)) throw new Error("chunks 形状不符");
+  if (!Array.isArray(raw) || !raw.every(isChunk))
+    throw new Error("chunks payload has an unexpected shape");
   return raw;
 };
 

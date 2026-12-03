@@ -10,6 +10,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 
+import { CHROME_CANDIDATES } from "../packages/cli/src/chrome/candidates.ts";
 import { skipLineOf, skipReasonOf } from "../packages/cli/src/commands/print-skip.ts";
 import { longCheckOf } from "./print-e2e-png.ts";
 
@@ -18,12 +19,7 @@ const CLI_MAIN = join(import.meta.dirname, "../packages/cli/src/main.ts");
 
 /** Artifacts come from the CLI, so this script needs no `@hreader/*` dependency (the root has none, and should have none). */
 
-const CANDIDATES = [
-  process.env["CHROME_BIN"],
-  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-  "/usr/bin/google-chrome",
-  "/usr/bin/chromium",
-];
+const CANDIDATES = [process.env["CHROME_BIN"], ...CHROME_CANDIDATES];
 
 /** Four chapters: `section.chapter` carries `break-before: page`; the differential case needs it to tell "rule effective" from "content happens to be long". */
 const ARTICLE = [

@@ -31,14 +31,7 @@
 
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -54,20 +47,7 @@ import { skipLineOf, skipReasonOf } from "../../packages/cli/src/commands/print-
 import type { ExportRequestRecord } from "../../packages/cli/src/chrome/types.ts";
 import { linkAnnotsOf } from "../../packages/cli/tests/helpers/pdf-annots.ts";
 import { registerChild } from "../leak-guard/registry.ts";
-
-const SYSTEM_CHROME = [
-  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-  "/usr/bin/google-chrome",
-  "/usr/bin/chromium",
-];
-
-const chromeFoundOf = (): string | undefined => {
-  const override = process.env["HREADER_CHROME"];
-  if (override !== undefined && override !== "") {
-    return existsSync(override) ? override : undefined;
-  }
-  return SYSTEM_CHROME.find((path) => existsSync(path));
-};
+import { chromeFoundOf } from "./chrome-probe.ts";
 
 const SKIP_REASON = skipReasonOf({ ...process.env, CHROME_BIN: chromeFoundOf() ?? "" });
 if (SKIP_REASON !== null) process.stdout.write(skipLineOf(SKIP_REASON));

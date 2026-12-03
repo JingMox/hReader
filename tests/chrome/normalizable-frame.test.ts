@@ -14,7 +14,7 @@
 // Skip contract: same as export-foreign-chrome — no Chrome or
 // HREADER_SKIP_CHROME=1 prints SKIPPED + reason and skips (never silent).
 
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -28,20 +28,7 @@ import { nodePatchDeps } from "../../packages/core/src/io/node-fs.ts";
 import { startServer, type RunningServer } from "../../packages/core/src/server/server.ts";
 import { nodeStyleDeps } from "../../packages/core/src/style/index.ts";
 import { killPid, registerChild } from "../leak-guard/registry.ts";
-
-const SYSTEM_CHROME = [
-  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-  "/usr/bin/google-chrome",
-  "/usr/bin/chromium",
-];
-
-const chromeFoundOf = (): string | undefined => {
-  const override = process.env["HREADER_CHROME"];
-  if (override !== undefined && override !== "") {
-    return existsSync(override) ? override : undefined;
-  }
-  return SYSTEM_CHROME.find((path) => existsSync(path));
-};
+import { chromeFoundOf } from "./chrome-probe.ts";
 
 const SKIP_REASON = skipReasonOf({ ...process.env, CHROME_BIN: chromeFoundOf() ?? "" });
 if (SKIP_REASON !== null) process.stdout.write(skipLineOf(SKIP_REASON));

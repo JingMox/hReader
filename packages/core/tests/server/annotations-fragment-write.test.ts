@@ -65,7 +65,7 @@ const literalSeed = (workspace: string): void => {
 /** Byte snapshot of the body block (`shasum` level): writing an annotation must not move a single byte of the text, including its entity-escaped form. */
 const blockDigestOf = (html: string): string => {
   const block = /<p data-hr-id="hr-c">[^<]*<\/p>/.exec(html)?.[0];
-  if (block === undefined) throw new Error("正文块不见了");
+  if (block === undefined) throw new Error("the body block is gone");
   return createHash("sha256").update(block, "utf8").digest("hex");
 };
 

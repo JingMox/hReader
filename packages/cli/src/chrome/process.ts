@@ -8,16 +8,8 @@ import { join } from "node:path";
 import { HrError, cutAtCodePoint } from "@hreader/core";
 
 import type { BrowserLike } from "./browser";
+import { CHROME_CANDIDATES } from "./candidates";
 import { firstErrorLineOf, messageOf } from "../errors";
-
-const CHROME_CANDIDATES: readonly string[] = [
-  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-  "/usr/bin/google-chrome",
-  "/usr/bin/chromium",
-  "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-  "/usr/bin/microsoft-edge",
-  "/usr/bin/microsoft-edge-stable",
-];
 
 const DEVTOOLS_LINE = /DevTools listening on (ws:\/\/\S+)/u;
 

@@ -21,29 +21,16 @@ import {
   type PdfScan,
 } from "../../packages/cli/tests/helpers/pdf-scan.ts";
 import { expectNoAnsi, fieldOf, runCli, withTempDir } from "../../packages/cli/tests/harness.ts";
+import { chromeFoundOf } from "./chrome-probe.ts";
 
 type HtmlNode = ReturnType<typeof parseHtml>["root"];
 
 const HEADING_TAGS: ReadonlySet<string> = new Set(["h1", "h2", "h3", "h4", "h5", "h6"]);
 
-const SYSTEM_CHROME = [
-  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-  "/usr/bin/google-chrome",
-  "/usr/bin/chromium",
-];
-
 /**
  * The judgment follows `print-skip.ts`: `CHROME_BIN` carries "the probe result" (`HREADER_CHROME` is the CLI's
  * authoritative override — given, it must exist, or the CLI reports `chrome_missing` and skipping here is pointless).
  */
-const chromeFoundOf = (): string | undefined => {
-  const override = process.env["HREADER_CHROME"];
-  if (override !== undefined && override !== "") {
-    return existsSync(override) ? override : undefined;
-  }
-  return SYSTEM_CHROME.find((path) => existsSync(path));
-};
-
 const SKIP_REASON = skipReasonOf({ ...process.env, CHROME_BIN: chromeFoundOf() ?? "" });
 if (SKIP_REASON !== null) process.stdout.write(skipLineOf(SKIP_REASON));
 

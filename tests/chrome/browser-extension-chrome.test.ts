@@ -56,24 +56,11 @@ import { EXTENSION_ID } from "../../packages/cli/src/native-host/extension-id.ts
 import { runCli } from "../../packages/cli/tests/harness.ts";
 import { balancedNestedHtml, nestedTagHtml } from "../adversarial/html-malformed.ts";
 import { registerChild } from "../leak-guard/registry.ts";
+import { chromeFoundOf } from "./chrome-probe.ts";
 
 const CLI_MAIN = fileURLToPath(new URL("../../packages/cli/src/main.ts", import.meta.url));
 const EXT_PKG = fileURLToPath(new URL("../../packages/browser-extension", import.meta.url));
 const EXT_DIST = join(EXT_PKG, "dist");
-
-const SYSTEM_CHROME = [
-  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-  "/usr/bin/google-chrome",
-  "/usr/bin/chromium",
-];
-
-const chromeFoundOf = (): string | undefined => {
-  const override = process.env["HREADER_CHROME"];
-  if (override !== undefined && override !== "") {
-    return existsSync(override) ? override : undefined;
-  }
-  return SYSTEM_CHROME.find((path) => existsSync(path));
-};
 
 const say = (line: string): void => {
   process.stdout.write(`${line}\n`);

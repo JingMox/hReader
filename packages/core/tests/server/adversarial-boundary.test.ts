@@ -95,7 +95,7 @@ describe("origin · allow-host (wire)", () => {
         if (code !== "port_in_use" || attempt === 2) throw error;
       }
     }
-    if (server === undefined) throw new Error("startServer 未返回实例");
+    if (server === undefined) throw new Error("startServer did not return an instance");
     const port = server.port;
     try {
       const allowed = await rawExchange(

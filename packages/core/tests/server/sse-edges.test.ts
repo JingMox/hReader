@@ -180,7 +180,7 @@ const listenOn = (server: Server): Promise<void> =>
 
 const portOf = (server: Server): number => {
   const address = server.address();
-  if (address === null || typeof address === "string") throw new Error("没有监听端口");
+  if (address === null || typeof address === "string") throw new Error("no listening port");
   return address.port;
 };
 
@@ -235,7 +235,7 @@ describe("disconnect self-reporting", () => {
     try {
       // Do not pin `ECONNREFUSED`: the exact errno varies by kernel/platform, but all
       // take the same `error` branch.
-      await expect(sse.waitFor(1)).rejects.toThrow(/连接已关闭（socket 错误：/u);
+      await expect(sse.waitFor(1)).rejects.toThrow(/connection closed \(socket error: /u);
     } finally {
       sse.close();
     }
@@ -245,7 +245,7 @@ describe("disconnect self-reporting", () => {
     await withEndingServer(async (port) => {
       const sse = openSse(port, "/api/events");
       try {
-        await expect(sse.waitFor(1)).rejects.toThrow("连接已关闭（socket 已关闭）");
+        await expect(sse.waitFor(1)).rejects.toThrow("connection closed (socket closed)");
         // Idempotent: with the server already closed, calling `close()` twice must not
         // overwrite the first reason with an explicit close (`""`).
         sse.close();
@@ -254,7 +254,7 @@ describe("disconnect self-reporting", () => {
         // assertion below; `not.toThrow()` is trivially true (`close()` only runs
         // `shutdown("")` + `socket.destroy()`, neither throws), and `frames` is
         // trivially 0 (this server never sends a frame), so neither is written.
-        await expect(sse.waitFor(1)).rejects.toThrow("连接已关闭（socket 已关闭）");
+        await expect(sse.waitFor(1)).rejects.toThrow("connection closed (socket closed)");
       } finally {
         sse.close();
       }
