@@ -3,6 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 
+import { HrError } from "../../src/hr-error";
 import { acquireLock } from "../../src/io/lock";
 import { depsOf, fakeFs, fixedClock, recordingSleep, systemError } from "./harness";
 
@@ -98,5 +99,111 @@ describe("acquireLock · a non-ENOENT read failure must fail hard", () => {
       ),
     ).rejects.toMatchObject({ code: "io_failure" });
     expect(fake.textAt(lock)).toContain('"nonce":"a"');
+  });
+
+  it("should name the read action in the io_failure message", async () => {
+    const lock = "/ws/.hreader/locks/lock.lock";
+    const fake = fakeFs({
+      "/ws/a.html": "x",
+      [lock]: JSON.stringify({ pid: 1, nonce: "a", at: 1 }),
+    });
+    for (const dir of ["/ws", "/ws/.hreader", "/ws/.hreader/locks"]) fake.state.dirs.add(dir);
+    fake.fail("readFile", systemError("EACCES"), (path) => path === lock);
+
+    const failure = await acquireLock(
+      { path: lock, timeoutMs: 2000 },
+      depsOf(fake.port, fixedClock(NOW).clock, recordingSleep(fixedClock(NOW)).sleep),
+    ).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+
+    expect(failure).toBeInstanceOf(HrError);
+    expect(Reflect.get(Object(failure), "code")).toBe("io_failure");
+    expect(String(Reflect.get(Object(failure), "message"))).toContain("读取锁文件");
+    expect(String(Reflect.get(Object(failure), "message"))).toContain(lock);
+  });
+});
+
+describe("acquireLock · a non-EEXIST create failure is an infrastructure error", () => {
+  it("should name the create action in the io_failure message", async () => {
+    const lock = "/ws/.hreader/locks/lock.lock";
+    const fake = fakeFs({ "/ws/a.html": "x" });
+    fake.fail("open", systemError("EACCES"), (path) => path === lock);
+
+    const failure = await acquireLock(
+      { path: lock, timeoutMs: 2000 },
+      depsOf(fake.port, fixedClock(NOW).clock, recordingSleep(fixedClock(NOW)).sleep),
+    ).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+
+    expect(failure).toBeInstanceOf(HrError);
+    expect(Reflect.get(Object(failure), "code")).toBe("io_failure");
+    expect(String(Reflect.get(Object(failure), "message"))).toContain("创建锁文件");
+    expect(String(Reflect.get(Object(failure), "message"))).toContain(lock);
+  });
+});
+
+describe("acquireLock · an unverifiable just-created lock is refused", () => {
+  it("should fail closed when the created lock cannot be read back", async () => {
+    const lock = "/ws/.hreader/locks/lock.lock";
+    const fake = fakeFs({ "/ws/a.html": "x" });
+    // The read right after open(wx) is the ownership proof: an unreadable lock cannot be
+    // proven ours, so acquisition must refuse (fail closed) rather than write concurrently.
+    fake.fail("readFile", systemError("EACCES"), (path) => path === lock);
+
+    const failure = await acquireLock(
+      { path: lock, timeoutMs: 2000 },
+      depsOf(fake.port, fixedClock(NOW).clock, recordingSleep(fixedClock(NOW)).sleep),
+    ).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+
+    expect(failure).toBeInstanceOf(HrError);
+    expect(Reflect.get(Object(failure), "code")).toBe("locked");
+    expect(String(Reflect.get(Object(failure), "message"))).toContain("接管");
+    expect(fake.state.files.has(lock)).toBe(true);
+  });
+});
+
+describe("acquireLock · the moved-away lock copy is re-verified (CAS)", () => {
+  it("should fall back to the deadline check when the renamed copy is not the payload just checked", async () => {
+    const lock = "/ws/.hreader/locks/lock.lock";
+    const stale = (nonce: string): string =>
+      JSON.stringify({ pid: 999_999, nonce, at: NOW - 10 * 60_000 });
+    const fake = fakeFs({ "/ws/a.html": "x", [lock]: stale("stale-nonce") });
+    for (const dir of ["/ws", "/ws/.hreader", "/ws/.hreader/locks"]) fake.state.dirs.add(dir);
+    fake.state.mtimes.set(lock, NOW - 10 * 60_000);
+    // Between the nonce re-check and the takeover rename a *fresh, living* holder swapped the
+    // lock: the moved copy is not the judged-stale payload. A CAS mismatch is a failed attempt,
+    // not a held lock — with the budget spent the verdict is "locked", not a silent hold.
+    fake.once(
+      "readFile",
+      (path) => path === lock,
+      () => undefined,
+    );
+    fake.once(
+      "readFile",
+      (path) => path === lock,
+      () =>
+        fake.state.files.set(
+          lock,
+          new TextEncoder().encode(
+            JSON.stringify({ pid: process.pid, nonce: "fresh-holder", at: NOW }),
+          ),
+        ),
+    );
+    const clock = fixedClock(NOW);
+
+    await expect(
+      acquireLock(
+        { path: lock, timeoutMs: 0 },
+        depsOf(fake.port, clock.clock, recordingSleep(clock).sleep),
+      ),
+    ).rejects.toMatchObject({ code: "locked" });
+    expect([...fake.state.files.keys()].some((path) => path.includes(".steal-"))).toBe(false);
   });
 });

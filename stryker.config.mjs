@@ -38,9 +38,9 @@ const config = {
     "packages/core/src/style/apply-file.ts",
     "packages/core/src/style/css.ts",
     "packages/core/src/style/theme.ts",
-    // io: paths, trust, lock, atomic write, digest
+    // io: paths, permissions, lock, atomic write, digest
     "packages/core/src/io/paths.ts",
-    "packages/core/src/io/trust.ts",
+    "packages/core/src/io/permissions.ts",
     "packages/core/src/io/lock.ts",
     "packages/core/src/io/atomic.ts",
     "packages/core/src/io/digest.ts",
