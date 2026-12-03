@@ -74,7 +74,7 @@ describe("ioFailureOf", () => {
   it("should pass an existing HrError through unchanged", () => {
     // A real code like `path_outside_workspace` must not be folded into io_failure.
     const passthrough = ioFailureOf(
-      new HrError("path_outside_workspace", "逃逸"),
+      new HrError("path_outside_workspace", "escape"),
       "写入",
       "/tmp/x",
     );

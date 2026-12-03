@@ -249,12 +249,12 @@ describe("run · core errors and internal errors", () => {
 
   it("should map a non-HrError to exit 70 without a stack by default", async () => {
     const { io, err } = capture({
-      readStdin: () => Promise.reject(new Error("stdin 炸了")),
+      readStdin: () => Promise.reject(new Error("stdin blew up")),
     });
     const code = await run(["patch", "a.html", "hr-c", "--action", "append", "--html-stdin"], io);
 
     expect(code).toBe(70);
-    expect(err.join("")).toBe("stdin 炸了\n");
+    expect(err.join("")).toBe("stdin blew up\n");
   });
 
   it("should bound the stderr line even when the error echoes a megabyte-sized argument", async () => {
@@ -275,12 +275,12 @@ describe("run · HR_DEBUG", () => {
   it("should append the stack to stderr when --debug (HR_DEBUG=1) is on", async () => {
     const { io, err, out } = capture({
       debug: true,
-      readStdin: () => Promise.reject(new Error("stdin 炸了")),
+      readStdin: () => Promise.reject(new Error("stdin blew up")),
     });
     const code = await run(["patch", "a.html", "hr-c", "--action", "append", "--html-stdin"], io);
 
     expect(code).toBe(70);
-    expect(err.join("")).toContain("stdin 炸了\nError: stdin 炸了\n");
+    expect(err.join("")).toContain("stdin blew up\nError: stdin blew up\n");
     expect(err.join("")).toContain("at ");
     expect(out).toEqual([]);
   });
@@ -288,7 +288,7 @@ describe("run · HR_DEBUG", () => {
 
 describe("run · an Error with no stack", () => {
   it('should print an empty line instead of the string "undefined" when --debug has no stack', async () => {
-    const error = new Error("没有栈");
+    const error = new Error("no stack");
     // Some runtimes/wrappers keep only message: `error.stack` reads as undefined, and `--debug` must not print "undefined" for it.
     Reflect.deleteProperty(error, "stack");
     const { io, err, out } = capture({ debug: true, readStdin: () => Promise.reject(error) });
@@ -296,7 +296,7 @@ describe("run · an Error with no stack", () => {
     expect(await run(["patch", "a.html", "hr-c", "--action", "append", "--html-stdin"], io)).toBe(
       70,
     );
-    expect(err.join("")).toBe("没有栈\n\n");
+    expect(err.join("")).toBe("no stack\n\n");
     // On an io failure in patch, stdout must be empty: this is the patch path's normal failure channel, not a debug-stack check.
     expect(out.join("")).toBe("");
   });
@@ -304,7 +304,7 @@ describe("run · an Error with no stack", () => {
 
 describe("run · non-Error rejection values", () => {
   it("should not try to print a stack when --debug is on but the rejection is not an Error", async () => {
-    const rejection: unknown = "不是 Error 的字符串";
+    const rejection: unknown = "a non-Error string";
     const { io, err } = capture({
       debug: true,
       readStdin: () =>
@@ -317,11 +317,11 @@ describe("run · non-Error rejection values", () => {
     expect(await run(["patch", "a.html", "hr-c", "--action", "append", "--html-stdin"], io)).toBe(
       70,
     );
-    expect(err.join("")).toBe("不是 Error 的字符串\n");
+    expect(err.join("")).toBe("a non-Error string\n");
   });
 
   it("should stringify a non-Error rejection", async () => {
-    const rejection: unknown = Symbol("非 Error");
+    const rejection: unknown = Symbol("non-Error");
     // run.ts's messageOf must stringify non-Error rejection values: Reflect.apply constructs the
     // "rejection is not an Error" scenario without tripping the prefer-promise-reject-errors static rule.
     const { io, err } = capture({
@@ -333,7 +333,7 @@ describe("run · non-Error rejection values", () => {
     expect(await run(["patch", "a.html", "hr-c", "--action", "append", "--html-stdin"], io)).toBe(
       70,
     );
-    expect(err.join("")).toBe("Symbol(非 Error)\n");
+    expect(err.join("")).toBe("Symbol(non-Error)\n");
   });
 });
 

@@ -41,10 +41,10 @@ describe("okResult", () => {
 describe("failureOf", () => {
   it("should keep the HrError code in the body and the stack out of it", () => {
     const stderr = stderrText();
-    const result = failureOf("hr_probe", new HrError("io_failure", "写不进去"));
+    const result = failureOf("hr_probe", new HrError("io_failure", "cannot write"));
 
     expect(result.isError).toBe(true);
-    expect(textOf(result)).toBe("[io_failure] 写不进去");
+    expect(textOf(result)).toBe("[io_failure] cannot write");
     expect(stderr.read()).toContain("hr_probe 失败");
     expect(stderr.read()).toContain("at ");
   });
@@ -53,7 +53,7 @@ describe("failureOf", () => {
     const stderr = stderrText();
     // Diagnostics (`boom`) go to stderr; the body only gets human words: the host routes on the code, the model reads the text — the two never mix.
     expect(textOf(failureOf("hr_probe", new Error("boom")))).toBe("[internal] 服务器内部错误");
-    expect(textOf(failureOf("hr_probe", "裸字符串"))).toBe("[internal] 服务器内部错误");
+    expect(textOf(failureOf("hr_probe", "bare string"))).toBe("[internal] 服务器内部错误");
     expect(stderr.read()).toContain("boom");
   });
 
@@ -77,27 +77,27 @@ describe("log", () => {
     const stderr = stderrText();
     const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
 
-    logLine("就绪");
-    logFailure("hr_probe", "裸字符串");
+    logLine("ready");
+    logFailure("hr_probe", "bare string");
 
-    expect(stderr.read()).toContain("[hreader-mcp] 就绪");
-    expect(stderr.read()).toContain("[hreader-mcp] hr_probe 失败：裸字符串");
+    expect(stderr.read()).toContain("[hreader-mcp] ready");
+    expect(stderr.read()).toContain("[hreader-mcp] hr_probe 失败：bare string");
     expect(stdout).not.toHaveBeenCalled();
   });
 
   it("should fall back to the message when an Error carries no stack", () => {
     const stderr = stderrText();
-    const bare = new Error("没有堆栈");
+    const bare = new Error("no stack");
     // Some runtimes do not provide `stack` (`exactOptionalPropertyTypes` also forbids assigning `undefined` directly).
     Object.defineProperty(bare, "stack", { value: undefined });
 
     logFailure("hr_probe", bare);
 
-    expect(stderr.read()).toContain("[hreader-mcp] hr_probe 失败：没有堆栈");
+    expect(stderr.read()).toContain("[hreader-mcp] hr_probe 失败：no stack");
   });
 
   it("should stringify a non-Error reason", () => {
-    expect(messageOf("裸字符串")).toBe("裸字符串");
+    expect(messageOf("bare string")).toBe("bare string");
     expect(messageOf(new Error("boom"))).toBe("boom");
   });
 

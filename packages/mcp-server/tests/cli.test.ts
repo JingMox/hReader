@@ -120,11 +120,11 @@ describe("runMain", () => {
     const lines = stderrLines();
     const code = await runMain(["--http", "3000"], {
       startStdio: () => Promise.resolve(),
-      startHttp: () => Promise.reject(new Error("端口被占用")),
+      startHttp: () => Promise.reject(new Error("port in use")),
     });
 
     expect(code).toBe(1);
-    expect(lines.join("")).toContain("启动失败：端口被占用");
+    expect(lines.join("")).toContain("启动失败：port in use");
   });
 
   it("should exit 0 and log the port once http is listening", async () => {

@@ -21,14 +21,14 @@ const onChunk = (drive: Drive, chunk: Buffer): void => {
 const onEnd = (drive: Drive): void => {
   const seen = Buffer.concat(drive.chunks).toString("latin1");
   if (drive.until(seen)) drive.settle(true, seen);
-  else drive.settle(false, seen, "连接结束但条件未成立");
+  else drive.settle(false, seen, "connection ended before the condition held");
 };
 
 /** Arm listeners + timeout: this is the only place that "waits", and it fires only if the condition never holds. */
 const drive = (socket: Socket, state: Drive, timeoutMs: number): void => {
   const raw = (): string => Buffer.concat(state.chunks).toString("latin1");
   setTimeout(() => {
-    state.settle(false, raw(), `等待条件超时（${String(timeoutMs)}ms）`);
+    state.settle(false, raw(), `timed out waiting for the condition (${String(timeoutMs)}ms)`);
   }, timeoutMs);
   socket.on("data", (chunk: Buffer) => {
     onChunk(state, chunk);
@@ -37,7 +37,7 @@ const drive = (socket: Socket, state: Drive, timeoutMs: number): void => {
     onEnd(state);
   });
   socket.on("error", (error) => {
-    state.settle(false, raw(), `socket 错误：${error.message}`);
+    state.settle(false, raw(), `socket error: ${error.message}`);
   });
 };
 
@@ -59,7 +59,7 @@ export const rawExchangeUntil = (
       else
         reject(
           new Error(
-            `${reason ?? "未知失败"}；已收到 ${String(seen.length)} 字节：${seen.slice(0, 200)}`,
+            `${reason ?? "unknown failure"}; received ${String(seen.length)} bytes: ${seen.slice(0, 200)}`,
           ),
         );
     };

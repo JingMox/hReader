@@ -95,7 +95,7 @@ describe("withNormalizeAdvice", () => {
   });
 
   it("should pass every other error through untouched", () => {
-    const other = new HrError("not_a_file", "没有这个文件");
+    const other = new HrError("not_a_file", "no such file");
     const plain = new Error("whatever");
 
     expect(withNormalizeAdvice(other, "/ws/a.html")).toBe(other);
