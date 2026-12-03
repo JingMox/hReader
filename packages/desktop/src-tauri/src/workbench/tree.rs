@@ -968,6 +968,203 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// A folder with several HTML files gets the same guarantee as #123's
+    /// single-page folder: every page claims its node before the
+    /// subdirectory scans, so a flood inside a subdirectory truncates the
+    /// listing but cannot evict the documents.
+    #[test]
+    fn two_pages_survive_when_asset_subdir_drains_node_budget() {
+        let dir = temp_ws("page-budget-subdir-multi2");
+        let site = dir.join("big");
+        let flood = site.join("flood");
+        fs::create_dir_all(&flood).expect("flood dir");
+        write(&site.join("a.html"));
+        write(&site.join("b.html"));
+        for i in 0..MAX_TREE_NODES {
+            fs::write(flood.join(format!("res{i:04}.dat")), "x").expect("dat");
+        }
+
+        let tree = scan_workspace_tree(&dir);
+        assert_eq!(tree.len(), 1);
+        let node = &tree[0];
+        assert_eq!(node.kind, TreeEntryKind::Dir);
+        // The flood listing truncates, but both pages must still be emitted.
+        assert_eq!(
+            tree_names(&node.children),
+            vec!["flood", "a.html", "b.html"]
+        );
+        let (a, b) = (&node.children[1], &node.children[2]);
+        assert_eq!(a.path, "big/a.html");
+        assert_eq!(b.path, "big/b.html");
+        assert!(!a.hidden && !b.hidden);
+        assert_eq!(list_html_files(&dir), vec!["big/a.html", "big/b.html"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Same rule with three pages: the flood claims whatever budget the
+    /// pages leave, never the pages themselves.
+    #[test]
+    fn three_pages_survive_when_asset_subdir_drains_node_budget() {
+        let dir = temp_ws("page-budget-subdir-multi3");
+        let site = dir.join("big");
+        let flood = site.join("flood");
+        fs::create_dir_all(&flood).expect("flood dir");
+        write(&site.join("a.html"));
+        write(&site.join("b.html"));
+        write(&site.join("c.html"));
+        for i in 0..MAX_TREE_NODES {
+            fs::write(flood.join(format!("res{i:04}.dat")), "x").expect("dat");
+        }
+
+        let tree = scan_workspace_tree(&dir);
+        assert_eq!(tree.len(), 1);
+        let node = &tree[0];
+        assert_eq!(node.kind, TreeEntryKind::Dir);
+        assert_eq!(
+            tree_names(&node.children),
+            vec!["flood", "a.html", "b.html", "c.html"]
+        );
+        assert_eq!(
+            list_html_files(&dir),
+            vec!["big/a.html", "big/b.html", "big/c.html"]
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Boundary: when the remaining budget exactly covers a folder's pages,
+    /// every page still fits — and nothing else does, not even the flood
+    /// directory's own node.
+    #[test]
+    fn pages_fill_remaining_budget_exactly() {
+        let dir = temp_ws("page-budget-exact");
+        // Root pages consume the budget down to victim's dir node + 3 slots.
+        for i in 0..(MAX_TREE_NODES - 4) {
+            write(&dir.join(format!("r{i:04}.html")));
+        }
+        let victim = dir.join("victim");
+        let flood = victim.join("flood");
+        fs::create_dir_all(&flood).expect("flood dir");
+        write(&victim.join("a.html"));
+        write(&victim.join("b.html"));
+        write(&victim.join("c.html"));
+        for i in 0..100 {
+            fs::write(flood.join(format!("res{i:04}.dat")), "x").expect("dat");
+        }
+
+        let tree = scan_workspace_tree(&dir);
+        let victim_node = tree.iter().find(|n| n.name == "victim").expect("victim");
+        assert_eq!(
+            tree_names(&victim_node.children),
+            vec!["a.html", "b.html", "c.html"]
+        );
+        let files = list_html_files(&dir);
+        assert_eq!(files.len(), MAX_TREE_NODES - 1);
+        for page in ["victim/a.html", "victim/b.html", "victim/c.html"] {
+            assert!(files.contains(&page.to_string()), "{page}");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// One slot short: only the first pages in sort order survive; the scan
+    /// is flagged incomplete, same as a flood-truncated listing today.
+    #[test]
+    fn first_pages_in_sort_order_survive_when_budget_runs_short() {
+        let dir = temp_ws("page-budget-short");
+        // Root pages consume the budget down to victim's dir node + 2 slots.
+        for i in 0..(MAX_TREE_NODES - 3) {
+            write(&dir.join(format!("r{i:04}.html")));
+        }
+        let victim = dir.join("victim");
+        fs::create_dir_all(&victim).expect("victim dir");
+        write(&victim.join("a.html"));
+        write(&victim.join("b.html"));
+        write(&victim.join("c.html"));
+
+        let tree = scan_workspace_tree(&dir);
+        let victim_node = tree.iter().find(|n| n.name == "victim").expect("victim");
+        // The first two pages in sort order keep their nodes; c.html drops.
+        assert_eq!(
+            tree_names(&victim_node.children),
+            vec!["a.html", "b.html"]
+        );
+        let files = list_html_files(&dir);
+        assert_eq!(files.len(), MAX_TREE_NODES - 1);
+        assert!(files.contains(&"victim/a.html".to_string()));
+        assert!(files.contains(&"victim/b.html".to_string()));
+        assert!(!files.contains(&"victim/c.html".to_string()));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Multi-page folders keep their pages at every level of nesting: each
+    /// folder claims its own documents before descending into children.
+    #[test]
+    fn nested_multi_page_dirs_survive_when_subdir_drains_node_budget() {
+        let dir = temp_ws("page-budget-nested-multi");
+        let outer = dir.join("outer");
+        let mid = outer.join("mid");
+        let flood = mid.join("flood");
+        fs::create_dir_all(&flood).expect("flood dir");
+        write(&outer.join("o1.html"));
+        write(&outer.join("o2.html"));
+        write(&mid.join("m1.html"));
+        write(&mid.join("m2.html"));
+        write(&mid.join("m3.html"));
+        for i in 0..MAX_TREE_NODES {
+            fs::write(flood.join(format!("res{i:04}.dat")), "x").expect("dat");
+        }
+
+        let tree = scan_workspace_tree(&dir);
+        assert_eq!(tree.len(), 1);
+        let outer_node = &tree[0];
+        assert_eq!(
+            tree_names(&outer_node.children),
+            vec!["mid", "o1.html", "o2.html"]
+        );
+        let mid_node = &outer_node.children[0];
+        assert_eq!(
+            tree_names(&mid_node.children),
+            vec!["flood", "m1.html", "m2.html", "m3.html"]
+        );
+        assert_eq!(
+            list_html_files(&dir),
+            vec![
+                "outer/mid/m1.html",
+                "outer/mid/m2.html",
+                "outer/mid/m3.html",
+                "outer/o1.html",
+                "outer/o2.html"
+            ]
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A pre-claimed page node is still emitted exactly once: the emitted
+    /// node count equals the spent budget, never double counted.
+    #[test]
+    fn emitted_node_count_matches_spent_budget() {
+        let dir = temp_ws("budget-accounting");
+        let site = dir.join("big");
+        let flood = site.join("flood");
+        fs::create_dir_all(&flood).expect("flood dir");
+        write(&site.join("a.html"));
+        write(&site.join("b.html"));
+        write(&site.join("c.html"));
+        for i in 0..MAX_TREE_NODES {
+            fs::write(flood.join(format!("res{i:04}.dat")), "x").expect("dat");
+        }
+
+        let (tree, stats) = scan_workspace_tree_stats(&dir);
+        fn count_nodes(nodes: &[TreeNode]) -> usize {
+            nodes
+                .iter()
+                .map(|n| 1 + count_nodes(&n.children) + count_nodes(&n.assets))
+                .sum()
+        }
+        assert_eq!(stats.remaining, 0);
+        assert_eq!(count_nodes(&tree), MAX_TREE_NODES);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     /// Symlinks are never followed (watcher parity: `followSymlinks: false`):
     /// a link pointing outside the workspace becomes a hidden leaf, never a
     /// directory the scan descends into.
