@@ -90,6 +90,14 @@ describe("annotate-proto · parseFrameMessage", () => {
     expect(parseFrameMessage({ ...base, g: "3" })).toBeUndefined();
     expect(parseFrameMessage({ ...base, g: 1.5 })).toBeUndefined();
     expect(parseFrameMessage({ ...base, g: -1 })).toBeUndefined();
+    // Zero is a real stamp — pre-first-press emits carry gesture 0.
+    expect(parseFrameMessage({ ...base, g: 0 })).toEqual({
+      kind: "selection",
+      anchor: ANCHOR,
+      selector: undefined,
+      rect: RECT,
+      g: 0,
+    });
     expect(parseFrameMessage({ type: "hr-annotator/selection-cleared", g: 2 })).toEqual({
       kind: "cleared",
       g: 2,
@@ -98,6 +106,10 @@ describe("annotate-proto · parseFrameMessage", () => {
     expect(parseFrameMessage({ type: "hr-annotator/selection-too-long", g: 4 })).toEqual({
       kind: "tooLong",
       g: 4,
+    });
+    expect(parseFrameMessage({ type: "hr-annotator/selection-too-long", g: 0 })).toEqual({
+      kind: "tooLong",
+      g: 0,
     });
   });
 

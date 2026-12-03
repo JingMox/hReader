@@ -522,6 +522,69 @@ describe("annotate widget · popover", () => {
     expect(attrsOf(rig, POP, "hidden").at(-1)).toBe("");
   });
 
+  it("should keep a replay of gesture 0 hidden after a dismissal", async () => {
+    // Gesture 0 is a real stamp: pre-first-press emits carry it. A sentinel one
+    // higher would arm the watermark past the replay's own stamp and let it
+    // reopen the popover the user just closed — before hello and after it.
+    const rig = rigOf();
+    mountAnnotate(rig.deps);
+    await enterActive(rig);
+    rig.send({ ...SELECTION, g: 0 });
+    expect(attrsOf(rig, POP, "hidden").at(-1)).toBe("<removed>");
+    rig.fake.fire(CANCEL, "click", {});
+    expect(attrsOf(rig, POP, "hidden").at(-1)).toBe("");
+    rig.send({ ...SELECTION, g: 0 });
+    expect(attrsOf(rig, POP, "hidden").at(-1)).toBe("");
+    // After hello the sentinels must sit below 0 again, not above it.
+    rig.send({ type: "hr-annotator/hello", version: 1 });
+    rig.send({ ...SELECTION, g: 0 });
+    expect(attrsOf(rig, POP, "hidden").at(-1)).toBe("<removed>");
+    rig.fake.fire(CANCEL, "click", {});
+    rig.send({ ...SELECTION, g: 0 });
+    expect(attrsOf(rig, POP, "hidden").at(-1)).toBe("");
+  });
+
+  it("should reopen on a replay of a stamp seen out of order", async () => {
+    // The watermark drops only the dismissed gesture's own stamp: a g:1 post
+    // arriving after g:2 leaves seen at 2, so the dismissal arms 2 and a replay
+    // of g:1 carries a different stamp — it is not a straggler and must show.
+    const rig = rigOf();
+    await enterWithList(rig);
+    rig.send({ ...SELECTION, g: 2 });
+    rig.send({
+      ...SELECTION,
+      anchor: { ...SELECTION.anchor, exact: "mundo ampliado" },
+      g: 1,
+    });
+    expect(attrsOf(rig, POP, "hidden").at(-1)).toBe("<removed>");
+    rig.fake.fire(CANCEL, "click", {});
+    expect(attrsOf(rig, POP, "hidden").at(-1)).toBe("");
+    rig.send({
+      ...SELECTION,
+      anchor: { ...SELECTION.anchor, exact: "mundo ampliado" },
+      g: 1,
+    });
+    expect(attrsOf(rig, POP, "hidden").at(-1)).toBe("<removed>");
+  });
+
+  it("should open the popover for a selection stamped with gesture 0", async () => {
+    // Gesture 0 is a real stamp — the proto must parse it or the first stamped
+    // emit is dropped entirely.
+    const rig = rigOf();
+    await enterWithList(rig);
+    rig.send({ ...SELECTION, g: 0 });
+    expect(attrsOf(rig, POP, "hidden").at(-1)).toBe("<removed>");
+  });
+
+  it("should show the too-long hint for a stamped post", async () => {
+    // The stamped too-long path parses `g` alongside the type key — a strict
+    // key list that forgets `g` drops the hint silently.
+    const rig = rigOf();
+    await enterWithList(rig);
+    rig.send({ type: "hr-annotator/selection-too-long", g: 2 });
+    expect(attrsOf(rig, HINT, "hidden").at(-1)).toBe("<removed>");
+  });
+
   it("should show the too-long hint and the empty-note hint", async () => {
     const rig = rigOf();
     await enterWithList(rig);

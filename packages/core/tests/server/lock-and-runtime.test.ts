@@ -181,7 +181,8 @@ describe("runtime · active document fails to load", () => {
       await runtime.remember("doc.html");
       writeFileSync(join(workspace, "doc.html"), Buffer.from([0x61, 0xff, 0xfe, 0x62]));
       for (const mount of mounts.mounts) mount.emit("change", "doc.html");
-      await tap.next((event) => event.type === "doc.error");
+      const errorFrame = await tap.next((event) => event.type === "doc.error");
+      expect(errorFrame.payload).toEqual({ path: "doc.html" });
       const types = ring.since(0).events.map((event) => event.type);
       expect(types).toContain("doc.error");
       expect(types).not.toContain("doc.changed");
