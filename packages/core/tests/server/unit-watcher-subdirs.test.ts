@@ -1059,7 +1059,9 @@ describe("createWatcher · ready reconcile edges", () => {
         watcher.add("/tmp/dir", undefined);
         fire();
         await drain();
-        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        // A quiet pass before the mutation: settled inside the async advance,
+        // it attaches and emits nothing on a tree the source already covers.
+        await vi.advanceTimersByTimeAsync(DEBOUNCE_MS * 2);
         expect(added).toEqual([]);
         expect(changes).toEqual([]);
 
@@ -1068,9 +1070,10 @@ describe("createWatcher · ready reconcile edges", () => {
           { name: "fresh", dir: true },
         ];
         tree["/tmp/dir/fresh"] = [{ name: "x.html", dir: false, mtimeMs: 0 }];
-        vi.advanceTimersByTime(SWEEP_MS);
-        await drain();
-        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        // Async advances let the fired pass's awaited walk settle inside the
+        // advance — the next timer is armed only when it finishes.
+        await vi.advanceTimersByTimeAsync(SWEEP_MS);
+        await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
         expect(added).toEqual(["/tmp/dir/fresh"]);
         expect(changes).toEqual([join("/tmp/dir", "fresh", "x.html")]);
       } finally {
@@ -1081,13 +1084,16 @@ describe("createWatcher · ready reconcile edges", () => {
     }
   });
 
-  it("should not replay a name the source delivered after ready when the sweep re-runs", async () => {
+  it("should not replay a leaf already announced while its dir stays missed", async () => {
     vi.useFakeTimers();
     try {
-      const { watch, fires, fire } = readySource();
+      // `watchedDirs` pinned to the root: every attach attempt reads as missed,
+      // so each pass retries the same replay — the ledger holds it to one frame.
+      const { watch, added, fire } = readySource(() => ["/tmp/dir"]);
       const changes: string[] = [];
       const tree: Record<string, readonly { name: string; dir: boolean; mtimeMs?: number }[]> = {
-        "/tmp/dir": [],
+        "/tmp/dir": [{ name: "fresh", dir: true }],
+        "/tmp/dir/fresh": [{ name: "x.html", dir: false, mtimeMs: 0 }],
       };
       const watcher = createWatcher(
         {
@@ -1101,15 +1107,16 @@ describe("createWatcher · ready reconcile edges", () => {
         watcher.add("/tmp/dir", undefined);
         fire();
         await drain();
-        // The write lands and its own event delivers normally after ready: the
-        // ledger must still record it, or the next sweep replays the frame.
-        tree["/tmp/dir"] = [{ name: "late.html", dir: false, mtimeMs: Number.MAX_SAFE_INTEGER }];
-        fires[0]?.("add", "late.html");
-        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
-        vi.advanceTimersByTime(SWEEP_MS);
-        await drain();
-        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
-        expect(changes).toEqual([join("/tmp/dir", "late.html")]);
+        await vi.advanceTimersByTimeAsync(DEBOUNCE_MS * 2);
+        expect(changes).toEqual([join("/tmp/dir", "fresh", "x.html")]);
+        changes.length = 0;
+
+        await vi.advanceTimersByTimeAsync(SWEEP_MS * 2);
+        await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+        // The dir stayed missed so passes kept attaching — but the announced
+        // leaf never repeated.
+        expect(added.length).toBeGreaterThan(1);
+        expect(changes).toEqual([]);
       } finally {
         watcher.close();
       }
@@ -1118,7 +1125,7 @@ describe("createWatcher · ready reconcile edges", () => {
     }
   });
 
-  it("should still sweep-report a fresh leaf whose earlier unlink was delivered", async () => {
+  it("should still sweep-report a leaf whose earlier unlink was delivered", async () => {
     vi.useFakeTimers();
     try {
       const { watch, fires, fire } = readySource();
@@ -1138,17 +1145,17 @@ describe("createWatcher · ready reconcile edges", () => {
         watcher.add("/tmp/dir", undefined);
         fire();
         await drain();
-        // A delivered unlink only records absence: a recreate whose own add is
-        // dropped must still surface through the sweep, so "unlink" cannot
-        // count toward the delivered-names ledger.
-        fires[0]?.("unlink", "back.html");
-        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
-        tree["/tmp/dir"] = [{ name: "back.html", dir: false, mtimeMs: Number.MAX_SAFE_INTEGER }];
+        // A delivered unlink only records absence: the leaf's recreate inside a
+        // directory the source never attached must still surface through the
+        // sweep's replay, so "unlink" cannot count toward the ledger.
+        fires[0]?.("unlink", "fresh/back.html");
+        await vi.advanceTimersByTimeAsync(DEBOUNCE_MS * 2);
+        tree["/tmp/dir"] = [{ name: "fresh", dir: true }];
+        tree["/tmp/dir/fresh"] = [{ name: "back.html", dir: false, mtimeMs: 0 }];
         changes.length = 0;
-        vi.advanceTimersByTime(SWEEP_MS);
-        await drain();
-        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
-        expect(changes).toEqual([join("/tmp/dir", "back.html")]);
+        await vi.advanceTimersByTimeAsync(SWEEP_MS);
+        await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+        expect(changes).toEqual([join("/tmp/dir", "fresh", "back.html")]);
       } finally {
         watcher.close();
       }
@@ -1204,10 +1211,7 @@ describe("createWatcher · ready reconcile edges", () => {
     vi.useFakeTimers();
     try {
       const { watch, added, fire } = readySource();
-      const fs = fakeFs({
-        "/tmp/dir/a.html": "x",
-        "/tmp/dir/sub/x.html": "y",
-      });
+      const fs = fakeFs({ "/tmp/dir/a.html": "x" });
       const changes: string[] = [];
       const watcher = createWatcher(
         {
@@ -1221,14 +1225,16 @@ describe("createWatcher · ready reconcile edges", () => {
         watcher.add("/tmp/dir", undefined);
         fire();
         await drain();
-        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        await vi.advanceTimersByTimeAsync(DEBOUNCE_MS * 2);
         added.length = 0;
         changes.length = 0;
         fs.state.log.length = 0;
 
-        vi.advanceTimersByTime(SWEEP_MS);
-        await drain();
-        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        // `sub` appears only now — the post-ready drop the sweep exists for.
+        fs.state.dirs.add("/tmp/dir/sub");
+        fs.state.files.set("/tmp/dir/sub/x.html", new TextEncoder().encode("y"));
+        await vi.advanceTimersByTimeAsync(SWEEP_MS);
+        await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
         // The safety-net pass is directory-level: one readdir-with-kinds per
         // directory, never a per-leaf lstat. `sub` was missed by the source —
         // the pass attaches it and replays its leaf.
@@ -1248,10 +1254,7 @@ describe("createWatcher · ready reconcile edges", () => {
     vi.useFakeTimers();
     try {
       const { watch, added, fire } = readySource();
-      const seeded = fakeFs({
-        "/tmp/dir/a.html": "x",
-        "/tmp/dir/sub/x.html": "y",
-      });
+      const seeded = fakeFs({ "/tmp/dir/a.html": "x" });
       // A port without `readdirEntries` must still reconcile — same walk,
       // entry kinds asked one stat at a time.
       let lstatCalls = 0;
@@ -1276,12 +1279,16 @@ describe("createWatcher · ready reconcile edges", () => {
         watcher.add("/tmp/dir", undefined);
         fire();
         await drain();
+        await vi.advanceTimersByTimeAsync(DEBOUNCE_MS * 2);
         added.length = 0;
         changes.length = 0;
+        lstatCalls = 0;
 
-        vi.advanceTimersByTime(SWEEP_MS);
-        await drain();
-        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        // `sub` appears only now — the post-ready drop the sweep exists for.
+        seeded.state.dirs.add("/tmp/dir/sub");
+        seeded.state.files.set("/tmp/dir/sub/x.html", new TextEncoder().encode("y"));
+        await vi.advanceTimersByTimeAsync(SWEEP_MS);
+        await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
         // No dirent channel: the same pass runs on name + lstat — slower, same verdict.
         expect(lstatCalls).toBeGreaterThan(0);
         expect(added).toEqual(["/tmp/dir/sub"]);
@@ -1319,14 +1326,12 @@ describe("createWatcher · ready reconcile edges", () => {
         dirs.add("/tmp/dir/known");
         fire();
         await drain();
-        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        await vi.advanceTimersByTimeAsync(DEBOUNCE_MS * 2);
         expect(added).toEqual([]);
         expect(changes).toEqual([]);
 
         tree["/tmp/dir/known"] = [{ name: "n.html", dir: false, mtimeMs: Number.MAX_SAFE_INTEGER }];
-        vi.advanceTimersByTime(SWEEP_MS * 10);
-        await drain();
-        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        await vi.advanceTimersByTimeAsync(SWEEP_MS * 2);
         expect(added).toEqual([]);
         expect(changes).toEqual([]);
       } finally {
@@ -1337,14 +1342,14 @@ describe("createWatcher · ready reconcile edges", () => {
     }
   });
 
-  it("should emit a missed dir's leaves only where the sweep just attached it", async () => {
+  it("should attach missed dirs top-most-first while replaying their leaves once", async () => {
     vi.useFakeTimers();
     try {
       const { watch, added, fire } = readySource();
       const changes: string[] = [];
       // `c` is the top-most miss: `d` nests inside it, so one pass attaches
-      // `c` only and replays `c`'s own leaves — `d`'s leaf emits only once
-      // its own attach lands on the next pass.
+      // `c` only — `d` waits for the next — while the replay already announces
+      // the leaves it found inside every missed dir, exactly once.
       const tree: Record<string, readonly { name: string; dir: boolean; mtimeMs?: number }[]> = {
         "/tmp/dir": [{ name: "seed.html", dir: false, mtimeMs: 0 }],
       };
@@ -1360,7 +1365,7 @@ describe("createWatcher · ready reconcile edges", () => {
         watcher.add("/tmp/dir", undefined);
         fire();
         await drain();
-        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        await vi.advanceTimersByTimeAsync(DEBOUNCE_MS * 2);
         expect(changes).toEqual([]);
 
         tree["/tmp/dir"] = [
@@ -1372,16 +1377,19 @@ describe("createWatcher · ready reconcile edges", () => {
           { name: "d", dir: true },
         ];
         tree["/tmp/dir/c/d"] = [{ name: "y.html", dir: false, mtimeMs: 0 }];
-        vi.advanceTimersByTime(SWEEP_MS);
-        await drain();
-        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        // One settled pass per advance: `c` attaches top-most-first, `d` only
+        // once `c` is watched — while the first pass already replays the leaves
+        // it found inside every missed dir (`y.html` announces once, early).
+        await vi.advanceTimersByTimeAsync(SWEEP_MS);
         expect(added).toEqual(["/tmp/dir/c"]);
-        expect(changes).toEqual([join("/tmp/dir", "c", "x.html")]);
-
-        vi.advanceTimersByTime(SWEEP_MS);
-        await drain();
-        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        expect(changes).toEqual([]);
+        await vi.advanceTimersByTimeAsync(SWEEP_MS);
         expect(added).toEqual(["/tmp/dir/c", "/tmp/dir/c/d"]);
+        expect(changes).toEqual([
+          join("/tmp/dir", "c", "x.html"),
+          join("/tmp/dir", "c", "d", "y.html"),
+        ]);
+        await vi.advanceTimersByTimeAsync(SWEEP_MS);
         expect(changes).toEqual([
           join("/tmp/dir", "c", "x.html"),
           join("/tmp/dir", "c", "d", "y.html"),
@@ -1414,20 +1422,18 @@ describe("createWatcher · ready reconcile edges", () => {
         watcher.add("/tmp/dir", undefined);
         fire();
         await drain();
-        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
 
         tree["/tmp/dir"] = [
           { name: "seed.html", dir: false, mtimeMs: 0 },
           { name: "fresh", dir: true },
         ];
         tree["/tmp/dir/fresh"] = [{ name: "x.html", dir: false, mtimeMs: 0 }];
-        vi.advanceTimersByTime(SWEEP_MS - 1);
-        await drain();
+        // The chain arms at the ready pass's settle: one ms short, nothing; on it, a pass.
+        await vi.advanceTimersByTimeAsync(SWEEP_MS - 1);
         expect(added).toEqual([]);
-        vi.advanceTimersByTime(1);
-        await drain();
-        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        await vi.advanceTimersByTimeAsync(1);
         expect(added).toEqual(["/tmp/dir/fresh"]);
+        await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
         expect(changes).toEqual([join("/tmp/dir", "fresh", "x.html")]);
       } finally {
         watcher.close();
@@ -1456,7 +1462,6 @@ describe("createWatcher · ready reconcile edges", () => {
         watcher.add("/tmp/dir", undefined);
         fire();
         await drain();
-        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
 
         tree["/tmp/dir"] = [
           { name: "seed.html", dir: false, mtimeMs: 0 },
@@ -1464,13 +1469,11 @@ describe("createWatcher · ready reconcile edges", () => {
         ];
         tree["/tmp/dir/fresh"] = [{ name: "x.html", dir: false, mtimeMs: 0 }];
         // A safety net, not a poll: no pass fires before the default interval.
-        vi.advanceTimersByTime(29_999);
-        await drain();
+        await vi.advanceTimersByTimeAsync(29_999);
         expect(added).toEqual([]);
-        vi.advanceTimersByTime(1);
-        await drain();
-        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        await vi.advanceTimersByTimeAsync(2);
         expect(added).toEqual(["/tmp/dir/fresh"]);
+        await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
         expect(changes).toEqual([join("/tmp/dir", "fresh", "x.html")]);
       } finally {
         watcher.close();

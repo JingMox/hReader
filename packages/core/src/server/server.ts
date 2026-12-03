@@ -248,6 +248,7 @@ const assemble = (options: ServerOptions, deps: ServerDeps): Assembled => {
       patch: deps.patch,
       style: deps.style,
       ...(deps.watch === undefined ? {} : { watch: deps.watch }),
+      ...(deps.watchSweepMs === undefined ? {} : { watchSweepMs: deps.watchSweepMs }),
     },
     hub,
   );

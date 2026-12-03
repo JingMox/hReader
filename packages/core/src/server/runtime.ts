@@ -179,6 +179,7 @@ const watchOf = (
       onFileChange,
       fs: deps.patch.fs,
       ...(diagnose === undefined ? {} : { diagnose }),
+      ...(deps.watchSweepMs === undefined ? {} : { reconcileSweepMs: deps.watchSweepMs }),
     },
     deps.watch,
   );

@@ -67,6 +67,7 @@ const nodeFileSystem: FileSystem = {
   },
   lstat: async (path) => lstat(path),
   readdir: async (path) => readdir(path),
+  readdirEntries: async (path) => readdir(path, { withFileTypes: true }),
   realpath: async (path) => realpath(path),
   open: openExclusive,
   close: closeExclusive,
