@@ -21,12 +21,14 @@ const bytesOf = (ctx: HandlerContext, target: ResolvedTarget): Promise<Uint8Arra
 /**
  * Anchor resolution's "document side": failure is a value, not an exception — judged **by the annotation's own block**.
  *
- * Text domain: this view matches `anchor.exact` against the model's `node.text`
- * — whitespace-normalized (`\s+` collapsed to one space) at derive time — while
- * the sidecar relocator (`docRelocatorOf`) matches the raw concatenated body
- * text. The same anchor can therefore be lost here and relocatable there (or
- * the reverse) whenever the recorded spacing differs from the source's. The
- * divergence is documented, not unified.
+ * Text domain (D93): both annotation views share one whitespace-insensitive
+ * matching rule — `anchor.exact`/`prefix`/`suffix` and the haystack compare in
+ * the collapsed domain where every run of the model's `\s` counts as a single
+ * space (`matchAnchorInCollapsed` via `resolveAnchor` here, via `docRelocatorOf`
+ * in the sidecar view). The model's `node.text` is already collapsed+trimmed,
+ * so running the same matcher over it is literally the same operation. What
+ * stays different is scope: this view still judges only the annotation's own
+ * block — an `exact` found elsewhere in the body reads lost here by design.
  */
 const lostOf = (model: DocumentModel, annotations: readonly Annotation[]): readonly string[] => {
   const nodes = flattenOf(model);

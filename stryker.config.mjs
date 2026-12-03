@@ -62,6 +62,7 @@ const config = {
     "packages/core/src/server/thumb.ts",
     "packages/core/src/annotations/anchor.ts",
     "packages/core/src/annotations/body-text.ts",
+    "packages/core/src/annotations/collapsed-text.ts",
     // search: tokenizer/CJK fuzzy gate, incremental index, snippet offsets, query bounds, HTTP reply
     "packages/core/src/search/tokenize.ts",
     "packages/core/src/search/extract.ts",

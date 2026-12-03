@@ -340,12 +340,11 @@ describe("docRelocatorOf · nodeId relocation by document class", () => {
     expect(relocate(note())).toEqual({ ok: false, reason: "orphaned", via: "none" });
   });
 
-  it("should match anchors against the raw body text, not normalized model text", () => {
-    // The two annotation views read different text domains: the old lost view
-    // (lostOf → resolveAnchor, server/annotation-replies.ts) matches against the
-    // model's node.text — whitespace-normalized at derive time — while this
-    // relocator matches the raw concatenated body text. A normalized-space
-    // anchor therefore misses the raw run verbatim.
+  it("should relocate every whitespace spelling of a quote to the same raw span (D93)", () => {
+    // Both annotation views now share one rule — a run of the model's whitespace
+    // set counts as a single space in the anchor AND the haystack — so the
+    // raw-spaced and the normalized spelling of the same quote both relocate,
+    // and the returned offsets keep indexing the raw body text.
     const relocate = docRelocatorOf(
       '<html><body><article data-hr-id="hr-a"><p data-hr-id="hr-b">甲  乙</p></article></body></html>',
     );
@@ -358,7 +357,12 @@ describe("docRelocatorOf · nodeId relocation by document class", () => {
       relocate(
         note({ nodeId: "hr-b", anchor: { exact: "甲 乙", prefix: "", suffix: "", start: 0 } }),
       ),
-    ).toEqual({ ok: false, reason: "anchor_lost", via: "body" });
+    ).toEqual({ ok: true, start: 0, end: 4, via: "node" });
+    expect(
+      relocate(
+        note({ nodeId: "hr-b", anchor: { exact: "甲\t\n乙", prefix: "", suffix: "", start: 0 } }),
+      ),
+    ).toEqual({ ok: true, start: 0, end: 4, via: "node" });
   });
 });
 

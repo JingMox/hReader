@@ -91,12 +91,12 @@ describe("GET annotations · lost computation", () => {
     });
   });
 
-  it("should judge lost against normalized model text — a raw-whitespace anchor reads lost", async () => {
-    // The old view reads the model's node.text — `\s+` collapsed to one space at
-    // derive time — while the sidecar relocator (docRelocatorOf) matches the raw
-    // body text verbatim. Same bytes, different domains: an `exact` carrying the
-    // source's two spaces misses the normalized text and is reported lost; the
-    // normalized spelling is not. Deliberate divergence, pinned as-is.
+  it("should judge lost with the same whitespace-insensitive rule the relocator uses (D93)", async () => {
+    // One matching rule across both views: a run of the model's whitespace set
+    // counts as a single space in the anchor AND the haystack. The raw-spaced
+    // and the normalized spelling of the same quote now both read found — in
+    // `lost` here and in the relocator's `relocation` there. What stays
+    // different is scope: the lost view still judges the annotation's own block.
     const spaced = [
       "<!doctype html>",
       "<html><body>",
@@ -115,8 +115,6 @@ describe("GET annotations · lost computation", () => {
           anchor: { exact: "甲 乙", prefix: "", suffix: "", start: 0 },
         });
         expect(normalized.status).toBe(201);
-        const rawId = fieldOf(jsonBodyOf(raw), "id");
-        const normalizedId = fieldOf(jsonBodyOf(normalized), "id");
 
         const body = jsonBodyOf(
           await httpCall(ctx.port, {
@@ -124,10 +122,30 @@ describe("GET annotations · lost computation", () => {
             headers: { Cookie: cookieOf(ctx.token) },
           }),
         );
+        const lost = fieldOf(body, "lost");
 
-        expect(fieldOf(body, "lost")).toEqual([rawId]);
+        // Both spellings resolve under the shared rule — nothing reads lost.
+        expect(lost).toEqual([]);
         expect(fieldOf(body, "annotations")).toHaveLength(2);
-        expect(normalizedId).not.toBe("");
+
+        // The relocator's wire view over the same bytes reports the matching
+        // relocation: `lost` holds an id exactly when its `relocation.ok` is false.
+        const listed = jsonBodyOf(
+          await httpCall(ctx.port, {
+            path: `/api/doc/${ctx.docId}/sidecar`,
+            headers: { Cookie: cookieOf(ctx.token) },
+          }),
+        );
+        const entries = fieldOf(listed, "annotations");
+        const lostIds = Array.isArray(lost) ? lost : [];
+        for (const entry of Array.isArray(entries) ? entries : []) {
+          const relocation = fieldOf(entry, "relocation");
+          expect(fieldOf(relocation, "ok")).toBe(!lostIds.includes(fieldOf(entry, "id")));
+          // Offsets index the raw body text: the parser folds "\r\n" to "\n",
+          // so the two-space block sits at [1,5).
+          expect(relocation).toMatchObject({ ok: true, start: 1, end: 5 });
+        }
+        expect(entries).toHaveLength(2);
       },
       (workspace) => {
         writeFileSync(join(workspace, "doc.html"), spaced, "utf8");
