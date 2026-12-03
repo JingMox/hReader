@@ -45,6 +45,7 @@ interface RuntimeDeps {
   readonly patch: PatchDeps;
   readonly style: StyleDeps;
   readonly watch?: WatchFn;
+  readonly watchSweepMs?: number;
 }
 
 export interface Runtime {
@@ -178,6 +179,7 @@ const watchOf = (
       onFileChange,
       fs: deps.patch.fs,
       ...(diagnose === undefined ? {} : { diagnose }),
+      ...(deps.watchSweepMs === undefined ? {} : { reconcileSweepMs: deps.watchSweepMs }),
     },
     deps.watch,
   );

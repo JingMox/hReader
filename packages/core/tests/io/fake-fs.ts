@@ -15,6 +15,7 @@ export type FsMethod =
   | "rmdir"
   | "lstat"
   | "readdir"
+  | "readdirEntries"
   | "realpath"
   | "open"
   | "handleWrite";
@@ -207,6 +208,18 @@ const readMethodsOf = (
   readdir: (dir) => {
     guard(state, "readdir", dir);
     return Promise.resolve(dirEntriesOf(state, dir));
+  },
+  readdirEntries: (dir) => {
+    guard(state, "readdirEntries", dir);
+    const resolved = resolveLinks(state, dir);
+    const names = dirEntriesOf(state, dir);
+    return Promise.resolve(
+      names.map((name) => {
+        const path = `${resolved}/${name}`;
+        // Dirent reports the entry's own type: a link to a directory is not a directory.
+        return { name, isDirectory: () => state.dirs.has(path) };
+      }),
+    );
   },
   realpath: (path) => {
     guard(state, "realpath", path);

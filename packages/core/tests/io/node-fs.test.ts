@@ -35,6 +35,7 @@ describe("nodePatchDeps · default deps", () => {
       "open",
       "readFile",
       "readdir",
+      "readdirEntries",
       "realpath",
       "rename",
       "rmdir",

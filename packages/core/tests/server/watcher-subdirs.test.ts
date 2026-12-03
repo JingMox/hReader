@@ -37,6 +37,14 @@ const settle = async (ms: number): Promise<void> =>
   });
 
 /**
+ * Post-ready sweep cadence for this file's tests. fs.watch can drop the parent-dir
+ * event for a post-ready mkdir under load; the product's 30 s safety-net default
+ * can't land inside the frame budget, so dir-creating tests inject a short cadence —
+ * the dropped addDir then heals through the real sweep pass, not by waiting.
+ */
+const SWEEP_MS = 50;
+
+/**
  * Wraps the real chokidar source so a test can wait for the observable "initial
  * scan finished" edge instead of racing `ready` into LIBRARY_WAIT_MS. `readyOf`
  * resolves when the recursive mount's own ready fires — the product's reconcile
@@ -192,7 +200,7 @@ describe("watcher · subdirectory writes broadcast library.changed", () => {
         expect(frame.data).toContain('"path":"sub/fresh/x.html"');
       },
       subSeed,
-      { watch: source.watch },
+      { watch: source.watch, watchSweepMs: SWEEP_MS },
     );
   });
 
@@ -215,7 +223,7 @@ describe("watcher · subdirectory writes broadcast library.changed", () => {
         sse.close();
       },
       undefined,
-      { watch: source.watch },
+      { watch: source.watch, watchSweepMs: SWEEP_MS },
     );
   });
 
@@ -378,7 +386,7 @@ describe("watcher · internals and temp names stay silent", () => {
         expect(leaked).toEqual([]);
       },
       subSeed,
-      { watch: source.watch },
+      { watch: source.watch, watchSweepMs: SWEEP_MS },
     );
   });
 });

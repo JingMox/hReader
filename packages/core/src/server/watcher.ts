@@ -21,6 +21,18 @@ const RECONCILE_MAX_ENTRIES = 50_000;
  *  (sha dedup is downstream); stops on the first real event or on ready. Ready can take tens of seconds
  *  under a saturated CPU — waiting only for reconcile-at-ready stretches the blind window across the whole mount. */
 export const RECONCILE_MS = 250;
+/** Post-ready sweep cadence for whole-directory mounts: the same silent fs.watch loss the ready
+ *  reconcile covers at mount time can drop a directory event at any later moment too, and a missed
+ *  `addDir` leaves the folder unwatched forever — so a directory-level reconcile re-runs on this
+ *  cadence. A safety net, not a poll: passes never overlap and never stat leaves. */
+const RECONCILE_SWEEP_MS = 30_000;
+
+/** Fresh-stamp slack under the mount-start instant: `Date.now` is wall-clock ms, but some
+ *  filesystems store mtimes at a far coarser quantum — FAT-era 2 s, HFS+ 1 s, fuse/overlay
+ *  rounding — so a write landing inside the blind window can stamp a tick BEFORE the mount
+ *  start, and a bare `>=` drops it forever. The slack only widens which leaves the ready
+ *  pass re-emits; a leaf stamped on the wrong side costs one re-read that sha dedupe drops. */
+const FRESH_STAMP_SLACK_MS = 2_000;
 
 export interface Watcher {
   /** `file` undefined watches the whole directory (the library dir); otherwise only that file name matters. */
@@ -31,6 +43,10 @@ export interface Watcher {
 /** One directory-listing entry for the ready-reconcile walk — Dirent-shaped. */
 interface WalkEntry {
   readonly name: string;
+  /** lstat mtime (ms) when the listing source knows it — the fresh-leaf stamp the
+   *  file-level reconcile compares against the mount's start. Absent on injected
+   *  listings that cannot stat: absent means "cannot prove it landed in the window". */
+  readonly mtimeMs?: number;
   readonly isDirectory: () => boolean;
 }
 
@@ -45,10 +61,35 @@ const listDirOf =
     return Promise.all(
       names.map(async (name) => {
         const stat = await fs.lstat(join(dir, name));
-        return { name, isDirectory: () => isDirStat(stat) };
+        return { name, mtimeMs: stat.mtimeMs, isDirectory: () => isDirStat(stat) };
       }),
     );
   };
+
+/** Kinds-only directory listing for the sweep pass: one `readdir` with entry kinds per directory
+ *  when the fs port can list them — no per-leaf stat. A port without a kinds channel falls back
+ *  to the same name + lstat walk the ready pass uses (the leaf mtime is read but ignored). */
+const sweepListDirOf = (fs: FileSystem) => {
+  const fallback = listDirOf(fs);
+  return async (dir: string): Promise<readonly WalkEntry[]> =>
+    (await fs.readdirEntries?.(dir)) ?? fallback(dir);
+};
+
+interface MountListings {
+  /** Ready-pass listing — leaf mtimes power the blind-window stamp verdict. */
+  readonly stamped: (dir: string) => Promise<readonly WalkEntry[]>;
+  /** Sweep-pass listing — directory kinds only, never a leaf stamp. */
+  readonly kinds: (dir: string) => Promise<readonly WalkEntry[]>;
+}
+
+/** Both reconcile listings from one provenance: an injected `listDir` serves both passes;
+ *  the fs port gives the ready pass name + lstat and the sweep pass readdir-with-kinds.
+ *  Neither source → the mount cannot reconcile at all. */
+const listingsOf = (input: WatcherInput): MountListings | undefined => {
+  if (input.listDir !== undefined) return { stamped: input.listDir, kinds: input.listDir };
+  if (input.fs === undefined) return undefined;
+  return { stamped: listDirOf(input.fs), kinds: sweepListDirOf(input.fs) };
+};
 
 interface WatcherInput {
   /** `probe` = blind-window reconcile heartbeat (not a real event): downstream only content-compares active documents — inactive paths mustn't publish on it. */
@@ -59,6 +100,11 @@ interface WatcherInput {
   readonly listDir?: (dir: string) => Promise<readonly WalkEntry[]>;
   /** Entry budget for one ready-reconcile walk — tests inject a small number so the truncation path is covered without walking 50k entries. */
   readonly reconcileMaxEntries?: number;
+  /** Post-ready sweep cadence (ms) — the directory-level safety-net reconcile; tests inject a
+   *  small number so a pass lands inside a frame budget without touching the product default. */
+  readonly reconcileSweepMs?: number;
+  /** Clock for the mount-start stamp the ready reconcile compares leaf mtimes against — tests inject a fixed instant; defaults to Date.now. */
+  readonly now?: () => number;
   /** Server diagnostics outlet — the same channel bind/daemon diagnostics use. */
   readonly diagnose?: (message: string) => void;
 }
@@ -267,7 +313,14 @@ const schedulerOf = (input: WatcherInput): Scheduler => {
  * applies the same ignore rules the source mount uses, attaches the top-most directories the source
  * never attached (a nested miss rides its missed ancestor's `add`, which re-scans the subtree), and
  * emits `add` through the normal event path for each leaf inside a missed dir so writes that already
- * landed are published once. Bounded by RECONCILE_MAX_ENTRIES, idempotent, never periodic.
+ * landed are published once. The same window exists at file level inside attached directories: a
+ * leaf written between its directory's scan and the watch arming is recorded as pre-existing — every
+ * leaf stamped at/after `startedAt` is emitted once too, and the runtime's revision/sha dedupe drops
+ * anything that did not really change. `seen` names what the source already delivered: no second
+ * frame. Bounded by RECONCILE_MAX_ENTRIES, idempotent. The post-ready sweep re-runs the same walk
+ * with no `startedAt` cutoff — a directory-level pass that attaches missed dirs and replays their
+ * leaves only: a dropped `addDir` can leave a folder unwatched at any point in the mount's life,
+ * not just at ready.
  */
 const reconcileMount = async (
   dir: string,
@@ -276,6 +329,8 @@ const reconcileMount = async (
   listDir: (dir: string) => Promise<readonly WalkEntry[]>,
   isLive: () => boolean,
   maxEntries: number,
+  startedAt: number | undefined,
+  seen: ReadonlySet<string>,
   diagnose: ((message: string) => void) | undefined,
 ): Promise<void> => {
   try {
@@ -285,6 +340,9 @@ const reconcileMount = async (
     if (!watched.has(dir)) return;
     const missedDirs = new Set<string>();
     const contents = new Map<string, string[]>();
+    // Window-stamped leaves anywhere in the tree: attached parents emit nothing
+    // without them, and a missed parent's replay already covers its own.
+    const fresh: string[] = [];
     const queue: string[] = [dir];
     let visited = 0;
     let truncatedAt: string | undefined;
@@ -311,7 +369,15 @@ const reconcileMount = async (
         // A symlinked dir lists isDirectory() false — it is a leaf, never descended.
         if (ignoredPath(dir, abs, isDir)) continue;
         if (isDir) queue.push(abs);
-        else files.push(abs);
+        else {
+          files.push(abs);
+          if (
+            startedAt !== undefined &&
+            entry.mtimeMs !== undefined &&
+            entry.mtimeMs >= startedAt - FRESH_STAMP_SLACK_MS
+          )
+            fresh.push(abs);
+        }
       }
       contents.set(current, files);
       if (visited > maxEntries) break;
@@ -334,8 +400,16 @@ const reconcileMount = async (
     }
     for (const missed of missedDirs) {
       for (const file of contents.get(missed) ?? []) {
-        emit("add", relative(dir, file));
+        const name = relative(dir, file);
+        if (!seen.has(name)) emit("add", name);
       }
+    }
+    for (const file of fresh) {
+      // A missed parent's replay already emitted it — the fresh pass covers only
+      // leaves whose own directory stayed attached.
+      if (missedDirs.has(dirname(file))) continue;
+      const name = relative(dir, file);
+      if (!seen.has(name)) emit("add", name);
     }
   } catch {
     // Best-effort: any failure leaves the mount exactly as it was before ready.
@@ -365,6 +439,19 @@ export const createWatcher = (input: WatcherInput, watchFn: WatchFn = chokidarWa
           poll = undefined;
         }
       };
+      let sweep: ReturnType<typeof setTimeout> | undefined;
+      const stopSweep = (): void => {
+        if (sweep !== undefined) {
+          clearTimeout(sweep);
+          sweep = undefined;
+        }
+      };
+      // Delivery ledger: names the source has reported so the reconcile sweeps
+      // never replay them — for an inactive path the runtime publishes
+      // library.changed unconditionally, so a re-emit would surface as a duplicate
+      // frame. "unlink" records absence, not content: it must not shield a later
+      // recreate whose own add was dropped. File mounts don't reconcile: no ledger.
+      const seen = new Set<string>();
       const onEvent = (event: string, name: string | undefined): void => {
         if (!FILE_EVENTS.has(event)) return;
         // An empty name is a referent-less event like "the root dir itself": join(dir,"") would report the root as a file — swallow it.
@@ -372,10 +459,20 @@ export const createWatcher = (input: WatcherInput, watchFn: WatchFn = chokidarWa
         if (file !== undefined && name !== file) return;
         // A real event for the watched file arriving = the blind window has ended — the reconcile heartbeat stops (debounce still queues).
         stopPoll();
+        if (file === undefined && event !== "unlink") seen.add(name);
         scheduler.schedule(join(dir, name));
       };
+      // Stamped BEFORE the source attaches: any leaf whose mtime is at/after this
+      // instant landed inside the mount blind window and may have been swallowed.
+      const startedAt = input.now?.() ?? Date.now();
       const handle = watchFn(dir, onEvent, { recursive: file === undefined });
-      watchers.set(key, { handle, stop: stopPoll });
+      watchers.set(key, {
+        handle,
+        stop: () => {
+          stopPoll();
+          stopSweep();
+        },
+      });
       // Mount blind window: writes landing between watch() and source-ready are invisible to the source (the initial scan counts them as existing state).
       // Reconcile watched files on a fixed heartbeat (sha dedup downstream, same bytes → no event): the convergence period shrinks from
       // "wait for ready" to one heartbeat interval; stops when either a real event or ready arrives first.
@@ -396,24 +493,46 @@ export const createWatcher = (input: WatcherInput, watchFn: WatchFn = chokidarWa
       // directories the initial scan missed — attaching them and publishing their library leaves —
       // so a dropped addDir batch cannot leave a folder unwatched forever.
       const reconcile = handle.reconcile;
-      const listDir = input.listDir ?? (input.fs === undefined ? undefined : listDirOf(input.fs));
+      const listings = listingsOf(input);
       if (
         file === undefined &&
         handle.ready !== undefined &&
         reconcile !== undefined &&
-        listDir !== undefined
+        listings !== undefined
       ) {
+        const sweepMs = input.reconcileSweepMs ?? RECONCILE_SWEEP_MS;
         handle.ready(() => {
           if (closed || !watchers.has(key)) return;
-          void reconcileMount(
-            dir,
-            reconcile,
-            onEvent,
-            listDir,
-            () => watchers.has(key),
-            input.reconcileMaxEntries ?? RECONCILE_MAX_ENTRIES,
-            input.diagnose,
-          );
+          // fs.watch can drop a directory event under load at any moment, and a
+          // missed addDir leaves the folder unwatched forever — so after the
+          // ready pass (full leaf-mtime scan), the walk keeps re-running as a
+          // directory-level safety net on a slow cadence. Each pass arms the next
+          // only after settling, so a slow walk never piles up overlapping sweeps.
+          // `seen` keeps growing past ready so delivered names are never replayed;
+          // the timer is unref'd — it never keeps the event loop alive on its own.
+          const pass = (
+            listing: (dir: string) => Promise<readonly WalkEntry[]>,
+            stampCutoff: number | undefined,
+          ): void => {
+            void reconcileMount(
+              dir,
+              reconcile,
+              onEvent,
+              listing,
+              () => watchers.has(key),
+              input.reconcileMaxEntries ?? RECONCILE_MAX_ENTRIES,
+              stampCutoff,
+              seen,
+              input.diagnose,
+            ).finally(() => {
+              if (closed || !watchers.has(key)) return;
+              sweep = setTimeout(() => {
+                pass(listings.kinds, undefined);
+              }, sweepMs);
+              sweep.unref();
+            });
+          };
+          pass(listings.stamped, startedAt);
         });
       }
     },
