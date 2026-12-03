@@ -17,6 +17,7 @@ import { join, win32 } from "node:path";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 import { nodePatchDeps } from "../../src/io/node-fs";
+import type { FileSystem } from "../../src/io/ports";
 import type { SseEvent } from "../../src/server/contracts";
 import { createEventRing } from "../../src/server/event-ring";
 import { createHub } from "../../src/server/hub";
@@ -753,6 +754,10 @@ describe("createWatcher · ready reconcile edges", () => {
     for (let index = 0; index < 20; index += 1) await Promise.resolve();
   };
 
+  /** Test cadence for the post-ready sweep: exercises the injected option, so the
+   *  tests never depend on the product's 30 s safety-net default. */
+  const SWEEP_MS = 100;
+
   it("should attach a missed directory and replay its leaves, but never re-announce a watched dir's contents", async () => {
     vi.useFakeTimers();
     try {
@@ -1046,6 +1051,7 @@ describe("createWatcher · ready reconcile edges", () => {
         {
           onFileChange: (path) => changes.push(path),
           listDir: entriesOf(tree),
+          reconcileSweepMs: SWEEP_MS,
         },
         watch,
       );
@@ -1062,7 +1068,7 @@ describe("createWatcher · ready reconcile edges", () => {
           { name: "fresh", dir: true },
         ];
         tree["/tmp/dir/fresh"] = [{ name: "x.html", dir: false, mtimeMs: 0 }];
-        vi.advanceTimersByTime(1_000);
+        vi.advanceTimersByTime(SWEEP_MS);
         await drain();
         vi.advanceTimersByTime(DEBOUNCE_MS * 2);
         expect(added).toEqual(["/tmp/dir/fresh"]);
@@ -1087,6 +1093,7 @@ describe("createWatcher · ready reconcile edges", () => {
         {
           onFileChange: (path) => changes.push(path),
           listDir: entriesOf(tree),
+          reconcileSweepMs: SWEEP_MS,
         },
         watch,
       );
@@ -1099,7 +1106,7 @@ describe("createWatcher · ready reconcile edges", () => {
         tree["/tmp/dir"] = [{ name: "late.html", dir: false, mtimeMs: Number.MAX_SAFE_INTEGER }];
         fires[0]?.("add", "late.html");
         vi.advanceTimersByTime(DEBOUNCE_MS * 2);
-        vi.advanceTimersByTime(1_000);
+        vi.advanceTimersByTime(SWEEP_MS);
         await drain();
         vi.advanceTimersByTime(DEBOUNCE_MS * 2);
         expect(changes).toEqual([join("/tmp/dir", "late.html")]);
@@ -1123,6 +1130,7 @@ describe("createWatcher · ready reconcile edges", () => {
         {
           onFileChange: (path) => changes.push(path),
           listDir: entriesOf(tree),
+          reconcileSweepMs: SWEEP_MS,
         },
         watch,
       );
@@ -1137,7 +1145,7 @@ describe("createWatcher · ready reconcile edges", () => {
         vi.advanceTimersByTime(DEBOUNCE_MS * 2);
         tree["/tmp/dir"] = [{ name: "back.html", dir: false, mtimeMs: Number.MAX_SAFE_INTEGER }];
         changes.length = 0;
-        vi.advanceTimersByTime(1_000);
+        vi.advanceTimersByTime(SWEEP_MS);
         await drain();
         vi.advanceTimersByTime(DEBOUNCE_MS * 2);
         expect(changes).toEqual([join("/tmp/dir", "back.html")]);
@@ -1167,6 +1175,7 @@ describe("createWatcher · ready reconcile edges", () => {
         {
           onFileChange: (path) => changes.push(path),
           listDir,
+          reconcileSweepMs: SWEEP_MS,
         },
         watch,
       );
@@ -1183,6 +1192,366 @@ describe("createWatcher · ready reconcile edges", () => {
         expect(added).toEqual([]);
         expect(listings).toEqual([]);
         expect(changes).toEqual([]);
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should sweep through the dirent listing without per-entry lstat", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, added, fire } = readySource();
+      const fs = fakeFs({
+        "/tmp/dir/a.html": "x",
+        "/tmp/dir/sub/x.html": "y",
+      });
+      const changes: string[] = [];
+      const watcher = createWatcher(
+        {
+          onFileChange: (path) => changes.push(path),
+          fs: fs.port,
+          reconcileSweepMs: SWEEP_MS,
+        },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        fire();
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        added.length = 0;
+        changes.length = 0;
+        fs.state.log.length = 0;
+
+        vi.advanceTimersByTime(SWEEP_MS);
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        // The safety-net pass is directory-level: one readdir-with-kinds per
+        // directory, never a per-leaf lstat. `sub` was missed by the source —
+        // the pass attaches it and replays its leaf.
+        expect(added).toEqual(["/tmp/dir/sub"]);
+        expect(changes).toEqual([join("/tmp/dir", "sub", "x.html")]);
+        expect(fs.state.log.some((entry) => entry.startsWith("readdirEntries:"))).toBe(true);
+        expect(fs.state.log.some((entry) => entry.startsWith("lstat:"))).toBe(false);
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should fall back to per-entry stat when the fs port cannot list entry kinds", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, added, fire } = readySource();
+      const seeded = fakeFs({
+        "/tmp/dir/a.html": "x",
+        "/tmp/dir/sub/x.html": "y",
+      });
+      // A port without `readdirEntries` must still reconcile — same walk,
+      // entry kinds asked one stat at a time.
+      let lstatCalls = 0;
+      const fs: FileSystem = {
+        ...seeded.port,
+        lstat: async (path) => {
+          lstatCalls += 1;
+          return seeded.port.lstat(path);
+        },
+      };
+      Reflect.deleteProperty(fs, "readdirEntries");
+      const changes: string[] = [];
+      const watcher = createWatcher(
+        {
+          onFileChange: (path) => changes.push(path),
+          fs,
+          reconcileSweepMs: SWEEP_MS,
+        },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        fire();
+        await drain();
+        added.length = 0;
+        changes.length = 0;
+
+        vi.advanceTimersByTime(SWEEP_MS);
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        // No dirent channel: the same pass runs on name + lstat — slower, same verdict.
+        expect(lstatCalls).toBeGreaterThan(0);
+        expect(added).toEqual(["/tmp/dir/sub"]);
+        expect(changes).toEqual([join("/tmp/dir", "sub", "x.html")]);
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should not re-announce a fresh-stamped leaf inside an attached directory on a sweep pass", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, dirs, added, fire } = readySource();
+      const changes: string[] = [];
+      // `known` stays attached the whole time; `n.html` appears inside it after
+      // ready with a post-mount stamp — a leaf verdict the ready pass owns, but
+      // the directory-level sweep must not inspect.
+      const tree: Record<string, readonly { name: string; dir: boolean; mtimeMs?: number }[]> = {
+        "/tmp/dir": [{ name: "known", dir: true }],
+        "/tmp/dir/known": [],
+      };
+      const watcher = createWatcher(
+        {
+          onFileChange: (path) => changes.push(path),
+          listDir: entriesOf(tree),
+          reconcileSweepMs: SWEEP_MS,
+        },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        dirs.add("/tmp/dir/known");
+        fire();
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        expect(added).toEqual([]);
+        expect(changes).toEqual([]);
+
+        tree["/tmp/dir/known"] = [{ name: "n.html", dir: false, mtimeMs: Number.MAX_SAFE_INTEGER }];
+        vi.advanceTimersByTime(SWEEP_MS * 10);
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        expect(added).toEqual([]);
+        expect(changes).toEqual([]);
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should emit a missed dir's leaves only where the sweep just attached it", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, added, fire } = readySource();
+      const changes: string[] = [];
+      // `c` is the top-most miss: `d` nests inside it, so one pass attaches
+      // `c` only and replays `c`'s own leaves — `d`'s leaf emits only once
+      // its own attach lands on the next pass.
+      const tree: Record<string, readonly { name: string; dir: boolean; mtimeMs?: number }[]> = {
+        "/tmp/dir": [{ name: "seed.html", dir: false, mtimeMs: 0 }],
+      };
+      const watcher = createWatcher(
+        {
+          onFileChange: (path) => changes.push(path),
+          listDir: entriesOf(tree),
+          reconcileSweepMs: SWEEP_MS,
+        },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        fire();
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        expect(changes).toEqual([]);
+
+        tree["/tmp/dir"] = [
+          { name: "seed.html", dir: false, mtimeMs: 0 },
+          { name: "c", dir: true },
+        ];
+        tree["/tmp/dir/c"] = [
+          { name: "x.html", dir: false, mtimeMs: 0 },
+          { name: "d", dir: true },
+        ];
+        tree["/tmp/dir/c/d"] = [{ name: "y.html", dir: false, mtimeMs: 0 }];
+        vi.advanceTimersByTime(SWEEP_MS);
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        expect(added).toEqual(["/tmp/dir/c"]);
+        expect(changes).toEqual([join("/tmp/dir", "c", "x.html")]);
+
+        vi.advanceTimersByTime(SWEEP_MS);
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        expect(added).toEqual(["/tmp/dir/c", "/tmp/dir/c/d"]);
+        expect(changes).toEqual([
+          join("/tmp/dir", "c", "x.html"),
+          join("/tmp/dir", "c", "d", "y.html"),
+        ]);
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should re-run the sweep on the injected cadence", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, added, fire } = readySource();
+      const changes: string[] = [];
+      const tree: Record<string, readonly { name: string; dir: boolean; mtimeMs?: number }[]> = {
+        "/tmp/dir": [{ name: "seed.html", dir: false, mtimeMs: 0 }],
+      };
+      const watcher = createWatcher(
+        {
+          onFileChange: (path) => changes.push(path),
+          listDir: entriesOf(tree),
+          reconcileSweepMs: SWEEP_MS,
+        },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        fire();
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+
+        tree["/tmp/dir"] = [
+          { name: "seed.html", dir: false, mtimeMs: 0 },
+          { name: "fresh", dir: true },
+        ];
+        tree["/tmp/dir/fresh"] = [{ name: "x.html", dir: false, mtimeMs: 0 }];
+        vi.advanceTimersByTime(SWEEP_MS - 1);
+        await drain();
+        expect(added).toEqual([]);
+        vi.advanceTimersByTime(1);
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        expect(added).toEqual(["/tmp/dir/fresh"]);
+        expect(changes).toEqual([join("/tmp/dir", "fresh", "x.html")]);
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should default the sweep cadence to a safety-net interval, not the test cadence", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, added, fire } = readySource();
+      const changes: string[] = [];
+      const tree: Record<string, readonly { name: string; dir: boolean; mtimeMs?: number }[]> = {
+        "/tmp/dir": [{ name: "seed.html", dir: false, mtimeMs: 0 }],
+      };
+      const watcher = createWatcher(
+        {
+          onFileChange: (path) => changes.push(path),
+          listDir: entriesOf(tree),
+        },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        fire();
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+
+        tree["/tmp/dir"] = [
+          { name: "seed.html", dir: false, mtimeMs: 0 },
+          { name: "fresh", dir: true },
+        ];
+        tree["/tmp/dir/fresh"] = [{ name: "x.html", dir: false, mtimeMs: 0 }];
+        // A safety net, not a poll: no pass fires before the default interval.
+        vi.advanceTimersByTime(29_999);
+        await drain();
+        expect(added).toEqual([]);
+        vi.advanceTimersByTime(1);
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        expect(added).toEqual(["/tmp/dir/fresh"]);
+        expect(changes).toEqual([join("/tmp/dir", "fresh", "x.html")]);
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should not arm the sweep before the mount is ready", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch } = readySource();
+      const listings: string[] = [];
+      const tree: Record<string, readonly { name: string; dir: boolean; mtimeMs?: number }[]> = {
+        "/tmp/dir": [{ name: "fresh", dir: true }],
+        "/tmp/dir/fresh": [{ name: "x.html", dir: false, mtimeMs: 0 }],
+      };
+      const watcher = createWatcher(
+        {
+          onFileChange: () => undefined,
+          listDir: (dir) => {
+            listings.push(dir);
+            return entriesOf(tree)(dir);
+          },
+          reconcileSweepMs: SWEEP_MS,
+        },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        vi.advanceTimersByTime(120_000);
+        await drain();
+        // No ready ever arrived: nothing walked, nothing armed.
+        expect(listings).toEqual([]);
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should never overlap sweep passes while a walk is still settling", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, fire } = readySource();
+      const tree: Record<string, readonly { name: string; dir: boolean; mtimeMs?: number }[]> = {
+        "/tmp/dir": [{ name: "seed.html", dir: false, mtimeMs: 0 }],
+      };
+      const releases: (() => void)[] = [];
+      const listDir = (
+        dir: string,
+      ): Promise<readonly { name: string; mtimeMs?: number; isDirectory: () => boolean }[]> => {
+        return new Promise((resolve) => {
+          releases.push(() => {
+            resolve(entriesOf(tree)(dir));
+          });
+        });
+      };
+      const watcher = createWatcher(
+        {
+          onFileChange: () => undefined,
+          listDir,
+          reconcileSweepMs: SWEEP_MS,
+        },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        fire();
+        // The ready pass's first listDir is in flight — sweeping several
+        // cadences while it pends must not start a second walk.
+        vi.advanceTimersByTime(SWEEP_MS * 3);
+        expect(releases.length).toBe(1);
+        releases[0]?.();
+        await drain();
+        vi.advanceTimersByTime(SWEEP_MS);
+        expect(releases.length).toBe(2);
+        releases[1]?.();
+        await drain();
       } finally {
         watcher.close();
       }

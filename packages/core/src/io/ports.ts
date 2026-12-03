@@ -12,6 +12,13 @@ export interface FileStat {
   readonly uid?: number;
 }
 
+/** One `readdir` entry with its kind resolved by the listing itself (`withFileTypes`, a Dirent):
+ *  the kind is free — no per-entry lstat — which is what keeps a directory-level walk cheap. */
+export interface DirEntry {
+  readonly name: string;
+  readonly isDirectory: () => boolean;
+}
+
 export interface OpenFile {
   readonly write: (data: Uint8Array) => Promise<void>;
   readonly sync: () => Promise<void>;
@@ -33,6 +40,11 @@ export interface FileSystem {
   readonly rmdir: (path: string) => Promise<void>;
   readonly lstat: (path: string) => Promise<FileStat>;
   readonly readdir: (path: string) => Promise<readonly string[]>;
+  /**
+   * `readdir` with entry kinds (`withFileTypes`): one syscall per directory, no per-entry lstat.
+   * Optional: an fs without it makes callers fall back to name + lstat when they need kinds.
+   */
+  readonly readdirEntries?: (path: string) => Promise<readonly DirEntry[]>;
   readonly realpath: (path: string) => Promise<string>;
   /** Exclusive creation: `EEXIST` if the file already exists — the lock file's mutual exclusion relies on exactly this semantic. */
   readonly open: (path: string) => Promise<OpenFile>;

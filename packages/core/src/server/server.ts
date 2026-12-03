@@ -27,6 +27,9 @@ export interface ServerDeps {
   /** Debounce / echo window / uptime all use it, so tests inject a fake clock. */
   readonly now: () => number;
   readonly watch?: WatchFn;
+  /** Post-ready sweep cadence override for the watcher's safety-net reconcile; tests inject a
+   *  small number so a dropped directory event heals inside the frame budget. */
+  readonly watchSweepMs?: number;
 }
 
 export interface RunningServer {

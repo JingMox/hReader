@@ -45,6 +45,7 @@ interface RuntimeDeps {
   readonly patch: PatchDeps;
   readonly style: StyleDeps;
   readonly watch?: WatchFn;
+  readonly watchSweepMs?: number;
 }
 
 export interface Runtime {

@@ -67,6 +67,9 @@ interface WatcherInput {
   readonly listDir?: (dir: string) => Promise<readonly WalkEntry[]>;
   /** Entry budget for one ready-reconcile walk — tests inject a small number so the truncation path is covered without walking 50k entries. */
   readonly reconcileMaxEntries?: number;
+  /** Post-ready sweep cadence (ms) — the directory-level safety-net reconcile; tests inject a
+   *  small number so a pass lands inside a frame budget without touching the product default. */
+  readonly reconcileSweepMs?: number;
   /** Clock for the mount-start stamp the ready reconcile compares leaf mtimes against — tests inject a fixed instant; defaults to Date.now. */
   readonly now?: () => number;
   /** Server diagnostics outlet — the same channel bind/daemon diagnostics use. */
