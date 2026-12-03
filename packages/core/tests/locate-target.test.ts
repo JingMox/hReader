@@ -71,12 +71,12 @@ beforeEach(() => {
 
 describe("locateTarget · first hop throws a non-retryable HrError", () => {
   it("should rethrow the first hop's HrError verbatim instead of retrying", () => {
-    state.throws = [new HrError("invalid_html", "解析器内部状态坏了")];
+    state.throws = [new HrError("invalid_html", "parser internal state broke")];
 
     const failed = failureOf("hr-x");
 
     expect(failed.code).toBe("invalid_html");
-    expect(failed.message).toBe("解析器内部状态坏了");
+    expect(failed.message).toBe("parser internal state broke");
     // Stops on the spot: there is no second hop.
     expect(state.sources).toEqual(["hr-x"]);
   });
@@ -85,8 +85,8 @@ describe("locateTarget · first hop throws a non-retryable HrError", () => {
 describe("locateTarget · second hop throws a non-retryable HrError", () => {
   it("should rethrow the second hop's HrError verbatim instead of reporting a user error", () => {
     state.throws = [
-      new HrError("invalid_selector", "不是合法选择器"),
-      new HrError("duplicate_id", "文档里两个元素共用一个 id"),
+      new HrError("invalid_selector", "not a valid selector"),
+      new HrError("duplicate_id", "two elements share one id in the document"),
     ];
 
     const failed = failureOf("hr-x");
@@ -94,7 +94,7 @@ describe("locateTarget · second hop throws a non-retryable HrError", () => {
     // The first hop is retryable (the selector failed to parse) → the second hop runs; its
     // internal error is rethrown as-is, never rewritten into "no node with id hr-x".
     expect(failed.code).toBe("duplicate_id");
-    expect(failed.message).toBe("文档里两个元素共用一个 id");
+    expect(failed.message).toBe("two elements share one id in the document");
     expect(state.sources).toEqual(["hr-x", '[data-hr-id="hr-x"]']);
   });
 });

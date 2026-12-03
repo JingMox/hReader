@@ -49,7 +49,7 @@ describe("nodeStyleDeps", () => {
 
 describe("messageOf", () => {
   it("should use the message of an Error and stringify non-errors", () => {
-    expect(messageOf(new Error("坏掉了"))).toBe("坏掉了");
+    expect(messageOf(new Error("broken"))).toBe("broken");
     expect(messageOf(42)).toBe("42");
     expect(messageOf(undefined)).toBe("undefined");
   });

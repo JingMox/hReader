@@ -99,7 +99,8 @@ export const fakePiOf = (): FakePi => {
 };
 
 /** Default for "no fetch stubbed": must not be called — throws if it is, so a case cannot pass silently. */
-const missingFetch: FetchLike = () => Promise.reject(new Error("用例没有提供 fetch 替身"));
+const missingFetch: FetchLike = () =>
+  Promise.reject(new Error("test case did not provide a fetch stub"));
 
 /** Disk-read double: paths absent from `files` throw "file does not exist", matching real `node:fs` observable behavior. */
 export const fakeReadFileOf =

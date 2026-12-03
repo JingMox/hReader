@@ -38,20 +38,20 @@ describe("workspaceRelativeOf", () => {
 
 describe("errorPathsOf", () => {
   it("should collect paths across the HrError cause chain", () => {
-    const inner = new HrError("io_failure", "内层 /x", { paths: ["/x"] });
-    const outer = new HrError("io_failure", "外层 /y", { cause: inner, paths: ["/y"] });
+    const inner = new HrError("io_failure", "inner /x", { paths: ["/x"] });
+    const outer = new HrError("io_failure", "outer /y", { cause: inner, paths: ["/y"] });
 
     expect(errorPathsOf(outer)).toEqual([{ resolved: "/y" }, { resolved: "/x" }]);
   });
 
   it("should stop at a cyclic cause", () => {
-    const error = new HrError("io_failure", "环", { paths: ["/x"] });
+    const error = new HrError("io_failure", "cycle", { paths: ["/x"] });
     Object.defineProperty(error, "cause", { value: error });
     expect(errorPathsOf(error)).toEqual([{ resolved: "/x" }]);
   });
 
   it("should return an empty list when the error declares no paths", () => {
-    expect(errorPathsOf(new HrError("io_failure", "损坏"))).toEqual([]);
+    expect(errorPathsOf(new HrError("io_failure", "corrupt"))).toEqual([]);
   });
 
   it("should return an empty list for non-HrError input", () => {

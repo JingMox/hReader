@@ -21,7 +21,11 @@ const halfClosedExchange = (port: number, text: string): Promise<string> =>
     };
     const timer = setTimeout(() => {
       socket.destroy();
-      reject(new Error(`半截请求 1500ms 内没有任何响应字节；raw=${JSON.stringify(raw())}`));
+      reject(
+        new Error(
+          `truncated request got no response bytes within 1500ms; raw=${JSON.stringify(raw())}`,
+        ),
+      );
     }, 1500);
     socket.on("connect", () => socket.end(text, "latin1"));
     socket.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -38,7 +42,11 @@ const halfClosedExchange = (port: number, text: string): Promise<string> =>
         // `ECONNRESET` becomes the result and the failure text cannot say why.
         if (/^HTTP\/1\.[01] /u.test(raw())) resolve(raw());
         else
-          reject(new Error(`半截请求：socket 错误 ${error.message}；raw=${JSON.stringify(raw())}`));
+          reject(
+            new Error(
+              `truncated request: socket error ${error.message}; raw=${JSON.stringify(raw())}`,
+            ),
+          );
       });
     });
   });

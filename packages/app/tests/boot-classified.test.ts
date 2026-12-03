@@ -775,7 +775,7 @@ describe("bootDocument · foreign theme", () => {
           themes: ["atelier-editorial", "deck-noir"],
           default: "atelier-editorial",
         }),
-      postStyle: () => Promise.reject(new Error("写盘失败")),
+      postStyle: () => Promise.reject(new Error("disk write failed")),
     });
     await bootDocument(deps);
 
@@ -783,7 +783,7 @@ describe("bootDocument · foreign theme", () => {
     await flush();
 
     expect(attrsOf(h, SELECT, "value").at(-1)).toBe("atelier-editorial");
-    expect(lastText(h, ERROR)).toBe("写盘失败");
+    expect(lastText(h, ERROR)).toBe("disk write failed");
     // The failure path does not reload the iframe.
     expect(attrsOf(h, FRAME, "src")).toEqual(["/s/doc.html"]);
   });

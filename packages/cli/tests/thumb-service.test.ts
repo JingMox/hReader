@@ -236,7 +236,7 @@ describe("thumbs/service · failure propagation", () => {
     const { thumb } = serviceOf({
       cache,
       render: async () => {
-        if (fail) return await Promise.reject(new HrError("render_timeout", "超时"));
+        if (fail) return await Promise.reject(new HrError("render_timeout", "timed out"));
         return await Promise.resolve(pngOf(600, 400));
       },
     });

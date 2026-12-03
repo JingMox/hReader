@@ -113,7 +113,7 @@ describe("errno translation at the call site", () => {
 
   it("should keep an HrError as it is, and treat a non-errno error as an io failure", () => {
     const target = documentTargetOf("doc.html", workspace);
-    const mine = new HrError("invalid_input", "本来就对");
+    const mine = new HrError("invalid_input", "already correct");
 
     expect(writeFailureOf(mine, target)).toBe(mine);
     expect(writeFailureOf(new TypeError("boom"), target).code).toBe("io_failure");
@@ -138,13 +138,13 @@ describe("core's cause mapped to our code", () => {
 
   it("should keep any other core error's code and wording, and pass plain errors through", () => {
     const target = documentTargetOf("doc.html", workspace);
-    const other = new HrError("node_not_found", "找不到节点");
+    const other = new HrError("node_not_found", "node not found");
     const kept = asHrErrorOf(coreFailureOf(other, target));
     const plain = new Error("boom");
 
     // code/wording preserved verbatim (core's absolute path would fold here, but this one has no path to fold).
     expect(kept.code).toBe("node_not_found");
-    expect(kept.message).toBe("找不到节点");
+    expect(kept.message).toBe("node not found");
     expect(coreFailureOf(plain, target)).toBe(plain);
   });
 });

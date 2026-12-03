@@ -223,14 +223,14 @@ describe("search widget · debounce and stale responses", () => {
     query(rig, "一");
     query(rig, "二");
 
-    rig.fetches[0]?.reject(new Error("旧失败"));
+    rig.fetches[0]?.reject(new Error("stale failure"));
     await Promise.resolve();
     // The stale reject doesn't touch the hint: still "searching" for the new query.
     expect(lastText(rig.fake, HINT)).toBe(COPY.searchLoading);
 
-    rig.fetches[1]?.reject("非 Error 失败");
+    rig.fetches[1]?.reject("non-Error failure");
     await Promise.resolve();
-    expect(lastText(rig.fake, HINT)).toBe(`${COPY.searchError}非 Error 失败`);
+    expect(lastText(rig.fake, HINT)).toBe(`${COPY.searchError}non-Error failure`);
   });
 });
 

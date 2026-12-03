@@ -167,7 +167,7 @@ describe("HrError observable surface", () => {
     // The ambiguous message must be parseable by an agent: `reason/count/candidates` must appear
     // in the serialized result; codes without `data` (like plain node_not_found) must not grow
     // this key out of thin air.
-    const withData = new HrError("invalid_selector", "多义", {
+    const withData = new HrError("invalid_selector", "ambiguous", {
       data: { reason: "ambiguous", count: 7, candidates: ["hr-a"] },
     });
     expect(JSON.parse(JSON.stringify(withData))).toEqual({
@@ -175,7 +175,7 @@ describe("HrError observable surface", () => {
       data: { reason: "ambiguous", count: 7, candidates: ["hr-a"] },
       name: "HrError",
     });
-    expect(JSON.parse(JSON.stringify(new HrError("node_not_found", "无")))).toEqual({
+    expect(JSON.parse(JSON.stringify(new HrError("node_not_found", "none")))).toEqual({
       code: "node_not_found",
       name: "HrError",
     });

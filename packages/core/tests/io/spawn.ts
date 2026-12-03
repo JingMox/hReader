@@ -42,7 +42,7 @@ const inboxOf = (child: ChildProcess): { readonly next: () => Promise<unknown> }
         return;
       }
       const timer = setTimeout(() => {
-        reject(new Error("等子进程消息超时"));
+        reject(new Error("timed out waiting for a child-process message"));
       }, MESSAGE_TIMEOUT_MS);
       waiting.push((value) => {
         clearTimeout(timer);

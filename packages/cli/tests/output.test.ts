@@ -434,15 +434,15 @@ describe("exit-codes · frozen table", () => {
 // and callers branch on `data.reason` — so what is pinned here is the key set, not the full message.
 describe("output · the data key of the JSON error envelope", () => {
   it("should emit data verbatim after message when the error carries machine-readable causes", () => {
-    expect(jsonError("invalid_selector", "无法解析：p[", { reason: "syntax" })).toBe(
-      '{"ok":false,"code":"invalid_selector","message":"无法解析：p[","data":{"reason":"syntax"}}\n',
+    expect(jsonError("invalid_selector", "cannot parse: p[", { reason: "syntax" })).toBe(
+      '{"ok":false,"code":"invalid_selector","message":"cannot parse: p[","data":{"reason":"syntax"}}\n',
     );
   });
 
   it("should keep the data key out entirely when there is nothing machine-readable to say", () => {
     // `node_not_found` carries no `data`: an extra empty object would send the caller's `data.reason` branch down "has a cause".
-    expect(jsonError("node_not_found", "没有这个节点")).toBe(
-      '{"ok":false,"code":"node_not_found","message":"没有这个节点"}\n',
+    expect(jsonError("node_not_found", "no such node")).toBe(
+      '{"ok":false,"code":"node_not_found","message":"no such node"}\n',
     );
   });
 });

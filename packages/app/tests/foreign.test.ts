@@ -252,12 +252,16 @@ describe("foreign · permission toggles", () => {
 
   it("should surface a failed write in the banner and keep the current state", async () => {
     const fake = createFakeHost();
-    mountForeign(depsOf(fake, { setPermissions: () => Promise.reject(new Error("权限写入失败")) }));
+    mountForeign(
+      depsOf(fake, {
+        setPermissions: () => Promise.reject(new Error("permission write failed")),
+      }),
+    );
 
     fake.fire(PERM_SCRIPTS, "click", {});
     await flush();
 
-    expect(lastText(fake, ERROR)).toBe("权限写入失败");
+    expect(lastText(fake, ERROR)).toBe("permission write failed");
     expect(attrsOf(fake, FRAME, "sandbox").at(-1)).toBe("");
     expect(attrsOf(fake, PERM_SCRIPTS, "data-on").at(-1)).toBe("false");
   });
@@ -288,7 +292,7 @@ describe("foreign · permission toggles", () => {
         setPermissions: (patch) => {
           attempt += 1;
           return attempt === 1
-            ? Promise.reject(new Error("先失败"))
+            ? Promise.reject(new Error("first attempt failed"))
             : Promise.resolve(permsOf({ scripts: patch.scripts === true }));
         },
       }),
@@ -303,7 +307,7 @@ describe("foreign · permission toggles", () => {
     const errors = fake.calls
       .filter((call) => call.op === "text" && call.args[0] === ERROR)
       .map((call) => call.args[1]);
-    expect(errors).toEqual(["", "先失败", ""]);
+    expect(errors).toEqual(["", "first attempt failed", ""]);
     expect(lastText(fake, TEXT)).toContain(COPY.foreignScriptsOn);
   });
 
@@ -423,7 +427,7 @@ describe("foreign · normalize and refresh", () => {
         info: { cls: "normalizable", scripts: false },
         normalize: () => {
           calls += 1;
-          return Promise.reject(new Error("规范化失败：锁定中"));
+          return Promise.reject(new Error("normalize failed: locked"));
         },
       }),
     );
@@ -432,7 +436,7 @@ describe("foreign · normalize and refresh", () => {
     await flush();
 
     expect(calls).toBe(1);
-    expect(lastText(fake, ERROR)).toBe("规范化失败：锁定中");
+    expect(lastText(fake, ERROR)).toBe("normalize failed: locked");
   });
 
   it("should reload the iframe with the event revision or a counter", () => {
@@ -703,7 +707,7 @@ describe("foreign · destroy", () => {
     fake.fire(ACTION, "click", {});
     handle.destroy();
 
-    reject(new Error("迟到失败"));
+    reject(new Error("late failure"));
     await flush();
 
     // A late error must not resurrect the banner either — otherwise a managed document's shell carries a foreign banner.
@@ -726,7 +730,7 @@ describe("foreign · destroy", () => {
     fake.fire(PERM_SCRIPTS, "click", {});
     handle.destroy();
 
-    reject(new Error("迟到拒绝"));
+    reject(new Error("late rejection"));
     await flush();
 
     expect(attrsOf(fake, BANNER, "hidden").at(-1)).toBe("");
@@ -805,7 +809,7 @@ describe("foreign · destroy", () => {
     fake.fire(`${ROOT} #hr-theme-select`, "change", { value: "deck-noir" });
     handle.destroy();
 
-    reject(new Error("迟到写失败"));
+    reject(new Error("late write failure"));
     await flush();
 
     // A late failure must not roll back the select nor push the error into the managed shell's error slot.

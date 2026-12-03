@@ -43,7 +43,9 @@ const codeOfCause = (node: unknown): unknown =>
 describe("the folded cause chain", () => {
   it("should keep both the original HrError and its errno reachable along the cause chain", () => {
     const errno = errnoOf("/ws/project");
-    const original = new HrError("not_found", "/ws/project/doc.html 不存在", { cause: errno });
+    const original = new HrError("not_found", "/ws/project/doc.html does not exist", {
+      cause: errno,
+    });
 
     const folded = foldedOf(original);
     expect(folded).toBeInstanceOf(HrError);

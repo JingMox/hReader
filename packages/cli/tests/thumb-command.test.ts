@@ -194,7 +194,7 @@ describe("thumbCommand · failures", () => {
     const out = join(dir, "renderfail.png");
     const { input } = fixtureOf({
       out,
-      render: () => Promise.reject(new HrError("render_empty", "空")),
+      render: () => Promise.reject(new HrError("render_empty", "empty")),
     });
     await expect(thumbCommand({ ...input, path: doc })).rejects.toMatchObject({
       code: "render_empty",

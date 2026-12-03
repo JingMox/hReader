@@ -205,7 +205,7 @@ export const httpCall = (port: number, options: HttpOptions): Promise<HttpRespon
       },
     );
     req.on("timeout", () => {
-      req.destroy(new Error("HTTP 请求超时"));
+      req.destroy(new Error("HTTP request timed out"));
     });
     req.on("error", reject);
     if (options.body !== undefined) req.write(options.body);

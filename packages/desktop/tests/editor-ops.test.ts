@@ -74,13 +74,15 @@ describe("flushBlockSave", () => {
     let calls = 0;
     s.hrd.apiPost = vi.fn(() => {
       calls += 1;
-      return calls === 1 ? Promise.reject(new Error("写入被拒")) : Promise.resolve({ ok: true });
+      return calls === 1
+        ? Promise.reject(new Error("write rejected"))
+        : Promise.resolve({ ok: true });
     });
     s.hrd.showToast = vi.fn();
     const el = block(s, "b1");
     s.hrd.state.editDirty = true;
     await s.hrd.flushBlockSave(el);
-    expect(s.hrd.showToast).toHaveBeenCalledWith("保存失败：写入被拒", true);
+    expect(s.hrd.showToast).toHaveBeenCalledWith("保存失败：write rejected", true);
     // saveInFlight continues via .then(fn, fn): the previous failure must not jam the next save.
     s.hrd.state.editDirty = true;
     const second = await s.hrd.flushBlockSave(el);
@@ -182,9 +184,9 @@ describe("insertAfterBlock / deleteBlock / undoDocument", () => {
     expect(post).toHaveBeenCalledWith("/api/doc/doc.html/undo", {});
     expect(s.hrd.showToast).toHaveBeenCalledWith("已撤销上次文档快照");
 
-    s.hrd.apiPost = vi.fn(() => Promise.reject(new Error("无快照")));
+    s.hrd.apiPost = vi.fn(() => Promise.reject(new Error("no snapshot")));
     await s.hrd.undoDocument();
-    expect(s.hrd.showToast).toHaveBeenCalledWith("无法撤销：无快照", true);
+    expect(s.hrd.showToast).toHaveBeenCalledWith("无法撤销：no snapshot", true);
     s.dispose();
   });
 
