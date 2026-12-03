@@ -866,6 +866,75 @@ describe("createWatcher · ready reconcile edges", () => {
     }
   });
 
+  it("should report a leaf whose stamp reads older than the mount instant on a coarse-timestamp filesystem", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, fire } = readySource();
+      const changes: string[] = [];
+      const watcher = createWatcher(
+        {
+          onFileChange: (path) => changes.push(path),
+          listDir: entriesOf({
+            "/tmp/dir": [
+              // The write landed inside the blind window (after the mount start
+              // in real ordering), but this filesystem stores mtimes at a coarser
+              // quantum than the wall clock — FAT-era 2 s, HFS+ 1 s, fuse
+              // rounding — so the stamp reads a tick BEFORE the mount instant.
+              // A bare `>=` drops it and the leaf stays silent forever.
+              { name: "fresh.html", dir: false, mtimeMs: 999 },
+            ],
+          }),
+          now: () => 1000,
+        },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        fire();
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        expect(changes).toEqual([join("/tmp/dir", "fresh.html")]);
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("should keep a leaf silent whose stamp predates the mount instant beyond the timestamp slack", async () => {
+    vi.useFakeTimers();
+    try {
+      const { watch, fire } = readySource();
+      const changes: string[] = [];
+      const watcher = createWatcher(
+        {
+          onFileChange: (path) => changes.push(path),
+          listDir: entriesOf({
+            "/tmp/dir": [
+              // Genuinely pre-existing: its stamp sits outside the slack — the
+              // slack is a correction for fs quantization, not a wider window.
+              { name: "old.html", dir: false, mtimeMs: 999 },
+            ],
+          }),
+          now: () => 4000,
+        },
+        watch,
+      );
+      try {
+        watcher.add("/tmp/dir", undefined);
+        fire();
+        await drain();
+        vi.advanceTimersByTime(DEBOUNCE_MS * 2);
+        expect(changes).toEqual([]);
+      } finally {
+        watcher.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("should not re-announce a leaf the source already delivered during the mount window", async () => {
     vi.useFakeTimers();
     try {
