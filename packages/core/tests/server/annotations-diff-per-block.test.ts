@@ -26,7 +26,8 @@ const isChunk = (value: unknown): value is TextChunk => {
 
 const chunksOf = (body: unknown): readonly TextChunk[] => {
   const raw = fieldOf(body, "chunks");
-  if (!Array.isArray(raw) || !raw.every(isChunk)) throw new Error("chunks 形状不符");
+  if (!Array.isArray(raw) || !raw.every(isChunk))
+    throw new Error("chunks payload has an unexpected shape");
   return raw;
 };
 
@@ -49,7 +50,7 @@ const addAt = async (ctx: TestServer, nodeId: string, exact: string): Promise<st
   });
   expect(response.status).toBe(201);
   const id = fieldOf(jsonBodyOf(response), "id");
-  if (typeof id !== "string") throw new Error("响应缺 id");
+  if (typeof id !== "string") throw new Error("response is missing id");
   return id;
 };
 
@@ -86,7 +87,8 @@ const diffOf = async (ctx: TestServer, anId: string): Promise<unknown> => {
 const currentNodeIdOf = (ctx: TestServer, text: string): string => {
   const html = readFileSync(ctx.file, "utf8");
   const match = new RegExp(`data-hr-id="([^"]+)"[^>]*>${text}<`).exec(html);
-  if (match?.[1] === undefined) throw new Error(`当前文档里找不到块：${text}`);
+  if (match?.[1] === undefined)
+    throw new Error(`no block in the current document matches: ${text}`);
   return match[1];
 };
 

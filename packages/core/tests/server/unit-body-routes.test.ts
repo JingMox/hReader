@@ -31,7 +31,7 @@ const messageOf = (body: unknown): string => {
     if (error instanceof HrError) return error.message;
     throw error;
   }
-  throw new Error("期望 invalid_request 但没有抛");
+  throw new Error("expected invalid_request but parseBody did not throw");
 };
 
 describe("parseBody · field extraction and error conventions", () => {

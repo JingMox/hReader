@@ -213,7 +213,7 @@ const eventFrame = async (ctx: FrameCtx, fire: () => void, waitFor: string): Pro
   const sse = openSse(ctx.port, "/api/events", { cookie: cookieOf(ctx.token) });
   try {
     await sse.waitFor(1);
-    if (sse.frames.length === 0) throw new Error(`SSE 没有 ready 帧（端口 ${String(ctx.port)}）`);
+    if (sse.frames.length === 0) throw new Error(`no SSE ready frame (port ${String(ctx.port)})`);
     await httpCall(ctx.port, { path: "/s/doc.html", headers: { cookie: cookieOf(ctx.token) } });
     fire();
     const hit = await sse.waitForEvent(waitFor);

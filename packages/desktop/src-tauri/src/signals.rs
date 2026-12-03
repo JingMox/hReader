@@ -91,7 +91,7 @@ mod platform {
             registrar: &super::Registrar,
         ) -> Result<super::SignalSubscription, String> {
             if self.failed.load(Ordering::SeqCst) {
-                return Err("信号处理器此前已注册失败，不再重试".to_string());
+                return Err("signal handler registration already failed; not retrying".to_string());
             }
             if self.watched.swap(true, Ordering::SeqCst) {
                 return Ok(super::SignalSubscription::new(true));
@@ -250,7 +250,7 @@ mod tests {
         match hub.watch_with(&never) {
             Ok(_) => panic!("no subscription may be yielded after a failure"),
             Err(error) => assert!(
-                error.contains("不再重试"),
+                error.contains("not retrying"),
                 "must say it is a no-retry: {error}"
             ),
         }

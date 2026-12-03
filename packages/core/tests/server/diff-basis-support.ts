@@ -70,7 +70,7 @@ export const addAt = async (ctx: TestServer, nodeId: string, note: string): Prom
   });
   expect(response.status).toBe(201);
   const id = fieldOf(jsonBodyOf(response), "id");
-  if (typeof id !== "string") throw new Error("响应缺 id");
+  if (typeof id !== "string") throw new Error("response is missing id");
   return id;
 };
 
@@ -104,7 +104,7 @@ export const diffOf = async (ctx: TestServer, anId: string): Promise<unknown> =>
 
 export const chunkTextOf = (body: unknown): string => {
   const raw = fieldOf(body, "chunks");
-  if (!Array.isArray(raw)) throw new Error("chunks 形状不符");
+  if (!Array.isArray(raw)) throw new Error("chunks payload has an unexpected shape");
   return raw
     .map((chunk: unknown) => fieldOf(chunk, "text"))
     .filter((text): text is string => typeof text === "string")
