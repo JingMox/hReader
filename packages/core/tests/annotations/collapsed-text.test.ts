@@ -193,6 +193,17 @@ describe("collapsedTextOf · boundary breaks (D97)", () => {
     expect(view.optional).toEqual([false, false, false, false, false, false, false]);
   });
 
+  it("should flag every marked run — a later `optional` mark is consumed too", () => {
+    const view = collapsedTextOf("a b c", { optional: [1, 3] });
+
+    expect(view.optional).toEqual([false, true, false, true, false]);
+    expect(matchAnchorInCollapsed(view, anchorOf("abc"))).toEqual({
+      ok: true,
+      start: 0,
+      end: 5,
+    });
+  });
+
   it("should keep a boundary outside the region of the element it precedes", () => {
     const view = collapsedTextOf("甲乙", { breaks: [1] });
     // The separator before "乙" belongs to the preceding text: "乙" alone still

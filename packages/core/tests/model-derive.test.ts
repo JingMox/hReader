@@ -255,6 +255,26 @@ describe("toMarkedModel · boundary marks (D97)", () => {
     expect(boundaryMarks.get(p)).toEqual([]);
   });
 
+  it("should drop a boundary the trailing trim swallows", () => {
+    const { model, boundaryMarks } = toMarkedModel(
+      parseHtml('<article data-hr-id="hr-a"><p data-hr-id="hr-b">a<br></p></article>'),
+    );
+    const p = child(model, 0);
+
+    expect(p.text).toBe("a");
+    expect(boundaryMarks.get(p)).toEqual([]);
+  });
+
+  it("should mark each separate boundary run at its own position", () => {
+    const { model, boundaryMarks } = toMarkedModel(
+      parseHtml('<article data-hr-id="hr-a"><p data-hr-id="hr-b">a<br>b<br>c</p></article>'),
+    );
+    const p = child(model, 0);
+
+    expect(p.text).toBe("a b c");
+    expect(boundaryMarks.get(p)).toEqual([1, 3]);
+  });
+
   it("should key marks by node so identified nested blocks keep their own", () => {
     const { model, boundaryMarks } = toMarkedModel(
       parseHtml(
