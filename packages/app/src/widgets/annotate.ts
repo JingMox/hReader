@@ -194,11 +194,22 @@ export const mountAnnotate = (deps: AnnotateDeps): AnnotateHandle => {
         });
 
   const hidePop = (): void => {
-    staleGesture = seenGesture;
     host.attr(POP, "hidden", "");
     // A hidden popover must not keep the draft's focus (#54 rule): the next Esc
     // would otherwise target a display:none element and be swallowed.
     releaseFocusInside(host, POP);
+  };
+
+  // Only a dismissal the user actually made arms the staleness watermark —
+  // never the protocol's cleared (a mid-gesture collapse, or a forged post):
+  // arming there would drop the very gesture still in flight. The watermark is
+  // the gesture current at the dismissal; posts are dropped only when their
+  // stamp equals it (the stream from one frame is FIFO, so stragglers of the
+  // dismissed gesture all carry that stamp and no older one can arrive late),
+  // which keeps a forged g from ever locking out the genuine counter.
+  const dismissPop = (): void => {
+    staleGesture = seenGesture;
+    hidePop();
   };
 
   const paintMode = (): void => {
@@ -311,7 +322,7 @@ export const mountAnnotate = (deps: AnnotateDeps): AnnotateHandle => {
     resetLoopState();
     pendingSelection = undefined;
     panel?.close();
-    hidePop();
+    dismissPop();
     deps.frame.setSandbox(deps.sandboxOff());
     deps.frame.navigate(deps.docSrc());
     paint();
@@ -338,7 +349,7 @@ export const mountAnnotate = (deps: AnnotateDeps): AnnotateHandle => {
         if (dead) return;
         pendingSelection = undefined;
         draft = "";
-        hidePop();
+        dismissPop();
         refreshHighlights();
       },
       (cause: unknown) => {
@@ -367,7 +378,7 @@ export const mountAnnotate = (deps: AnnotateDeps): AnnotateHandle => {
         ? message.g
         : undefined;
     if (gesture !== undefined) {
-      if (gesture <= staleGesture) return;
+      if (gesture === staleGesture) return;
       if (gesture > seenGesture) seenGesture = gesture;
     }
     if (message.kind === "selection") {
@@ -404,7 +415,7 @@ export const mountAnnotate = (deps: AnnotateDeps): AnnotateHandle => {
   const offCancel = host.on(CANCEL, "click", () => {
     pendingSelection = undefined;
     draft = "";
-    hidePop();
+    dismissPop();
   });
   const offDraft = host.on(DRAFT, "input", (target) => {
     draft = (target.value ?? "").slice(0, NOTE_LIMIT);
@@ -419,7 +430,7 @@ export const mountAnnotate = (deps: AnnotateDeps): AnnotateHandle => {
     if (target.key !== "Escape") return;
     pendingSelection = undefined;
     draft = "";
-    hidePop();
+    dismissPop();
   });
 
   return {
@@ -473,7 +484,7 @@ export const mountAnnotate = (deps: AnnotateDeps): AnnotateHandle => {
       offBlur();
       offKey();
       panel?.destroy();
-      hidePop();
+      dismissPop();
       host.attr(BTN, "hidden", "");
       releaseFocusInside(host, BTN);
     },
