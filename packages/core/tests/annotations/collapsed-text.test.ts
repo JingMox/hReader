@@ -140,15 +140,20 @@ describe("collapsedTextOf · boundary breaks (D97)", () => {
     const view = collapsedTextOf("甲乙", [1]);
     // The separator before "乙" belongs to the preceding text: "乙" alone still
     // lands inside its element's region, but a needle spanning the boundary does not.
-    expect(
-      matchAnchorInCollapsed(view, anchorOf("乙"), [{ start: 1, end: 2 }]),
-    ).toEqual({ ok: true, start: 1, end: 2 });
-    expect(
-      matchAnchorInCollapsed(view, anchorOf("甲 乙"), [{ start: 1, end: 2 }]),
-    ).toEqual({ ok: false, reason: "anchor_lost" });
-    expect(
-      matchAnchorInCollapsed(view, anchorOf("甲 乙"), [{ start: 0, end: 2 }]),
-    ).toEqual({ ok: true, start: 0, end: 2 });
+    expect(matchAnchorInCollapsed(view, anchorOf("乙"), [{ start: 1, end: 2 }])).toEqual({
+      ok: true,
+      start: 1,
+      end: 2,
+    });
+    expect(matchAnchorInCollapsed(view, anchorOf("甲 乙"), [{ start: 1, end: 2 }])).toEqual({
+      ok: false,
+      reason: "anchor_lost",
+    });
+    expect(matchAnchorInCollapsed(view, anchorOf("甲 乙"), [{ start: 0, end: 2 }])).toEqual({
+      ok: true,
+      start: 0,
+      end: 2,
+    });
   });
 
   it("should map a hit covering a boundary back to the raw span of the real characters", () => {

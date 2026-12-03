@@ -489,9 +489,11 @@ const specOfBody = (doc: DomDocument): readonly SpecNode[] => {
   );
   const inner = (bodyEl as unknown as { innerHTML: string }).innerHTML;
   const reparsed = parse5(
-    serialize5(parse5(`<!doctype html><html><body>${inner}</body></html>`, {
-      scriptingEnabled: true,
-    })),
+    serialize5(
+      parse5(`<!doctype html><html><body>${inner}</body></html>`, {
+        scriptingEnabled: true,
+      }),
+    ),
   );
   const htmlEl = elementsOf(reparsed).find((e) => e.tagName === "html");
   const body =
