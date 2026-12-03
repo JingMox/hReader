@@ -48,7 +48,7 @@ export interface CollapsedText {
  * Every boundary position lands in `optional` of the returned view; a boundary
  * merging into a run marks the run's single " " instead of duplicating it.
  */
-export interface CollapseOptions {
+interface CollapseOptions {
   readonly breaks?: readonly number[];
   readonly optional?: readonly number[];
 }

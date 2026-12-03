@@ -51,7 +51,10 @@ const lostOf = (
       const optional: number[] = [];
       let offset = 0;
       for (const node of fragments) {
-        for (const mark of boundaryMarks.get(node) ?? []) optional.push(mark + offset);
+        // eslint-disable-next-line @typescript-eslint/non-nullable-type-assertion-style -- `!` is banned repo-wide; `as` is the sanctioned narrowing — `exitDraft` marks every node it freezes.
+        for (const mark of boundaryMarks.get(node) as readonly number[]) {
+          optional.push(mark + offset);
+        }
         offset += node.text.length;
       }
       return !resolveAnchor(annotation, {

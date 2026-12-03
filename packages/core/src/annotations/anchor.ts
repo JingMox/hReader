@@ -194,7 +194,9 @@ export const matchAnchorInCollapsed = (
     start: spanAt(view, hit.start).start,
     end: spanAt(view, hit.end - 1).end,
   });
-  if (hits.length === 1) return { ok: true, ...rawRange(hits[0] as CollapsedHit) };
+  // Call sites already guarantee `hits.length === 1`: `reduce` without an
+  // initial value returns the only element — no index assertion needed.
+  if (hits.length === 1) return { ok: true, ...rawRange(hits.reduce((first) => first)) };
   const fitting = hits.filter((hit) => fitsContext(view, hit.start, hit.end, prepared));
   if (fitting.length === 0) return { ok: false, reason: "ambiguous" };
   return { ok: true, ...rawRange(closestAt(fitting, view, anchor.start)) };
