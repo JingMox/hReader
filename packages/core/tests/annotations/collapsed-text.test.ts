@@ -59,7 +59,9 @@ describe("collapsedTextOf · the collapsed text domain", () => {
   });
 
   it("should produce an empty view for empty input and a lone space for all-whitespace input", () => {
-    expect(collapsedTextOf("")).toEqual({ text: "", spans: [], lengthBefore: [0], optional: [] });
+    const empty = collapsedTextOf("");
+    expect(empty).toMatchObject({ text: "", spans: [], lengthBefore: [0], optional: [] });
+    expect(empty.fused.codes).toHaveLength(0);
     const padded = collapsedTextOf(" \t\n ");
 
     expect(padded.text).toBe(" ");

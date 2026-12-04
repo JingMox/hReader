@@ -6,7 +6,14 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 
-import { matchAnchorInText, resolveAnchor } from "../../src/annotations/anchor";
+import {
+  matchAnchorInCollapsed,
+  matchAnchorInText,
+  resolveAnchor,
+  type AnchorResult,
+  type MatchWork,
+} from "../../src/annotations/anchor";
+import { collapsedTextOf, collapseRuns, type CollapsedText } from "../../src/annotations/collapsed-text";
 import { bodyMapOf, bodyTextOf } from "../../src/annotations/body-text";
 import type { Annotation, TextAnchor } from "../../src/annotations/model";
 import { docRelocatorOf } from "../../src/annotations/relocate";
@@ -454,5 +461,232 @@ describe("property · the two views agree on found/lost (D93)", () => {
       ),
       { numRuns: 120 },
     );
+  });
+});
+
+describe("anchor matching · worst-case linear (D99)", () => {
+  // The pre-D99 matcher kept as a semantic reference: one left→right scan per
+  // candidate (consume equal, skip optional, else fail) plus right-to-left /
+  // left-to-right context walks. The fused Shift-And must give identical
+  // verdicts on every input.
+  const refHitsOf = (view: CollapsedText, needle: string): { start: number; end: number }[] => {
+    const hits: { start: number; end: number }[] = [];
+    for (let start = 0; start + needle.length <= view.text.length; start += 1) {
+      if (view.text[start] !== needle[0]) continue;
+      let at = start;
+      let j = 0;
+      while (at < view.text.length && j < needle.length) {
+        if (view.text[at] === needle[j]) {
+          at += 1;
+          j += 1;
+        } else if (view.optional[at] === true) {
+          at += 1;
+        } else {
+          break;
+        }
+      }
+      if (j === needle.length) hits.push({ start, end: at });
+    }
+    return hits;
+  };
+
+  const refFitsContext = (
+    view: CollapsedText,
+    at: number,
+    end: number,
+    prefix: string,
+    suffix: string,
+  ): boolean => {
+    let prefixOk = true;
+    for (let i = at - 1, j = prefix.length - 1; i >= 0 && j >= 0; ) {
+      if (view.text[i] === prefix[j]) {
+        i -= 1;
+        j -= 1;
+      } else if (view.optional[i] === true) {
+        i -= 1;
+      } else {
+        prefixOk = false;
+        break;
+      }
+    }
+    let suffixOk = true;
+    for (let i = end, j = 0; i < view.text.length && j < suffix.length; ) {
+      if (view.text[i] === suffix[j]) {
+        i += 1;
+        j += 1;
+      } else if (view.optional[i] === true) {
+        i += 1;
+      } else {
+        suffixOk = false;
+        break;
+      }
+    }
+    return prefixOk && suffixOk;
+  };
+
+  const refMatch = (
+    view: CollapsedText,
+    anchor: TextAnchor,
+    regions?: readonly { start: number; end: number }[],
+  ): AnchorResult => {
+    const exact = normalizeWhitespace(anchor.exact);
+    const prefix = collapseRuns(anchor.prefix);
+    const suffix = collapseRuns(anchor.suffix);
+    if (exact === "") return { ok: false, reason: "anchor_lost" };
+    const boundOf = (offset: number): number =>
+      view.lengthBefore[Math.min(Math.max(offset, 0), view.lengthBefore.length - 1)] ?? 0;
+    const bounds = regions?.map((region) => ({
+      start: boundOf(region.start),
+      end: boundOf(region.end),
+    }));
+    const hits = refHitsOf(view, exact).filter(
+      (hit) =>
+        bounds === undefined ||
+        bounds.some((region) => hit.start >= region.start && hit.end <= region.end),
+    );
+    if (hits.length === 0) return { ok: false, reason: "anchor_lost" };
+    const spanOf = (index: number): { start: number; end: number } =>
+      view.spans[index] ?? { start: 0, end: 0 };
+    const rawRangeOf = (hit: { start: number; end: number }) => ({
+      start: spanOf(hit.start).start,
+      end: spanOf(hit.end - 1).end,
+    });
+    const single = hits.reduce((found) => found);
+    if (hits.length === 1) return { ok: true, ...rawRangeOf(single) };
+    const fitting = hits.filter((hit) => refFitsContext(view, hit.start, hit.end, prefix, suffix));
+    if (fitting.length === 0) return { ok: false, reason: "ambiguous" };
+    const best = fitting.reduce((closest, hit) =>
+      Math.abs(spanOf(hit.start).start - anchor.start) <
+      Math.abs(spanOf(closest.start).start - anchor.start)
+        ? hit
+        : closest,
+    );
+    return { ok: true, ...rawRangeOf(best) };
+  };
+
+  it("should agree with the linear-scan reference on every verdict", () => {
+    const unitArb = fc.oneof(
+      { weight: 3, arbitrary: fc.constantFrom("a", "b", "c") },
+      { weight: 2, arbitrary: fc.constantFrom(" ", "\n", "\t") },
+    );
+    const rawArb = fc.array(unitArb, { maxLength: 80 }).map((chars) => chars.join(""));
+    const marksArb = fc
+      .array(fc.nat(90), { maxLength: 15 })
+      .map((xs) => [...new Set(xs)].sort((a, b) => a - b));
+    const optionsArb = fc.oneof(
+      fc.constant(undefined),
+      marksArb.map((optional) => ({ optional })),
+      marksArb.map((breaks) => ({ breaks })),
+    );
+    const freeExactArb = fc
+      .array(unitArb, { maxLength: 16 })
+      .map((chars) => chars.join(""));
+    const ctxArb = fc.oneof(
+      { weight: 3, arbitrary: fc.constant("") },
+      { weight: 3, arbitrary: fc.array(unitArb, { minLength: 1, maxLength: 8 }).map((cs) => cs.join("")) },
+      { weight: 1, arbitrary: fc.constantFrom(" ", "  ", "\n\t") },
+    );
+    const regionArb = fc.oneof(
+      { weight: 3, arbitrary: fc.constant(undefined) },
+      {
+        weight: 1,
+        arbitrary: fc
+          .tuple(fc.nat(80), fc.nat(80))
+          .map(([a, b]) => [{ start: Math.min(a, b), end: Math.max(a, b) }]),
+      },
+    );
+    fc.assert(
+      fc.property(
+        rawArb,
+        optionsArb,
+        fc.nat(),
+        fc.nat(),
+        fc.nat(3),
+        freeExactArb,
+        ctxArb,
+        ctxArb,
+        fc.nat(200),
+        regionArb,
+        (raw, options, sliceA, sliceB, style, freeExact, prefix, suffix, start, regions) => {
+          // Four exact spellings: verbatim slice, fused (whitespace removed —
+          // the annotator's cross-boundary spelling), canonical re-spacing,
+          // and an arbitrary string.
+          const lo = Math.min(sliceA, sliceB) % (raw.length + 1);
+          const hi = Math.max(sliceA, sliceB) % (raw.length + 1);
+          const slice = raw.slice(lo, hi);
+          const exact =
+            style === 0
+              ? slice
+              : style === 1
+                ? slice.replace(/\s+/gu, "")
+                : style === 2
+                  ? slice.replace(/\s+/gu, " ")
+                  : freeExact;
+          const view = collapsedTextOf(raw, options);
+          const anchor = anchorOf(exact, { prefix, suffix, start });
+          expect(matchAnchorInCollapsed(view, anchor, regions)).toEqual(
+            refMatch(view, anchor, regions),
+          );
+        },
+      ),
+      { numRuns: 1500 },
+    );
+  });
+
+  it("should keep per-anchor work linear — doubling the haystack doubles word ops", () => {
+    // `units` counts Shift-And word operations: elements × ⌈needle/64⌉, so the
+    // ratio is exact rather than a wall-time heuristic.
+    const dense = (n: number) =>
+      collapsedTextOf("a".repeat(n), {
+        breaks: Array.from({ length: n - 1 }, (_, i) => i + 1),
+      });
+    const small: MatchWork = { units: 0 };
+    const large: MatchWork = { units: 0 };
+    matchAnchorInCollapsed(dense(5_000), anchorOf("a".repeat(40)), undefined, small);
+    matchAnchorInCollapsed(dense(10_000), anchorOf("a".repeat(40)), undefined, large);
+    expect(large.units / small.units).toBe(2);
+    const wide: MatchWork = { units: 0 };
+    matchAnchorInCollapsed(dense(10_000), anchorOf("a".repeat(80)), undefined, wide);
+    expect(wide.units / large.units).toBe(2);
+  });
+
+  it("should disambiguate a hit with an all-whitespace prefix or suffix", () => {
+    const view = collapsedTextOf("a a a");
+    // Three hits at raw 0, 2, 4; prefix " " demands whitespace before the hit:
+    // only the hit at raw 0 and the interior hits satisfy it — nearest to 10.
+    expect(matchAnchorInCollapsed(view, anchorOf("a", { prefix: " ", start: 10 }))).toEqual({
+      ok: true,
+      start: 4,
+      end: 5,
+    });
+    expect(matchAnchorInCollapsed(view, anchorOf("a", { suffix: " ", start: 0 }))).toEqual({
+      ok: true,
+      start: 0,
+      end: 1,
+    });
+    // Adjacent letters carry no gap class: a hit glued to its predecessor
+    // rejects the all-whitespace context.
+    const glued = collapsedTextOf("a aa");
+    expect(matchAnchorInCollapsed(glued, anchorOf("a", { suffix: " ", start: 1 }))).toEqual({
+      ok: true,
+      start: 0,
+      end: 1,
+    });
+  });
+
+  it("should treat out-of-text context as satisfied at both edges", () => {
+    const view = collapsedTextOf("a a");
+    // First hit sits at the text edge: a nonempty prefix cannot refute it.
+    expect(matchAnchorInCollapsed(view, anchorOf("a", { prefix: "x" }))).toEqual({
+      ok: true,
+      start: 0,
+      end: 1,
+    });
+    // Last hit: a nonempty suffix cannot refute it either.
+    expect(matchAnchorInCollapsed(view, anchorOf("a", { suffix: "x", start: 4 }))).toEqual({
+      ok: true,
+      start: 2,
+      end: 3,
+    });
   });
 });
