@@ -31,7 +31,7 @@ beforeEach(async () => {
 interface World {
   readonly fs: FakeFs;
   readonly read: (bytes?: Uint8Array, doc?: string) => Promise<unknown>;
-  readonly write: (grant: { scripts: boolean; network: boolean }) => Promise<void>;
+  readonly write: (grant: { scripts: boolean; network: boolean }) => Promise<unknown>;
   readonly patch: (
     patch: { readonly scripts?: boolean; readonly network?: boolean },
     bytes?: Uint8Array,
@@ -45,7 +45,8 @@ const worldOf = (seed: Readonly<Record<string, string>>): World => {
   return {
     fs,
     read: async (bytes = DOC_BYTES) => perms.readDocGrant({ target: await target, bytes }, deps),
-    write: async (grant) => perms.writeDocGrant({ target: await target, grant }, deps),
+    write: async (grant) =>
+      perms.patchDocGrant({ target: await target, patch: grant, bytes: DOC_BYTES }, deps),
     patch: async (patch, bytes = DOC_BYTES) =>
       perms.patchDocGrant({ target: await target, patch, bytes }, deps),
   };

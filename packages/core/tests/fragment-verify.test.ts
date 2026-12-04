@@ -65,6 +65,17 @@ describe("parseFragment · first-tag grammar", () => {
     expect(failure("junk<tr><td>x</td></tr>").code).toBe("invalid_input");
   });
 
+  it("should report dropped elements, not an escaped wrapper, for text before a table cell", () => {
+    const error = failure("x<td>y</td>");
+
+    // Anchored: there is no first tag, so the stray td is dropped and the refusal names
+    // the dropped element. An unanchored regex would wrap this in a table chain and the
+    // error would instead be about content escaping the wrapper.
+    expect(error.code).toBe("invalid_input");
+    expect(error.message).toContain("丢弃");
+    expect(error.message).toContain("td");
+  });
+
   it("should reject input that has no element at all rather than crashing on the match", () => {
     expect(failure("plain text, no markup").code).toBe("invalid_fragment");
   });
@@ -73,6 +84,37 @@ describe("parseFragment · first-tag grammar", () => {
     // The whitespace around the td is not fragment content: counting it would make a
     // clean fragment look like "several root nodes".
     expect(rootTagOf(" <td>x</td> ")).toBe("td");
+  });
+
+  it("should wrap a fragment whose first tag arrives in uppercase", () => {
+    // CONTEXT_ANCESTORS is keyed on lowercase: an unlowered lookup misses "TD" and the
+    // parser drops the cell wholesale.
+    expect(rootTagOf("<TD>x</TD>")).toBe("td");
+  });
+});
+
+describe("parseFragment · select context drops non-option children", () => {
+  it("should reject a stray element inside <option> rather than adopt it", () => {
+    const error = failure("<option><div>x</div>y</option>");
+
+    // "In select" insertion mode drops the <div> token, and the survival check turns
+    // that drop into a refusal; parsed standalone the div would just stay a child.
+    expect(error.code).toBe("invalid_input");
+    expect(error.message).toContain("div");
+  });
+
+  it("should reject a stray element inside <optgroup> rather than adopt it", () => {
+    const error = failure("<optgroup><div>y</div><option>x</option></optgroup>");
+
+    expect(error.code).toBe("invalid_input");
+    expect(error.message).toContain("div");
+  });
+
+  it("should still refuse an optgroup fragment that closes its select wrapper", () => {
+    const error = failure("<optgroup></select><option>x</option></optgroup>");
+
+    expect(error.code).toBe("invalid_input");
+    expect(error.message).toContain("</select>");
   });
 });
 
@@ -102,18 +144,27 @@ describe("parseFragment · svg animation rewrites", () => {
   it.each(["href", "src", "xlink:href"])(
     "should reject a javascript: value written to url target %s",
     (target) => {
-      expect(
-        failure(`<svg><animate attributeName="${target}" to="javascript:alert(1)"/></svg>`).code,
-      ).toBe("forbidden_content");
+      const error = failure(
+        `<svg><animate attributeName="${target}" to="javascript:alert(1)"/></svg>`,
+      );
+
+      expect(error.code).toBe("forbidden_content");
+      // The svg-scoped judgment fires before the generic attribute check on the same
+      // element and names the rewrite mechanism — a generic "取值" message would mean
+      // the animation path never ran.
+      expect(error.message).toContain("可写危险 URL");
     },
   );
 
   it.each(["to", "from", "by"])(
     "should reject a javascript: value in the single-value attribute %s",
     (name) => {
-      expect(
-        failure(`<svg><animate attributeName="href" ${name}="javascript:alert(1)"/></svg>`).code,
-      ).toBe("forbidden_content");
+      const error = failure(
+        `<svg><animate attributeName="href" ${name}="javascript:alert(1)"/></svg>`,
+      );
+
+      expect(error.code).toBe("forbidden_content");
+      expect(error.message).toContain("可写危险 URL");
     },
   );
 
@@ -154,6 +205,26 @@ describe("parseFragment · svg animation rewrites", () => {
   it("should not apply animation rules to a non-animation element inside <svg>", () => {
     // `attributeName` on a plain element means nothing — only SMIL elements can rewrite it.
     expect(rootTagOf('<svg><a attributeName="onload">x</a></svg>')).toBe("svg");
+  });
+
+  it("should allow a url-target animation whose written values are all clean", () => {
+    // `attributeName` is a real URL target, so the judgment reaches the single-value and
+    // list checks end to end — and must let clean values through, item by item.
+    expect(rootTagOf('<svg><animate attributeName="href" to="a.png" values="1;2"/></svg>')).toBe(
+      "svg",
+    );
+  });
+
+  it("should allow a url-target animation that never writes a list value", () => {
+    // No `values` attribute at all: the list branch must short-circuit instead of
+    // judging a missing attribute.
+    expect(rootTagOf('<svg><animate attributeName="href" to="a.png"/></svg>')).toBe("svg");
+  });
+
+  it("should leave a same-named animation element outside <svg> to the generic rules", () => {
+    // Outside the svg subtree a <set> cannot rewrite parent attributes, so its
+    // `attributeName` is plain data — the svg judgment is scoped, not global.
+    expect(rootTagOf('<div><set attributeName="onload" to="x"/></div>')).toBe("div");
   });
 });
 
