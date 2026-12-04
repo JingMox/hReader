@@ -366,6 +366,74 @@ describe("docRelocatorOf · nodeId relocation by document class", () => {
   });
 });
 
+describe("docRelocatorOf · block and <br> boundaries are whitespace positions (D97)", () => {
+  it("should relocate an anchor spelled with the line break a <br> renders", () => {
+    const relocate = docRelocatorOf(
+      '<html><body><article data-hr-id="hr-a"><p data-hr-id="hr-b">第一行<br>第二行</p></article></body></html>',
+    );
+
+    // Raw offsets keep indexing the body text: the matched range [0,6) covers
+    // the <br> position — no real char's offset moved.
+    expect(
+      relocate(
+        note({
+          nodeId: "hr-b",
+          anchor: { exact: "第一行 第二行", prefix: "", suffix: "", start: 0 },
+        }),
+      ),
+    ).toEqual({ ok: true, start: 0, end: 6, via: "node" });
+  });
+
+  it("should relocate an anchor quoted across a sibling block boundary", () => {
+    const relocate = docRelocatorOf(MANAGED);
+
+    // article hr-a owns the whole "正文一正文二" run; the two <p> enter-tags are
+    // whitespace positions in the collapsed domain.
+    expect(
+      relocate(
+        note({
+          nodeId: "hr-a",
+          anchor: { exact: "正文一 正文二", prefix: "", suffix: "", start: 0 },
+        }),
+      ),
+    ).toEqual({ ok: true, start: 0, end: 6, via: "node" });
+  });
+
+  it("should relocate the annotator's fused spelling — the boundary is OPTIONAL whitespace", () => {
+    const relocate = docRelocatorOf(
+      '<html><body><article data-hr-id="hr-a"><p data-hr-id="hr-b">第一行<br>第二行</p></article></body></html>',
+    );
+
+    // The annotator's raw slice across a <br> never contains the boundary space:
+    // "第一行第二行" skips the optional position and lands on the same raw span
+    // the spaced spelling takes.
+    expect(
+      relocate(
+        note({
+          nodeId: "hr-b",
+          anchor: { exact: "第一行第二行", prefix: "", suffix: "", start: 0 },
+        }),
+      ),
+    ).toEqual({ ok: true, start: 0, end: 6, via: "node" });
+  });
+
+  it("should still refuse a fused spelling where the space is real text, not a boundary", () => {
+    const relocate = docRelocatorOf(
+      '<html><body><article data-hr-id="hr-a"><p data-hr-id="hr-b">第一行 第二行</p></article></body></html>',
+    );
+
+    // A real " " is not skippable: only <br>/block-enter positions are optional.
+    expect(
+      relocate(
+        note({
+          nodeId: "hr-b",
+          anchor: { exact: "第一行第二行", prefix: "", suffix: "", start: 0 },
+        }),
+      ),
+    ).toEqual({ ok: false, reason: "anchor_lost", via: "body" });
+  });
+});
+
 describe("docRelocatorOf · D49 fallback chain levels", () => {
   it("should fall back nodeId → selector when the node is gone but the selector still matches", () => {
     const relocate = docRelocatorOf(MANAGED);
