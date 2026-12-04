@@ -179,11 +179,9 @@ const scanFused = (
   // (or not) identically, so a long plateau skips its per-element word ops.
   // The theoretical units are still counted — the bound stays T·⌈L/64⌉.
   let k = 0;
-  let lastKey = -1;
-  let lastMask = 0n;
   while (k < n) {
     const key = at(proj.keys, k);
-    const mask = key === lastKey ? lastMask : ((lastKey = key), (lastMask = masks.get(key) ?? 0n));
+    const mask = masks.get(key) ?? 0n;
     const runEnd = at(proj.nextDiff, k);
     const head = Math.min(runEnd - k, elems.length);
     for (let j = 0; j < head; j += 1) step(k + j, mask);
@@ -318,13 +316,14 @@ const occurrencesOf = (
       cursorRange = 0;
       cursorBase = 0;
     }
-    while (cursorRange < ranges.length) {
+    // No exit condition: the ranges hold exactly `count` hits and callers bound
+    // i by `count`, so the walk always returns from inside a range.
+    for (;;) {
       const len = at(ranges, cursorRange + 1) - at(ranges, cursorRange) + 1;
       if (i < cursorBase + len) return at(ranges, cursorRange) + (i - cursorBase);
       cursorBase += len;
       cursorRange += 2;
     }
-    return -1;
   };
   return {
     count,

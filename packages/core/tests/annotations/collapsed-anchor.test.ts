@@ -694,4 +694,54 @@ describe("anchor matching · worst-case linear (D99)", () => {
       end: 3,
     });
   });
+
+  it("should clip converged-run hits against overlapping and narrow regions", () => {
+    // The first char's edge gap makes it its own run, so "aaaaaa" is runs
+    // [0,1) + [1,6): the converged tail reports ends 3..5 as one range.
+    const view = collapsedTextOf("aaaaaa");
+    // Overlapping regions: [0,6) admits the whole tail, [0,4) only its first
+    // hit — the second interval clamps past the first's tail to nothing.
+    expect(
+      matchAnchorInCollapsed(view, anchorOf("aa"), [
+        { start: 0, end: 6 },
+        { start: 0, end: 4 },
+      ]),
+    ).toEqual({ ok: true, start: 0, end: 2 });
+    // A region covering only the run's tail: no scattered hit precedes the
+    // run emission, so the intervals fill into an empty range table.
+    expect(matchAnchorInCollapsed(view, anchorOf("aa"), [{ start: 2, end: 4 }])).toEqual({
+      ok: true,
+      start: 2,
+      end: 4,
+    });
+  });
+
+  it("should pick the earliest fitting hit after walking several ranges", () => {
+    // Hits end at ranks 0, 2, 4 — three separate ranges — so resolving the
+    // i-th hit walks the range list, and the closest-to-start winner reads
+    // back through the cursor.
+    const view = collapsedTextOf("a a a");
+    expect(matchAnchorInCollapsed(view, anchorOf("a", { prefix: " ", start: 0 }))).toEqual({
+      ok: true,
+      start: 0,
+      end: 1,
+    });
+  });
+
+  it("should run context scans over converged uniform runs", () => {
+    // A single-char text is one uniform run: the context scans hit the
+    // converged-tail path (the run reports hit ranges, not per-element hits).
+    const view = collapsedTextOf("a".repeat(12));
+    expect(
+      matchAnchorInCollapsed(view, anchorOf("aa", { prefix: "aa", suffix: "aa", start: 0 })),
+    ).toEqual({ ok: true, start: 0, end: 2 });
+    // A boundary-marked uniform run: the optional gap keeps the context scan
+    // converged while every gap is still real text for the junction check.
+    const marked = collapsedTextOf("a".repeat(12), {
+      breaks: Array.from({ length: 11 }, (_, i) => i + 1),
+    });
+    expect(
+      matchAnchorInCollapsed(marked, anchorOf("aa", { prefix: "a", suffix: "a", start: 0 })),
+    ).toEqual({ ok: true, start: 0, end: 2 });
+  });
 });

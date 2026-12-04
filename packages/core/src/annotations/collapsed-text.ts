@@ -30,6 +30,9 @@ const isWhitespace = (code: number): boolean =>
  */
 export const collapseRuns = (text: string): string => text.replace(/\s+/gu, " ");
 
+/** Indexed reads under `noUncheckedIndexedAccess` widen to `| undefined` — callers bound the index. */
+const at = <T>(list: ArrayLike<T>, index: number): T => list[index] as T;
+
 /** Gap classes of the fused domain (D99): 0 adjacent, 1 OPTIONAL ws, 2 required ws, 3 no gap (edge). */
 export const GAP_EDGE = 3;
 
@@ -131,12 +134,12 @@ export const collapsedTextOf = (raw: string, options?: CollapseOptions): Collaps
   let ranks = 0;
   const emitBreaks = (limit: number): void => {
     for (;;) {
-      const at = breaks?.[pendingBreak];
-      if (at === undefined || at > limit) return;
+      const offset = breaks?.[pendingBreak];
+      if (offset === undefined || offset > limit) return;
       if (openIndex < 0) {
         openIndex = collapsedLen;
         openGap = 1;
-        spanStarts[collapsedLen] = at;
+        spanStarts[collapsedLen] = offset;
         optional8[collapsedLen] = 1;
         collapsedLen += 1;
       } else {
@@ -148,8 +151,8 @@ export const collapsedTextOf = (raw: string, options?: CollapseOptions): Collaps
   };
   const emitMarks = (limit: number): void => {
     for (;;) {
-      const at = marks?.[pendingMark];
-      if (at === undefined || at > limit) return;
+      const offset = marks?.[pendingMark];
+      if (offset === undefined || offset > limit) return;
       if (openIndex >= 0) {
         optional8[openIndex] = 1;
         openGap = 1;
@@ -195,8 +198,10 @@ export const collapsedTextOf = (raw: string, options?: CollapseOptions): Collaps
   // One backward pass: nextDiff[k] = first index past k whose key differs —
   // the scan's uniform-run jump. O(n) once, O(1) per run afterwards (D99).
   const nextDiff = new Int32Array(ranks);
+  let nextDifferent = ranks;
   for (let k = ranks - 1; k >= 0; k -= 1) {
-    nextDiff[k] = k + 1 >= ranks || keys[k + 1] !== keys[k] ? k + 1 : (nextDiff[k + 1] ?? k + 1);
+    if (k + 1 >= ranks || keys[k + 1] !== keys[k]) nextDifferent = k + 1;
+    nextDiff[k] = nextDifferent;
   }
   const fused: FusedText = {
     codes: codes.subarray(0, ranks),
@@ -221,10 +226,10 @@ export const collapsedTextOf = (raw: string, options?: CollapseOptions): Collaps
       if (textCache === undefined) {
         const parts: string[] = [];
         for (let k = 0; k < ranks; k += 1) {
-          if (k === 0 ? gapBefore[k] === GAP_EDGE : gapBefore[k] === 0) {
-            parts.push(String.fromCharCode(codes[k] ?? 0));
+          if (k === 0 ? at(gapBefore, k) === GAP_EDGE : at(gapBefore, k) === 0) {
+            parts.push(String.fromCharCode(at(codes, k)));
           } else {
-            parts.push(" ", String.fromCharCode(codes[k] ?? 0));
+            parts.push(" ", String.fromCharCode(at(codes, k)));
           }
         }
         if (trail !== GAP_EDGE) parts.push(" ");
@@ -236,8 +241,8 @@ export const collapsedTextOf = (raw: string, options?: CollapseOptions): Collaps
     fused,
     get spans() {
       spansCache ??= Array.from({ length: collapsedLen }, (_, i) => ({
-        start: spanStarts[i] ?? 0,
-        end: spanEnds[i] ?? 0,
+        start: at(spanStarts, i),
+        end: at(spanEnds, i),
       }));
       return spansCache;
     },
