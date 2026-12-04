@@ -13,7 +13,11 @@ import {
   type AnchorResult,
   type MatchWork,
 } from "../../src/annotations/anchor";
-import { collapsedTextOf, collapseRuns, type CollapsedText } from "../../src/annotations/collapsed-text";
+import {
+  collapsedTextOf,
+  collapseRuns,
+  type CollapsedText,
+} from "../../src/annotations/collapsed-text";
 import { bodyMapOf, bodyTextOf } from "../../src/annotations/body-text";
 import type { Annotation, TextAnchor } from "../../src/annotations/model";
 import { docRelocatorOf } from "../../src/annotations/relocate";
@@ -498,7 +502,7 @@ describe("anchor matching · worst-case linear (D99)", () => {
     suffix: string,
   ): boolean => {
     let prefixOk = true;
-    for (let i = at - 1, j = prefix.length - 1; i >= 0 && j >= 0; ) {
+    for (let i = at - 1, j = prefix.length - 1; i >= 0 && j >= 0;) {
       if (view.text[i] === prefix[j]) {
         i -= 1;
         j -= 1;
@@ -510,7 +514,7 @@ describe("anchor matching · worst-case linear (D99)", () => {
       }
     }
     let suffixOk = true;
-    for (let i = end, j = 0; i < view.text.length && j < suffix.length; ) {
+    for (let i = end, j = 0; i < view.text.length && j < suffix.length;) {
       if (view.text[i] === suffix[j]) {
         i += 1;
         j += 1;
@@ -578,12 +582,13 @@ describe("anchor matching · worst-case linear (D99)", () => {
       marksArb.map((optional) => ({ optional })),
       marksArb.map((breaks) => ({ breaks })),
     );
-    const freeExactArb = fc
-      .array(unitArb, { maxLength: 16 })
-      .map((chars) => chars.join(""));
+    const freeExactArb = fc.array(unitArb, { maxLength: 16 }).map((chars) => chars.join(""));
     const ctxArb = fc.oneof(
       { weight: 3, arbitrary: fc.constant("") },
-      { weight: 3, arbitrary: fc.array(unitArb, { minLength: 1, maxLength: 8 }).map((cs) => cs.join("")) },
+      {
+        weight: 3,
+        arbitrary: fc.array(unitArb, { minLength: 1, maxLength: 8 }).map((cs) => cs.join("")),
+      },
       { weight: 1, arbitrary: fc.constantFrom(" ", "  ", "\n\t") },
     );
     const regionArb = fc.oneof(
